@@ -1,4 +1,5 @@
 #include "mba_smt_emission.hpp"
+#include "mba_smt_packed.hpp"
 #include "mba_smt_ctree.h"
 #include "../analysis/ast.h"
 #include <stdexcept>
@@ -12,6 +13,10 @@ size_t microcode_expression_cost(const minsn_t *ins)
     }
     const size_t weight =
         ins->opcode == m_udiv ? limits::division_cost : size_t(ins->opcode != m_mov);
+    // Rank the whole projected expression ahead of its argument subtrees.
+    if (ins->opcode == m_call && packed_qword_opcode(*ins) != m_nop)
+        return weight + microcode_expression_cost(ins->d.f->args[0].d) +
+               microcode_expression_cost(ins->d.f->args[1].d);
     return weight + (ins->l.t == mop_d ? microcode_expression_cost(ins->l.d) : 0) +
            (ins->r.t == mop_d ? microcode_expression_cost(ins->r.d) : 0);
 }
@@ -234,16 +239,36 @@ bool pure_operand(const mop_t &operand, size_t &visits, unsigned depth = 0)
         return false;
     }
 }
-bool same_eas(const mop_t &left, const mop_t &right, size_t &visits, unsigned depth = 0)
+bool same_operand(const mop_t &left, const mop_t &right, size_t &visits, unsigned depth = 0)
 {
-    if (++visits > 512 || depth > 64)
+    if (++visits > limits::expression_visits || depth > limits::expression_depth)
         return false;
     if (left.t != mop_d)
-        return true;
-    return left.d && right.d && left.d->ea == right.d->ea &&
-           same_eas(left.d->l, right.d->l, visits, depth + 1) &&
-           same_eas(left.d->r, right.d->r, visits, depth + 1) &&
-           same_eas(left.d->d, right.d->d, visits, depth + 1);
+        return ast::mops_equal_strict(left, right);
+    if (right.t != mop_d || !left.d || !right.d || left.size != right.size ||
+        left.oprops != right.oprops || left.valnum != right.valnum)
+        return false;
+    const auto &a = *left.d, &b = *right.d;
+    if (a.ea != b.ea || a.opcode != b.opcode || a.iprops != b.iprops ||
+        !same_operand(a.l, b.l, visits, depth + 1) || !same_operand(a.r, b.r, visits, depth + 1))
+        return false;
+    if (a.opcode != m_call)
+        return same_operand(a.d, b.d, visits, depth + 1);
+
+    // The catalog deliberately rejects mop_f. Only compare the call frame of
+    // a modeled helper here, including source EAs and numbered argument trees.
+    if (packed_qword_opcode(a) == m_nop || packed_qword_opcode(b) == m_nop ||
+        a.d.oprops != b.d.oprops || a.d.valnum != b.d.valnum || a.d.f->flags != b.d.f->flags ||
+        a.d.f->return_type != b.d.f->return_type || a.d.f->lexcompare(*b.d.f) != 0)
+        return false;
+    for (size_t i = 0; i < a.d.f->args.size(); ++i)
+    {
+        const auto &x = a.d.f->args[i], &y = b.d.f->args[i];
+        if (x.ea != y.ea || x.name != y.name || x.argloc != y.argloc ||
+            !same_operand(x, y, visits, depth + 1))
+            return false;
+    }
+    return true;
 }
 }
 bool same_ctree_expression(const cexpr_t &left, const cexpr_t &right)
@@ -305,9 +330,8 @@ bool same_microcode_instruction(const minsn_t &left, const minsn_t &right)
 {
     size_t visits = 0;
     return left.opcode == right.opcode && left.ea == right.ea && left.iprops == right.iprops &&
-           ast::mops_equal_strict(left.d, right.d) && ast::mops_equal_strict(left.l, right.l) &&
-           ast::mops_equal_strict(left.r, right.r) && same_eas(left.d, right.d, visits) &&
-           same_eas(left.l, right.l, visits) && same_eas(left.r, right.r, visits);
+           same_operand(left.d, right.d, visits) && same_operand(left.l, right.l, visits) &&
+           same_operand(left.r, right.r, visits);
 }
 bool verify_emitted_instruction_frame(const minsn_t &source, const minsn_t &emitted)
 {

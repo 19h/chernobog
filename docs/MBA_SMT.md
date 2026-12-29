@@ -45,6 +45,22 @@ independent when their relationship is unavailable. Cross-block
 propagation rejects numbered snapshots whose reaching definitions are not
 established; it also rejects unsupported effects, segmentation and widths.
 
+On little-endian targets the local adapter can look through a low-qword
+projection of `_mm_add_epi64`, `_mm_sub_epi64`, `_mm_and_si128`, `_mm_or_si128`
+or `_mm_xor_si128`. Both inputs must be zero-extended 64-bit words. Each low
+lane depends only on those words, including when a sum overflows. The adapter
+checks synthetic helper identity, purity, argument trees and call effects. It
+does not model general vector values, high lanes or ordinary function calls.
+If the two inputs are still spilled in the entry block of an acyclic function,
+the semantic pass waits for global propagation instead of spending its early
+budget on the separate prefixes.
+
+For complete cancellations, the scalar search collects scaled words modulo the
+result width, using `~w = -1 - w` and `~x & ~(x | y) = ~(x | y)`. It proposes a
+constant only when every symbolic coefficient vanishes. Partial sums retain
+their Boolean structure. Both the candidate and the emitted instruction must
+still pass the ordinary full-width proofs.
+
 Definition-derived polynomial templates of degree at most two, finite memory
 relations, branch predicates, constants and scalar relations are proposed at
 block entries. A Houdini elimination loop proves function-entry initiation and
@@ -206,6 +222,15 @@ profiles and checks 607,986 full-return comparisons per profile against an
 unsigned arithmetic oracle, including all combinations of 11 boundary values
 and 100,000 deterministic input triples. This tests generated C promotions and
 return conversions separately from the solver's expression model.
+
+On x86-64 ELF, the early call-analysis pass can preserve both words of an
+inferred return before scalar caller specialization. It requires a direct call,
+immediate adjacent spills of RAX and RDX, and a bounded single-path callee that
+loads both registers from adjacent frame slots and preserves them through the
+return. The epilogue may branch over a nonreturning failure call. The pass uses
+an unsigned 128-bit carrier at that call site only, preserving the inferred
+arguments and effects. It does not infer a struct layout or change a database
+prototype. Explicit types and final call signatures take precedence.
 
 Constant arguments at a call site do not constrain a separately decompiled
 helper's parameters. A separate caller-context pass instantiates the helper's
@@ -383,6 +408,25 @@ Its `CHERNOBOG_MBA_CALL_PROBE=foo` mode checks `main` and
 `block_decrypt_strings` in the supplied binary. `CHERNOBOG_MBA_CALL_VIEWS=1`
 exercises actual pseudocode views instead of the text APIs.
 The view probe navigates forward and backward through its function list.
+
+To exercise packed addition, standalone packed subtraction and two-register
+returns on x86-64 Linux, set `PLUGIN` to the built plugin and run:
+
+```sh
+work=$(mktemp -d)
+gcc -O0 -fno-omit-frame-pointer -fstack-protector-strong -msse2 \
+    tests/mba_packed_words_fixture.c -o "$work/packed"
+"$work/packed"
+for backend in cobra legacy; do
+    python3 -I tests/run_ida_smoke.py "$work/packed" tests/ida_mba_packed_words_probe.py \
+        --ida "$(command -v idat)" --plugin "$PLUGIN" \
+        --set CHERNOBOG_MBA_BACKEND="$backend" --output-dir "$work/$backend"
+done
+```
+
+The native loop checks 4,096 inputs. The IDA probe checks both profiles,
+compares against the disabled pass, and rejects return widening after a partial
+register write or an explicit scalar declaration.
 
 | ID | Assumption / dependent results | Falsification probe |
 |---|---|---|

@@ -310,6 +310,10 @@ bool collect_local_candidates(mblock_t *block, minsn_t *instruction, unsigned de
 
     switch (instruction->opcode)
     {
+    case m_low:
+        if (packed_low_qword(*instruction) == m_nop)
+            break;
+        [[fallthrough]];
     case m_add:
     case m_sub:
     case m_mul:

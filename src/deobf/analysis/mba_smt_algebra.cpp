@@ -131,7 +131,7 @@ Term masked_selector(const Term &original)
 
 // Cancel identical summands without enumerating Boolean functions or fitting
 // coefficients. The full-width proof below authorizes every resulting change.
-Term cancel_summands(const Term &original)
+Term cancel_summands(const Term &original, std::vector<Term> *complements = nullptr)
 {
     if (original->op != Op::Add && original->op != Op::Sub)
         return original;
@@ -153,6 +153,30 @@ Term cancel_summands(const Term &original)
                 literal += scale * term->value;
                 return true;
             }
+            // Expand ~word as -1 - word only for complete cancellation.
+            // Partial sums need to retain NOT for Boolean reconstruction.
+            if (complements && (term->op == Op::Not || term->op == Op::Neg))
+            {
+                if (term->op == Op::Not)
+                {
+                    complements->push_back(term);
+                    literal -= scale;
+                }
+                return collect(term->left, 0 - scale);
+            }
+            // ~x & ~(x | y) is already ~(x | y).
+            if (complements && term->op == Op::And && term->left->op == Op::Not &&
+                term->right->op == Op::Not)
+            {
+                for (const auto &part : {term->left, term->right})
+                {
+                    const auto &word = part->left;
+                    const auto &other = part == term->left ? term->right : term->left;
+                    if (word->op == Op::Or && (key(word->left) == key(other->left) ||
+                                               key(word->right) == key(other->left)))
+                        return collect(part, scale);
+                }
+            }
             if (term->op == Op::Mul && term->left->op == Op::Constant)
                 return collect(term->right, scale * term->left->value);
             if (term->op == Op::Mul && term->right->op == Op::Constant)
@@ -163,7 +187,7 @@ Term cancel_summands(const Term &original)
         entry.second += scale;
         return true;
     };
-    if (!collect(original, 1))
+    if (!collect(original, 1) || (complements && complements->empty()))
         return original;
     std::map<uint64_t, Term> groups;
     for (const auto &[identifier, entry] : summands)
@@ -171,6 +195,8 @@ Term cancel_summands(const Term &original)
         const uint64_t coefficient = entry.second & mask;
         if (!coefficient)
             continue;
+        if (complements)
+            return original;
         auto &group = groups[coefficient];
         group = group ? expression(Op::Add, group, entry.first) : entry.first;
     }
@@ -420,6 +446,16 @@ class AlgebraicSimplifier
 
     Term run(const Term &original)
     {
+        // Prepare proofs for the complemented words, not the unrelated
+        // products that disappear when their coefficients cancel.
+        std::vector<Term> complements;
+        if (const Term sum = cancel_summands(original, &complements); sum != original)
+        {
+            for (const auto &word : complements)
+                prepare_word_proofs(word, original->bits);
+            if (prove(original, sum))
+                return sum;
+        }
         Term prepared = original;
         if (session_.options.backend == Backend::Legacy)
         {

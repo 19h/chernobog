@@ -12,6 +12,7 @@
 #include "handlers/mba_simplify.h"
 #include "handlers/mba_smt.h"
 #include "handlers/mba_smt_calls.h"
+#include "handlers/mba_smt_packed.hpp"
 #include "handlers/vm_mba.h"
 #include "handlers/identity_call.h"
 #include "handlers/stack_string.h"
@@ -277,15 +278,48 @@ static bool prefers_ctree_mba_budget(const mbl_array_t *mba)
     return false;
 }
 
+static bool has_spilled_packed_inputs(const mbl_array_t *mba)
+{
+    using namespace chernobog::mba_smt;
+    if (mba->qty < 2 || mba->qty > int(limits::blocks) || inf_is_be())
+        return false;
+    std::set<sval_t> extended;
+    const auto spilled = [&](const mop_t &arg)
+    { return arg.t == mop_S && arg.s && arg.s->mba == mba && extended.count(arg.s->off); };
+    size_t visited = 0;
+    for (const auto *ins = mba->get_mblock(1)->head; ins && visited++ < limits::statements;
+         ins = ins->next)
+    {
+        if (ins->opcode == m_mov && ins->l.t == mop_d && ins->l.d &&
+            packed_qword_helper(*ins->l.d) != m_nop)
+        {
+            const auto &args = ins->l.d->d.f->args;
+            if (spilled(args[0]) && spilled(args[1]))
+                return true;
+        }
+        if (ins->d.t == mop_S && ins->d.s && ins->d.s->mba == mba)
+        {
+            if (ins->opcode == m_xdu && ins->l.size == 8 && ins->d.size == 16)
+                extended.insert(ins->d.s->off);
+            else
+                extended.erase(ins->d.s->off);
+        }
+    }
+    return false;
+}
+
 static int run_semantic_mba(mbl_array_t *mba)
 {
     auto *state = get_deobf_state();
     if (!state || !mba)
         return 0;
     // The extra calls-stage analysis recovers narrowed loop-carried constants.
-    // Straight-line functions reserve their work for LOCOPT and ctree.
     const bool has_loop = has_reachable_mba_loop(mba);
     if (mba->maturity == MMAT_CALLS && !has_loop)
+        return 0;
+    // Two stack-resident vector arguments split the arithmetic into unrelated
+    // prefixes. Save the acyclic budget until propagation exposes the low lane.
+    if (mba->maturity == MMAT_LOCOPT && !has_loop && has_spilled_packed_inputs(mba))
         return 0;
 
     auto &budget = state->mba_smt_budgets[mba->entry_ea];

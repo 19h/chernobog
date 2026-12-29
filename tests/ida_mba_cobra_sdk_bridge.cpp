@@ -365,9 +365,106 @@ int sequential_projection_checks()
     return failures;
 }
 
+int packed_qword_checks()
+{
+    if (inf_is_be())
+        return 0;
+    int failures = 0;
+    minsn_t low(0x1000);
+    low.opcode = m_low;
+    low.d.make_reg(mr_first + 64, 8);
+    minsn_t call(0x1001);
+    call.opcode = m_call;
+    call.d._make_callinfo(new mcallinfo_t(BADADDR, 2));
+    call.d.size = 16;
+    call.d.set_udt();
+    auto &info = *call.d.f;
+    info.flags = FCI_PROP | FCI_PURE | FCI_FINAL;
+    info.cc = CM_CC_FASTCALL;
+    info.return_type = tinfo_t(BTF_UINT128);
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        minsn_t extend(0x1002 + i);
+        extend.opcode = m_xdu;
+        extend.l.make_reg(mr_first + 32, 8);
+        extend.l.valnum = 1 + i;
+        extend.d.size = 16;
+        auto &arg = info.args.push_back();
+        arg.create_from_insn(&extend);
+        arg.type = info.return_type;
+    }
+    const auto lift = [](minsn_t &ins) -> Term
+    {
+        try
+        {
+            MicrocodeAdapter adapter(nullptr, nullptr, &ins);
+            adapter.build();
+            return adapter.program.blocks[0].statements[0].value;
+        }
+        catch (const std::invalid_argument &)
+        {
+            return {};
+        }
+    };
+    const std::pair<const char *, Op> helpers[] = {{"_mm_add_epi64", Op::Add},
+                                                   {"_mm_sub_epi64", Op::Sub},
+                                                   {"_mm_and_si128", Op::And},
+                                                   {"_mm_or_si128", Op::Or},
+                                                   {"_mm_xor_si128", Op::Xor}};
+    for (const auto &[name, op] : helpers)
+    {
+        call.l.make_helper(name);
+        low.l.create_from_insn(&call);
+        const Term value = lift(low);
+        const minsn_t snapshot(low);
+        if (!value || key(value) != key(expression(op, variable(0, 64), variable(1, 64))) ||
+            !same_microcode_instruction(low, snapshot))
+            ++failures;
+    }
+    const auto reject = [&](const auto &edit)
+    {
+        minsn_t changed(low);
+        edit(changed, *changed.l.d, changed.l.d->d.f->args[0]);
+        if (lift(changed) || same_microcode_instruction(changed, low))
+            ++failures;
+    };
+    reject([](auto &ins, auto &, auto &) { ins.opcode = m_high; });
+    reject([](auto &ins, auto &, auto &) { ins.d.size = 4; });
+    reject([](auto &, auto &c, auto &) { c.l.make_helper("_mm_add_epi32"); });
+    reject([](auto &, auto &c, auto &) { c.d.f->flags &= ~FCI_PURE; });
+    reject([](auto &, auto &c, auto &) { c.d.f->flags |= FCI_HASCALL; });
+    reject([](auto &, auto &c, auto &) { c.d.f->spoiled.add(mr_first + 32, 8); });
+    reject([](auto &, auto &c, auto &) { c.d.f->visible_memory.set_all_values(); });
+    reject([](auto &, auto &c, auto &) { c.d.f->callee = 0x2000; });
+    reject([](auto &, auto &, auto &arg) { arg.d->opcode = m_xds; });
+    reject([](auto &, auto &, auto &arg) { arg.d->l.size = 4; });
+    reject([](auto &, auto &, auto &arg) { arg.d->iprops |= IPROP_MBARRIER; });
+    reject([](auto &, auto &, auto &arg) { arg.d->l.set_undef_val(); });
+    reject([](auto &, auto &, auto &arg) { arg.d->l.set_udt(); });
+    reject(
+        [](auto &, auto &, auto &arg)
+        {
+            arg.d->l.make_gvar(0x2000);
+            arg.d->l.size = 8;
+        });
+    // A different but still admissible tree is a stale snapshot too.
+    const auto stale = [&](const auto &edit)
+    {
+        minsn_t changed(low);
+        edit(*changed.l.d);
+        if (!lift(changed) || same_microcode_instruction(changed, low))
+            ++failures;
+    };
+    stale([](auto &c) { c.l.make_helper("_mm_add_epi64"); });
+    stale([](auto &c) { c.d.f->args[0].d->l.valnum++; });
+    stale([](auto &c) { c.d.f->args[1].d->ea++; });
+    stale([](auto &c) { c.d.f->args[0].name = "renamed"; });
+    return failures;
+}
+
 int faults(qstring &output)
 {
-    int failures = sequential_projection_checks();
+    int failures = sequential_projection_checks() + packed_qword_checks();
     bool first = true;
     output = "[";
     for (int fault = 0; fault < 20; ++fault)

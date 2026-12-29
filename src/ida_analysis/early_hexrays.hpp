@@ -9,6 +9,8 @@
 class bitset_t;
 class cfunc_t;
 class mba_t;
+class mblock_t;
+class tinfo_t;
 class qflow_chart_t;
 #if IDA_SDK_VERSION >= 940
 class qflow_chart_ea_t;
@@ -52,6 +54,9 @@ class EarlyHexRaysAnalysis
 #endif
     int on_microcode(mba_t *mba);
     int on_preoptimized(mba_t *mba);
+    // A type buffer is available before call analysis; otherwise keep the
+    // arguments inferred by the decompiler in the just-built call frame.
+    bool recover_pair_return(mblock_t *block, tinfo_t *hint);
 
     const EarlyHexRaysStats &stats() const;
 

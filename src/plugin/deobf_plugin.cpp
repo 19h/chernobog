@@ -751,13 +751,18 @@ static ssize_t idaapi hexrays_callback(void *ud, hexrays_event_t event, va_list 
     }
     // Let native ABI analysis collect arguments from a proven callee type,
     // before a late indirect-call rewrite has to preserve an existing ABI.
-    else if (event == hxe_build_callinfo)
+    else if (event == hxe_build_callinfo || event == hxe_callinfo_built)
     {
         mblock_t *block = va_arg(va, mblock_t *);
-        tinfo_t *type = va_arg(va, tinfo_t *);
+        tinfo_t *type = event == hxe_build_callinfo ? va_arg(va, tinfo_t *) : nullptr;
         if (block && block->mba && !is_disabled_mode_enabled() &&
             chernobog_function_deobfuscation_enabled(block->mba->entry_ea))
-            indirect_call_handler_t::resolve_call_type(block, type);
+        {
+            if (type)
+                indirect_call_handler_t::resolve_call_type(block, type);
+            if (self->early_hexrays && self->early_hexrays->recover_pair_return(block, type))
+                deobf::log_verbose("[chernobog] Recovered paired return at %a\n", block->tail->ea);
+        }
     }
     // Late argument folding and state threading change reaching definitions.
     // The preallocation event permits mutation and requests a fresh allocation pass

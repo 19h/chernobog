@@ -62,6 +62,42 @@ void test_scalar_identity_synthesis()
     }
 }
 
+void test_scaled_complement_cancellation()
+{
+    for (Backend backend : {Backend::Legacy, Backend::Cobra})
+    {
+        if (backend == Backend::Cobra && !cobra_backend::available())
+            continue;
+        for (unsigned bits : {8u, 16u, 32u, 64u})
+        {
+            const auto x = variable(0, bits), y = variable(1, bits);
+            const auto mask = number(0x71A2B345, bits);
+            const auto word = expression(Op::Or, mask, x);
+            const auto inverted =
+                expression(Op::And, expression(Op::Not, word), expression(Op::Not, x));
+            const auto scale = number((uint64_t{1} << (bits - 1)) + 37, bits);
+            const auto noise = multiply(number(173, bits), expression(Op::Xor, x, y));
+            const auto prefix = expression(Op::Sub, noise, multiply(word, scale));
+            const auto sum = add(expression(Op::Sub, prefix, noise),
+                                 multiply(number(0 - scale->value, bits), inverted));
+            Program program = make_program(bits);
+            program.blocks[0].statements = {Statement::assign(2, sum)};
+            Options options;
+            options.backend = backend;
+            Analysis engine(program, options);
+            const auto proposals = engine.run();
+            check(!proposals.empty() && key(proposals.front().replacement) == key(scale) &&
+                      engine.prove_emission(*proposals.front().proof, scale),
+                  "scaled complements cancel across distant products in the normal profile");
+
+            program.blocks[0].statements[0].value = add(sum, y);
+            Analysis different(program, options);
+            check(different.verify(0, 0, scale) == Verdict::Disproved,
+                  "an unmatched symbolic summand cannot be silently cancelled");
+        }
+    }
+}
+
 void test_masked_difference_sum()
 {
     for (Backend backend : {Backend::Legacy, Backend::Cobra})
@@ -1712,6 +1748,7 @@ int main(int argc, char **argv)
     test_snapshot_memory_values();
     test_scalar_identity_synthesis();
     test_cobra_boolean_selector();
+    test_scaled_complement_cancellation();
     test_masked_difference_sum();
     test_joins_and_memory();
     test_unconditional_chains();

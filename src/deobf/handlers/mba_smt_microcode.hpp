@@ -1,6 +1,7 @@
 #pragma once
 // Internal typed SDK snapshot adapter, shared by the plugin and native SDK tests.
 #include "mba_smt_emission.hpp"
+#include "mba_smt_packed.hpp"
 #include "../../common/bitvector.h"
 #include <algorithm>
 #include <map>
@@ -97,6 +98,9 @@ class MicrocodeAdapter
         {
             collect_register_views(op.d->l, depth + 1);
             collect_register_views(op.d->r, depth + 1);
+            if (local_instruction && packed_qword_opcode(*op.d) != m_nop)
+                for (const auto &arg : op.d->d.f->args)
+                    collect_register_views(arg, depth + 1);
         }
         else if (op.t == mop_r && op.r >= 8 && bitvector::valid_byte_width(op.size))
         {
@@ -361,6 +365,28 @@ class MicrocodeAdapter
             !bitvector::valid_byte_width(ins->d.size))
         {
             throw std::invalid_argument("unsupported effects");
+        }
+        // A packed qword operation cannot carry across the lane boundary.
+        // Lift only the observed low word, not a general 128-bit operation.
+        if (const auto operation = packed_low_qword(*ins);
+            operation != m_nop && local_instruction && !program.big_endian &&
+            !ins->l.d->has_side_effects(true))
+        {
+            const auto lane = [&](const mcallarg_t &arg)
+            {
+                const mop_t &word = arg.d->l;
+                // The vector's UDT marker can extend to the nested scalar
+                // producer. Never relax the checks on scalar leaves.
+                if (word.oprops == OPROP_UDT && word.t == mop_d && word.d &&
+                    word.d->d.size == word.size && word.d->d.t == mop_z &&
+                    !(word.d->d.oprops & ~OPROP_UDT))
+                    return translate_instruction(word.d, depth + 3);
+                return translate_operand(word, depth + 3);
+            };
+            const auto &args = ins->l.d->d.f->args;
+            const Term left = lane(args[0]);
+            const Term right = lane(args[1]);
+            return expression(opcode(operation), left, right, 64);
         }
         if (ins->opcode == m_mov || ins->opcode == m_ldc)
         {

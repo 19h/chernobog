@@ -1632,6 +1632,151 @@ int EarlyHexRaysAnalysis::on_preoptimized(mba_t *mba)
     return impl_ != nullptr ? impl_->preoptimized(mba) : 0;
 }
 
+namespace
+{
+bool frame_word_load(const insn_t &ins, int reg)
+{
+    return ins.itype == NN_mov && ins.Op1.type == o_reg && ins.Op1.reg == reg &&
+           get_dtype_size(ins.Op1.dtype) == 8 && ins.Op2.type == o_displ &&
+           get_dtype_size(ins.Op2.dtype) == 8 && natad(ins) && !ins.segpref &&
+           x86_base_reg(ins, ins.Op2) == R_bp && x86_index_reg(ins, ins.Op2) == R_none &&
+           sval_t(ins.Op2.addr) <= -8;
+}
+
+// Require adjacent word loads into RAX:RDX on the only returning path. Allow
+// a stack check that branches over a single nonreturning failure call.
+bool returns_frame_pair(ea_t entry)
+{
+    const func_t *fn = get_func(entry);
+    if (!fn || fn->start_ea != entry || !(fn->flags & FUNC_FRAME) ||
+        (fn->flags & (FUNC_LIB | FUNC_THUNK | FUNC_NORET)) || get_func_tail_qty(entry) ||
+        fn->end_ea <= entry || fn->end_ea - entry > 2048)
+        return false;
+    bool pair = false;
+    insn_t previous;
+    size_t count = 0;
+    for (ea_t ea = entry; ea < fn->end_ea;)
+    {
+        insn_t ins;
+        if (++count > 256 || !is_code(get_flags(ea)) || !is_head(get_flags(ea)) ||
+            decode_insn(&ins, ea) <= 0 || !ins.size || ins.size > fn->end_ea - ea)
+            return false;
+        ea += ins.size;
+        if (ins.itype == NN_retn)
+            return pair && ins.Op1.type == o_void && ea == fn->end_ea;
+        if (pair && (ins.itype == NN_jz || ins.itype == NN_je) && ins.Op1.type == o_near)
+        {
+            insn_t failure;
+            if (ea >= fn->end_ea || !is_code(get_flags(ea)) || !is_head(get_flags(ea)) ||
+                decode_insn(&failure, ea) <= 0 || failure.itype != NN_call ||
+                failure.Op1.type != o_near || ea + failure.size != ins.Op1.addr ||
+                func_does_return(failure.Op1.addr))
+                return false;
+            ea = ins.Op1.addr;
+            continue;
+        }
+        if (is_basic_block_end(ins, true) || is_call_insn(ins))
+            return false;
+        if (pair)
+        {
+            // No intervening writes to either result register, including
+            // implicit or partial writes, are permitted in the epilogue.
+            if (ins.itype == NN_leave || ins.itype == NN_nop)
+                continue;
+            if (ins.Op1.type != o_reg || get_dtype_size(ins.Op1.dtype) != 8 ||
+                ins.Op1.reg > R_r15 || ins.Op1.reg == R_ax || ins.Op1.reg == R_dx ||
+                (ins.itype != NN_mov && ins.itype != NN_sub && ins.itype != NN_pop &&
+                 ins.itype != NN_add && ins.itype != NN_xor))
+                return false;
+        }
+        else if (count > 1 && frame_word_load(previous, R_ax) && frame_word_load(ins, R_dx) &&
+                 previous.Op2.addr + 8 == ins.Op2.addr)
+            pair = true;
+        previous = ins;
+    }
+    return false;
+}
+} // namespace
+
+bool EarlyHexRaysAnalysis::recover_pair_return(mblock_t *block, tinfo_t *hint)
+{
+    if (!enabled() || get_dbctx_id() != impl_->owner_database || !is_x86_database() ||
+        !inf_is_64bit() || inf_get_filetype() != f_ELF || !block || !block->mba || !block->tail ||
+        !block->nextb || block->nextb->npred() != 1 || block->nextb->pred(0) != block->serial)
+        return false;
+    auto &tail = *block->tail;
+    const mreg_t ax = reg2mreg(R_ax), dx = reg2mreg(R_dx);
+    if (ax == mr_none || dx != ax + 8 || (hint && !hint->empty()))
+        return false;
+    if (!hint && (tail.opcode != m_mov || tail.d.t != mop_r || tail.d.r != ax || tail.d.size != 8 ||
+                  tail.l.t != mop_d || tail.l.size != 8 || !tail.l.d))
+        return false;
+    auto &call = hint ? tail : *tail.l.d;
+    if (call.opcode != m_call || call.l.t != mop_v || call.ea == BADADDR ||
+        call.l.g == block->mba->entry_ea)
+        return false;
+    const auto spill = [&](const minsn_t *ins, mreg_t reg)
+    {
+        return ins && ins->opcode == m_mov && ins->l.t == mop_r && ins->l.r == reg &&
+               ins->l.size == 8 && ins->d.t == mop_S && ins->d.size == 8 && ins->d.s &&
+               ins->d.s->mba == block->mba;
+    };
+    const auto *first = block->nextb->head;
+    if (!spill(first, ax) || !spill(first->next, dx) ||
+        first->d.s->off + 8 != first->next->d.s->off)
+        return false;
+
+    insn_t native;
+    if (decode_insn(&native, call.ea) <= 0 || native.itype != NN_call ||
+        native.Op1.type != o_near || native.Op1.addr != call.l.g ||
+        first->ea != call.ea + native.size)
+        return false;
+
+    tinfo_t type;
+    if (is_userti(call.l.g) || is_userti(call.ea) || get_op_tinfo(&type, call.ea, 0))
+        return false;
+    if (hint)
+    {
+        // Decompiling the callee first can leave a scalar guess in the IDB.
+        // Supply a local hint before that guess becomes a final call frame.
+        func_type_data_t details;
+        if (!is_type_guessed_by_hexrays(call.l.g) || !get_tinfo(&type, call.l.g) ||
+            !type.get_func_details(&details) || details.get_cc() != CM_CC_FASTCALL ||
+            (details.flags & ~FTI_ARGLOCS) || !details.rettype.is_integral() ||
+            details.rettype.get_size() != 8 || !details.retloc.is_reg1() ||
+            details.retloc.reg1() != R_ax || !returns_frame_pair(call.l.g))
+            return false;
+        details.flags &= ~FTI_ARGLOCS;
+        details.retloc.set_badloc();
+        details.rettype = tinfo_t(BTF_UINT128);
+        if (!type.create_func(details))
+            return false;
+        *hint = type;
+        return true;
+    }
+
+    if (call.d.t != mop_f || !call.d.f || call.d.size != 8)
+        return false;
+    auto &info = *call.d.f;
+    if (info.flags != (FCI_PROP | FCI_DEAD) || info.cc != CM_CC_FASTCALL ||
+        !info.return_type.is_integral() || info.return_type.get_size() != 8 ||
+        !info.return_argloc.is_reg1() || info.return_argloc.reg1() != R_ax ||
+        !info.retregs.empty() || !info.pass_regs.empty() || !info.spoiled.has_all(ax, 16) ||
+        info.return_regs != mlist_t(ax, 8) || info.dead_regs != info.return_regs ||
+        !returns_frame_pair(call.l.g))
+        return false;
+
+    // Keep the inferred arguments and call effects. The carrier represents
+    // two machine words, not a claim about the original source-level type.
+    info.return_type = tinfo_t(BTF_UINT128);
+    info.return_argloc.set_reg2(R_ax, R_dx);
+    info.return_regs.add(dx, 8);
+    info.dead_regs.add(dx, 8);
+    tail.d.size = tail.l.size = call.d.size = 16;
+    block->mark_lists_dirty();
+    return true;
+}
+
 const EarlyHexRaysStats &EarlyHexRaysAnalysis::stats() const
 {
     static const EarlyHexRaysStats empty;
