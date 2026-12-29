@@ -56,7 +56,7 @@ struct Index
     };
     struct ContextEntry
     {
-        uint32_t context = 0;
+        uint64_t context = 0;
         ChunkSet chunks;
         bool operator==(const ContextEntry &other) const;
     };
@@ -72,7 +72,7 @@ struct Index
     // Null when the chunks do not contain it.
     const FormEntry *find_form(uint32_t form) const;
     const PageEntry *find_page(uint64_t number) const;
-    const ContextEntry *find_context(uint32_t context) const;
+    const ContextEntry *find_context(uint64_t context) const;
     bool operator==(const Index &other) const;
 
     static Index decode(const Page &page);
@@ -93,6 +93,6 @@ class IndexBuilder
     std::vector<Index::ChunkEntry> chunks_;
     std::unordered_map<uint32_t, Index::FormEntry> forms_;
     std::unordered_map<uint64_t, Index::PageEntry> pages_;
-    std::map<uint32_t, Index::ContextEntry> contexts_;
+    std::map<uint64_t, Index::ContextEntry> contexts_;
 };
 } // namespace chernobog::trace::rxt

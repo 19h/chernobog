@@ -97,7 +97,8 @@ class Recording
     // In ascending order of their identifiers.
     const std::vector<Lane> &lanes() const { return lanes_; }
     const Lane *find_lane(uint32_t id) const;
-    // Whether every lane was recorded to its end.
+    // Whether every lane was recorded to its end. A recorder that finishes
+    // writes at least one lane.
     bool is_complete() const;
 
     // The forms of a lane, starting with those of its origin.

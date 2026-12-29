@@ -19,7 +19,7 @@ Event decode_event(uint64_t code, Bytes payload, size_t cells)
     switch (event.code)
     {
     case EventCode::context_switch:
-        event.value = cursor.below(uint64_t(1) << 32, "context");
+        event.value = cursor.below(context_limit, "context");
         break;
     case EventCode::registers:
         event.bytes = payload;
@@ -154,11 +154,11 @@ void Chunk::read_contexts(uint64_t count, size_t cells)
 {
     const Stream stream = page_.stream(chunk_stream::contexts);
     Cursor cursor = stream.cursor();
-    std::unordered_set<uint32_t> seen;
+    std::unordered_set<uint64_t> seen;
     for (; count; --count)
     {
         ContextRegisters entry;
-        entry.context = uint32_t(cursor.below(uint64_t(1) << 32, "context"));
+        entry.context = cursor.below(context_limit, "context");
         if (!seen.insert(entry.context).second)
             fail_invalid("context that is listed twice");
         entry.registers = Registers::decode(cursor, cells);

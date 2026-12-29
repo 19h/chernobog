@@ -186,7 +186,7 @@ const Index::PageEntry *Index::find_page(uint64_t number) const
     return find(pages, &PageEntry::number, number);
 }
 
-const Index::ContextEntry *Index::find_context(uint32_t context) const
+const Index::ContextEntry *Index::find_context(uint64_t context) const
 {
     return find(contexts, &ContextEntry::context, context);
 }
@@ -233,8 +233,8 @@ Index Index::decode(const Page &page)
 
     const Stream context_bytes = page.stream(context_chunk_stream);
     Cursor contexts = context_bytes.cursor();
-    for (const uint64_t context : read_numbers(page, context_stream, uint64_t(1) << 32))
-        index.contexts.push_back({uint32_t(context), ChunkSet::decode(contexts, count)});
+    for (const uint64_t context : read_numbers(page, context_stream, context_limit))
+        index.contexts.push_back({context, ChunkSet::decode(contexts, count)});
     contexts.finish();
     return index;
 }

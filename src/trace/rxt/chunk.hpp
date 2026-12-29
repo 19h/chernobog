@@ -23,9 +23,12 @@ struct Registers
     static Registers decode(Cursor &cursor, size_t count);
 };
 
+// Numbers of contexts, which are guest threads or CPUs, are below this.
+constexpr uint64_t context_limit = uint64_t(1) << 63;
+
 struct ContextRegisters
 {
-    uint32_t context = 0;
+    uint64_t context = 0;
     Registers registers;
 };
 

@@ -142,7 +142,7 @@ void Replay::next_event()
 }
 
 // Continues a context with its registers, which `waiting_` holds.
-void Replay::switch_to(uint32_t context)
+void Replay::switch_to(uint64_t context)
 {
     const auto found = waiting_.find(context);
     if (found == waiting_.end())
@@ -173,7 +173,7 @@ void Replay::apply_events(bool transfers)
         {
         case EventCode::context_switch:
             if (event.value != context_)
-                switch_to(uint32_t(event.value));
+                switch_to(event.value);
             break;
         case EventCode::registers:
             event.each_register(

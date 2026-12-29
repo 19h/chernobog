@@ -280,8 +280,8 @@ const Lane *Recording::find_lane(uint32_t id) const
 
 bool Recording::is_complete() const
 {
-    return std::all_of(lanes_.begin(), lanes_.end(),
-                       [](const Lane &lane) { return lane.end.has_value(); });
+    return !lanes_.empty() && std::all_of(lanes_.begin(), lanes_.end(),
+                                          [](const Lane &lane) { return lane.end.has_value(); });
 }
 
 std::vector<Form> Recording::forms(const Lane &lane) const

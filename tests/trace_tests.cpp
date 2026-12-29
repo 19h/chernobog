@@ -107,7 +107,7 @@ void test_vectors(const std::string &folder)
     std::vector<std::string> lines;
     for (std::string line; std::getline(list, line);)
         lines.push_back(line);
-    check(lines.size() >= 1581, "the list of vectors is complete");
+    check(lines.size() >= 1790, "the list of vectors is complete");
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
     for (unsigned count = std::min(8u, std::max(1u, std::thread::hardware_concurrency())); count;
@@ -224,6 +224,10 @@ void test_queries(const std::string &folder)
     const File file = read_file(folder + "/groups.rxt");
     const rxt::Recording recording = rxt::Recording::open(view(file));
     check(recording.lanes().size() == 2, "a recording with a separated lane");
+    // An interrupted recorder can leave nothing but the configuration.
+    const auto lanes = file.begin() + ptrdiff_t(recording.directory().pages[1].offset);
+    const File start(file.begin(), lanes);
+    check(!rxt::Recording::open(view(start)).is_complete(), "a recording without lanes");
     for (const rxt::Lane &lane : recording.lanes())
     {
         const std::vector<rxt::Form> forms = recording.forms(lane);

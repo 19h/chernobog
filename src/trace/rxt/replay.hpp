@@ -42,7 +42,7 @@ class Replay
     void run_to(uint32_t position);
 
     // What the next instruction finds; see `prepare`.
-    uint32_t context() const { return context_; }
+    uint64_t context() const { return context_; }
     uint64_t window() const { return window_; }
     std::optional<uint64_t> cell(size_t index) const
     {
@@ -109,7 +109,7 @@ class Replay
     void plan_forms(const std::vector<Form> &forms, const Architecture &architecture);
     void read_values(const std::vector<uint8_t> &classes);
     void apply_events(bool transfers);
-    void switch_to(uint32_t context);
+    void switch_to(uint64_t context);
     void next_event();
     uint64_t stored(size_t index, bool failed);
 
@@ -121,13 +121,13 @@ class Replay
     size_t cells_ = 0;
     std::optional<uint16_t> flags_;
     FlagLayout layout_ = FlagLayout::none;
-    uint32_t context_ = 0;
+    uint64_t context_ = 0;
     uint64_t window_ = 0;
     // The cells of the active context, followed by the values of the current
     // instruction, and which cells are known.
     std::vector<uint64_t> operands_;
     std::vector<uint8_t> known_;
-    std::unordered_map<uint32_t, Registers> waiting_;
+    std::unordered_map<uint64_t, Registers> waiting_;
     std::vector<Plan> plans_;
     // One for each plan.
     std::vector<Feed> feeds_;
