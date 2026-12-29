@@ -1,0 +1,126 @@
+#pragma once
+#include "index.hpp"
+#include <functional>
+
+namespace chernobog::trace::rxt
+{
+// Where a page is in the file.
+struct PageRef
+{
+    uint64_t offset = 0;
+    // Bytes including the header.
+    uint64_t length = 0;
+    // See `PageKind`. Newer recorders may use others.
+    uint8_t kind = 0;
+    uint32_t lane = 0;
+    uint64_t base = 0;
+};
+
+// The pages of a recording in the order of the file.
+struct Directory
+{
+    std::vector<PageRef> pages;
+    // SHA-256 of the digests of all pages. It identifies the recording by its
+    // content.
+    Digest identity{};
+    // End of the last page.
+    uint64_t end = 0;
+    // Whether the recorder has written the directory, which it does last.
+    bool finished = false;
+};
+
+// Where a lane separated from another one, as after a process fork. It
+// continues with the contexts, registers and first forms of its origin.
+struct Origin
+{
+    uint32_t lane = 0;
+    // Instructions of the origin that precede the separation.
+    uint64_t instruction = 0;
+    uint64_t forms = 0;
+};
+
+enum class EndReason : uint8_t
+{
+    // The recorder was asked to finish.
+    completed = 1,
+    end_address = 2,
+    instruction_limit = 3,
+    size_limit = 4,
+    window_limit = 5,
+    cancelled = 6,
+    guest_exit = 7,
+    // The recorder failed. Everything before the end is valid.
+    failed = 8,
+    never_triggered = 9,
+    // Execution continued in a way that cannot be recorded.
+    unsupported = 10
+};
+
+struct LaneEnd
+{
+    EndReason reason = EndReason::completed;
+    uint64_t instructions = 0;
+    // Including those of the origin.
+    uint64_t forms = 0;
+    uint64_t chunks = 0;
+    // Instructions that ran but were not recorded, where that is known.
+    std::optional<uint64_t> omitted;
+    // For people, such as an exit status or an error.
+    std::string detail;
+};
+
+// A sequence of instructions with an exact order.
+struct Lane
+{
+    uint32_t id = 0;
+    std::string name;
+    std::optional<Origin> origin;
+    // Missing when the recorder was interrupted.
+    std::optional<LaneEnd> end;
+    std::vector<PageRef> code, chunks, indexes;
+
+    // The chunk that contains an instruction, counted from the start of the
+    // lane. The last chunk also answers for later instructions.
+    std::optional<size_t> chunk_of(uint64_t instruction) const;
+};
+
+// An opened recording. It refers to the bytes of the file, usually a mapping,
+// and reads only the pages that a query needs. Every function throws
+// FormatError when the file is damaged.
+class Recording
+{
+  public:
+    static Recording open(Bytes file);
+
+    const Config &config() const { return config_; }
+    const Directory &directory() const { return directory_; }
+    // In ascending order of their identifiers.
+    const std::vector<Lane> &lanes() const { return lanes_; }
+    const Lane *find_lane(uint32_t id) const;
+    // Whether every lane was recorded to its end.
+    bool is_complete() const;
+
+    // The forms of a lane, starting with those of its origin.
+    std::vector<Form> forms(const Lane &lane) const;
+    Chunk chunk(const Lane &lane, size_t number) const;
+    // The indexes of a lane. Chunks that an interrupted recorder has not
+    // indexed are read instead.
+    std::vector<Index> index(const Lane &lane) const;
+
+    // Checks every digest and restores every instruction. `progress` gets the
+    // number of restored instructions and returns whether to go on. Returns
+    // false when it did not.
+    bool verify(const std::function<bool(uint64_t)> &progress) const;
+
+  private:
+    Page load(const PageRef &page) const;
+    void add_page(const PageRef &page, std::map<uint32_t, Lane> &lanes) const;
+    void append_forms(const Lane &lane, uint64_t limit, size_t depth,
+                      std::vector<Form> &forms) const;
+
+    Bytes file_;
+    Config config_;
+    Directory directory_;
+    std::vector<Lane> lanes_;
+};
+} // namespace chernobog::trace::rxt

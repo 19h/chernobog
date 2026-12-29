@@ -1,6 +1,7 @@
 # These digests identify exact bytes on every release platform.
 patches/cobra/*.patch -text
 tests/fixtures/mba_cobra_positive_manifest.json -text
+tests/fixtures/trace/* -text
 # Keep source fingerprints invariant across native Git checkout defaults.
 src/**/*.c text eol=lf
 src/**/*.cc text eol=lf

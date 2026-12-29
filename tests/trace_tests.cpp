@@ -1,0 +1,300 @@
+#include "trace/rxt/replay.hpp"
+#include "trace/rxt/transcript.hpp"
+#include "trace/wide.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <sstream>
+#include <thread>
+
+using namespace chernobog::trace;
+
+namespace
+{
+std::atomic<int> failures{0};
+
+void check(bool condition, const std::string &description)
+{
+    if (condition)
+        return;
+    std::fprintf(stderr, "FAIL: %s\n", description.c_str());
+    ++failures;
+}
+
+using File = std::vector<uint8_t>;
+
+Bytes view(const File &file) { return {file.data(), file.size()}; }
+
+std::string hex(const Digest &digest, size_t length) { return to_hex({digest.data(), length}); }
+
+std::string outcome(const File &file)
+{
+    try
+    {
+        return hex(rxt::transcript_digest(rxt::Recording::open(view(file))), 8);
+    }
+    catch (const FormatError &)
+    {
+        return "error";
+    }
+}
+
+// Changes a byte of a page and corrects the digest of the page. The page after
+// the last one is the directory.
+File flip(File file, size_t page, size_t offset, uint8_t mask)
+{
+    const rxt::Recording recording = rxt::Recording::open(view(file));
+    const rxt::Directory &directory = recording.directory();
+    size_t start = size_t(directory.end), length = file.size() - 32 - start;
+    if (page < directory.pages.size())
+    {
+        start = size_t(directory.pages[page].offset);
+        length = size_t(directory.pages[page].length);
+    }
+    uint8_t *const bytes = file.data() + start;
+    bytes[offset] ^= mask;
+    Sha256 digest;
+    digest.update({bytes, 32});
+    digest.update({bytes + 64, length - 64});
+    const Digest corrected = digest.finish();
+    std::copy(corrected.begin(), corrected.end(), bytes + 32);
+    return file;
+}
+
+File read_file(const std::string &path)
+{
+    std::ifstream stream(path, std::ios::binary);
+    return File(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+// Recordings that every reader has to understand in the same way. Each line of
+// `vectors.txt` names a file, a change to it, and what must be found.
+void test_vector(const std::string &folder, const std::string &line)
+{
+    std::istringstream fields(line);
+    std::string kind, name, expected, found;
+    fields >> kind >> name;
+    const File file = read_file(folder + "/" + name);
+    if (kind == "whole")
+    {
+        fields >> expected;
+        const rxt::Recording recording = rxt::Recording::open(view(file));
+        found = hex(rxt::transcript_digest(recording), 32);
+        check(recording.is_complete() && recording.verify(nullptr), "complete: " + line);
+    }
+    else if (kind == "cut")
+    {
+        size_t length = 0;
+        fields >> length >> expected;
+        found = outcome(File(file.begin(), file.begin() + ptrdiff_t(length)));
+    }
+    else if (kind == "flip")
+    {
+        size_t page = 0, offset = 0;
+        unsigned mask = 0;
+        fields >> page >> offset >> mask >> expected;
+        found = outcome(flip(file, page, offset, uint8_t(mask)));
+    }
+    check(!expected.empty() && found == expected, line + " but found " + found);
+}
+
+void test_vectors(const std::string &folder)
+{
+    std::ifstream list(folder + "/vectors.txt");
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(list, line);)
+        lines.push_back(line);
+    check(lines.size() >= 1581, "the list of vectors is complete");
+    std::atomic<size_t> next{0};
+    std::vector<std::thread> threads;
+    for (unsigned count = std::min(8u, std::max(1u, std::thread::hardware_concurrency())); count;
+         --count)
+        threads.emplace_back(
+            [&]
+            {
+                for (size_t line; (line = next++) < lines.size();)
+                {
+                    try
+                    {
+                        test_vector(folder, lines[line]);
+                    }
+                    catch (const std::exception &error)
+                    {
+                        check(false, lines[line] + ": " + error.what());
+                    }
+                }
+            });
+    for (std::thread &thread : threads)
+        thread.join();
+}
+
+void test_digest()
+{
+    const auto digest = [](const std::string &text, size_t part)
+    {
+        Sha256 sha;
+        for (size_t at = 0; at < text.size(); at += part)
+            sha.update({text.data() + at, std::min(part, text.size() - at)});
+        return hex(sha.finish(), 32);
+    };
+    check(digest("", 1) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "SHA-256 of nothing");
+    check(digest("abc", 1) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+          "SHA-256 of a short text");
+    const std::string million(1000000, 'a');
+    for (const size_t part : {1, 55, 64, 100, 1000000})
+        check(digest(million, part) ==
+                  "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+              "SHA-256 of a million letters in parts of " + std::to_string(part));
+}
+
+void test_integers()
+{
+    const uint8_t largest[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1};
+    Cursor cursor({largest, sizeof largest});
+    check(cursor.varint() == ~uint64_t(0) && cursor.empty(), "the largest integer");
+    uint8_t larger[10];
+    std::copy(std::begin(largest), std::end(largest), larger);
+    larger[9] = 2;
+    const auto rejected = [](Bytes bytes, auto read)
+    {
+        try
+        {
+            Cursor untrusted(bytes);
+            read(untrusted);
+            return false;
+        }
+        catch (const FormatError &)
+        {
+            return true;
+        }
+    };
+    const auto varint = [](Cursor &bytes) { bytes.varint(); };
+    check(rejected({larger, sizeof larger}, varint), "an integer of 65 bits");
+    check(rejected({largest, 9}, varint), "an integer that is cut off");
+    check(rejected({largest, sizeof largest}, [](Cursor &bytes) { bytes.count(8); }),
+          "a count that the bytes cannot hold");
+}
+
+void test_text()
+{
+    const auto valid = [](const char *text) { return is_utf8({text, std::strlen(text)}); };
+    for (const char *text : {"", "plain", "\xc2\x80", "\xe2\x82\xac", "\xed\x9f\xbf",
+                             "\xf0\x90\x80\x80", "\xf4\x8f\xbf\xbf"})
+        check(valid(text), "text in UTF-8");
+    // A lone following byte, long forms, a surrogate, a number that is too
+    // large, and sequences that end early.
+    for (const char *text : {"\x80", "\xc0\x80", "\xe0\x80\x80", "\xf0\x8f\x80\x80", "\xed\xa0\x80",
+                             "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xc3", "\xe2\x82", "\xe2x"})
+        check(!valid(text), "bytes that are not UTF-8");
+}
+
+void test_wide_numbers()
+{
+    uint64_t state = 1;
+    const auto random = [&state]
+    {
+        state = state * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+        return (state ^ state >> 29) >> (state >> 58);
+    };
+    bool same = true;
+    for (int round = 0; round < 100000; ++round)
+    {
+        const uint64_t x = random(), y = random() | 1, low = random();
+        const Wide product = multiply(x, y), other = portable::multiply(x, y);
+        same &= product.low == other.low && product.high == other.high;
+        same &= product.low == x * y;
+        const uint64_t high = x % y;
+        const Quotient quotient = divide({low, high}, y);
+        const Wide long_division = portable::divide(high, low, y);
+        same &= quotient.quotient == long_division.low && quotient.remainder == long_division.high;
+        // The quotient times the divisor plus the remainder is the dividend.
+        const Wide back = multiply(quotient.quotient, y);
+        const uint64_t sum = back.low + quotient.remainder;
+        same &= sum == low && back.high + (sum < back.low) == high;
+    }
+    check(same, "products and quotients of 128 bits");
+}
+
+void test_queries(const std::string &folder)
+{
+    const File file = read_file(folder + "/groups.rxt");
+    const rxt::Recording recording = rxt::Recording::open(view(file));
+    check(recording.lanes().size() == 2, "a recording with a separated lane");
+    for (const rxt::Lane &lane : recording.lanes())
+    {
+        const std::vector<rxt::Form> forms = recording.forms(lane);
+        const std::vector<rxt::Index> index = recording.index(lane);
+        check(!lane.chunk_of(0) == lane.chunks.empty(), "the first instruction has a chunk");
+        // The index and the chunks agree on every form.
+        std::vector<uint64_t> executions(forms.size()), indexed(forms.size());
+        for (size_t number = 0; number < lane.chunks.size(); ++number)
+        {
+            const rxt::Chunk chunk = recording.chunk(lane, number);
+            const rxt::Index &group = index[number / rxt::index_group];
+            check(lane.chunk_of(chunk.base()) == number, "the chunk of an instruction");
+            for (const rxt::FormCount &count : chunk.form_counts())
+            {
+                executions[count.form] += count.executions;
+                const rxt::Index::FormEntry *entry = group.find_form(count.form);
+                check(entry && entry->chunks.contains(number % rxt::index_group),
+                      "the index lists the chunk of a form");
+            }
+            // Running to a position gives the same registers as single steps.
+            rxt::Replay stepped(chunk, forms, recording.config().architecture);
+            rxt::Replay direct(chunk, forms, recording.config().architecture);
+            rxt::Replay::Step step;
+            const uint32_t middle = chunk.instructions() / 2;
+            while (stepped.position() < middle && stepped.step(step))
+                ;
+            stepped.prepare();
+            direct.run_to(middle);
+            bool same = stepped.context() == direct.context();
+            for (size_t cell = 0; cell < recording.config().architecture.cells; ++cell)
+                same &= stepped.cell(cell) == direct.cell(cell);
+            check(same, "registers in the middle of a chunk");
+        }
+        for (const rxt::Index &group : index)
+            for (const rxt::Index::FormEntry &entry : group.forms)
+                indexed[entry.form] += entry.executions;
+        check(executions == indexed, "the index counts executions");
+    }
+    int reports = 0;
+    check(!recording.verify([&](uint64_t) { return ++reports < 3; }) && reports == 3,
+          "a check can be cancelled");
+}
+
+void test_chunk_sets()
+{
+    rxt::ChunkSet set;
+    check(set.empty() && !set.next(0) && !set.previous(rxt::index_group), "an empty set");
+    for (const size_t chunk : {3, 64, 200, 255})
+        set.insert(chunk);
+    check(set.size() == 4 && set.next(0) == 3u && set.next(4) == 64u && set.next(255) == 255u &&
+              !set.next(256),
+          "the next chunk of a set");
+    check(set.previous(256) == 255u && set.previous(255) == 200u && set.previous(64) == 3u &&
+              !set.previous(3) && !set.previous(0),
+          "the previous chunk of a set");
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc != 2)
+    {
+        std::fprintf(stderr, "usage: %s FOLDER\n", argv[0]);
+        return 2;
+    }
+    test_digest();
+    test_integers();
+    test_text();
+    test_wide_numbers();
+    test_chunk_sets();
+    test_queries(argv[1]);
+    test_vectors(argv[1]);
+    return failures ? 1 : 0;
+}

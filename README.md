@@ -865,6 +865,19 @@ Test coverage includes:
 - Hikari XOR-string recovery with both terminator forms and corruption rejection
 - rax hybrid-engine regression: ARM64 memory mapping and accounting, external/application boundaries, Objective-C entry ABI, decoder/SMIR analysis, in-flight cancellation, and worker/evidence generation
 
+The reader of `.rxt` execution recordings in `src/trace` needs neither the IDA
+SDK nor rax, so it can be built and tested on its own:
+
+```bash
+cmake -S src/trace -B build-trace
+cmake --build build-trace --config Release
+ctest --test-dir build-trace --build-config Release --output-on-failure
+```
+
+Its tests compare what it restores from the
+[published test vectors](tests/fixtures/trace/vectors.txt) of the format,
+including truncated and damaged files. No plugin feature uses the reader yet.
+
 Disposable live-IDB scripts under `tests/ida_early_*_smoke.py` cover x86
 call/pop CFG recovery at native, flowchart, and codegen stages plus ARM64
 preoptimized constant/character reconstruction. The parameterized

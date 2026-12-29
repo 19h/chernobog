@@ -631,6 +631,10 @@ endif()
 # Portable core regression tests do not require an IDA runtime. They exercise bitvector semantics
 # and the alignment-sensitive hashing utilities used by the AST matcher.
 include(CTest)
+
+# The reader of execution recordings. It needs neither IDA nor rax.
+add_subdirectory(src/trace)
+
 if(BUILD_TESTING)
     add_executable(chernobog_arm64e_tests tests/arm64e_tests.cpp)
     target_include_directories(chernobog_arm64e_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

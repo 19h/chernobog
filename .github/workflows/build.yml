@@ -58,6 +58,28 @@ jobs:
           done
           git submodule status --recursive
 
+  # The reader of execution recordings builds without the IDA SDK, submodules or Rust.
+  trace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    name: Trace reader on ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure
+        run: cmake -S src/trace -B build-trace
+
+      - name: Build
+        run: cmake --build build-trace --config Release --parallel 4
+
+      - name: Test
+        run: ctest --test-dir build-trace --build-config Release --output-on-failure
+
   build:
     needs: validate-source
     strategy:
