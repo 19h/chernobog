@@ -78,7 +78,7 @@ void decode_forms(const Page &page, size_t cells, std::vector<Form> &out)
     Cursor effects = effect_bytes.cursor();
     RuleReader rules(operations.bytes(), operands.bytes(), constants.bytes());
     uint64_t expected = 0;
-    out.reserve(out.size() + size_t(forms));
+    // Reserving the exact size for each page would move all forms every time.
     for (uint64_t index = 0; index < forms; ++index)
     {
         Form form;
