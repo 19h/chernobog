@@ -43,6 +43,31 @@ __attribute__((noinline)) int check_words(uint64_t x)
     return pair.first == UINT64_C(0x87543126) && pair.second == UINT64_C(0x87543127);
 }
 
+__attribute__((noinline)) int check_word_loop(uint64_t x)
+{
+    const uint64_t inputs[] = {x, ~x, x + 1};
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        struct words pair = packed_words(inputs[i]);
+        if (pair.first != UINT64_C(0x87543126) || pair.second != UINT64_C(0x87543127))
+            return 0;
+    }
+    return 1;
+}
+
+// The address spill is still live on one arm of the branch after local
+// optimization. It must not be discarded with dead inlined pointer copies.
+__attribute__((noinline)) uint64_t live_pointer(uint64_t x)
+{
+    uint64_t value = x + 17;
+    uint64_t *p = &value;
+    if (x != 0)
+        return *p;
+    return 0;
+}
+
+__attribute__((noinline)) uint64_t use_pointer(uint64_t x) { return live_pointer(x) + 1; }
+
 // A similar pair of loads followed by a partial write is not the same
 // return pattern, even when the caller spills both registers side by side.
 __attribute__((naked, noinline, no_stack_protector)) struct words changed_high(uint64_t x)
@@ -69,7 +94,8 @@ int main(void)
     uint64_t x = 0;
     for (unsigned i = 0; i < 4096; ++i)
     {
-        if (!check_words(x) || packed_difference(x) != 173 || check_changed(x) != ((x & 255) ^ 1))
+        if (!check_words(x) || !check_word_loop(x) || packed_difference(x) != 173 ||
+            check_changed(x) != ((x & 255) ^ 1) || use_pointer(x) != (x ? x + 18 : 1))
             return 1;
         x = x * UINT64_C(6364136223846793005) + 1;
     }

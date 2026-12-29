@@ -88,9 +88,23 @@ jump exits and already-emitted native restores decline the adapter.
 
 When the inlined IR omits those restores, the adapter captures the proven
 nonvolatile general registers at the original call and restores them on every
-validated normal return edge. Native frame-pointer/stack handling remains with
-the decompiler. Ordinary calls retain their ABI clobbers. This prevents a callee's
-scratch table pointer from replacing the caller's live object pointer.
+validated normal return edge. Ordinary calls retain their ABI clobbers. This
+prevents a callee's scratch table pointer from replacing the caller's live
+object pointer.
+
+The decompiler assigns temporary stack offsets to the inlined frame. A native
+`lea reg, [rbp - n]` can remain a subtraction even when a direct access to the
+same local already uses the relocated offset. Before local optimization, the
+adapter uses the address of that slot instead. It requires a matching native
+and generated displacement, a direct access at the same displacement in the
+same entry block, and a consistent frame base. It never uses the caller's frame
+size to guess an offset.
+
+After local propagation, an unused store of `&local` to another temporary slot
+can keep the entire frame address-taken. The adapter removes these spills as a
+group only if no other operand references any destination byte, no other
+temporary stack address escapes, and the inlined blocks have no unresolved
+indirect accesses. An external frame or an incomplete scan retains the stores.
 
 | Bound | Limit |
 | --- | --- |
@@ -99,6 +113,8 @@ scratch table pointer from replacing the caller's live object pointer.
 | Function snapshot | 128 chunks; 16 KiB total code per root/source function |
 | Outlined native body | One chunk, 16 KiB, at most 1,024 instructions |
 | Inlined IR | At most 128 blocks and 8,192 inspected instructions |
+| Frame address matching | 1,024 entry-block instructions, local frame at most 1 MiB |
+| Dead address spills | 1,024 blocks, 4,096 instructions, 16,384 operand visits |
 
 For `I` native instructions, `M` IR instructions, `R` admitted registers and `E`
 normal exits, preservation uses `O((I + M) log I + R * E)` time and

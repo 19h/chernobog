@@ -46,15 +46,54 @@ def call_shape(caller, target):
     raise AssertionError("missing direct call")
 
 
+def outline(ea):
+    function = ida_funcs.get_func(ea)
+    function.flags |= ida_funcs.FUNC_OUTLINE
+    assert ida_funcs.update_func(function)
+    ida_auto.auto_wait()
+    hx.clear_cached_cfuncs()
+
+
+def inline_spills(caller):
+    mba = hx.gen_microcode(
+        hx.decomp_ranges_t(caller), None, None, hx.DECOMP_NO_CACHE, hx.MMAT_LOCOPT
+    )
+    assert mba and mba.has_outlines()
+    spills = set()
+    loads = set()
+    for index in range(mba.qty):
+        block = mba.get_mblock(index)
+        if not block.flags & hx.MBL_INLINED:
+            continue
+        ins = block.head
+        while ins:
+            if ins.opcode == hx.m_mov and ins.l.t == hx.mop_a and ins.d.t == hx.mop_S:
+                assert ins.l.a.t == hx.mop_S and ins.l.a.s.off < mba.tmpstk_size
+                spills.add(ins.d.s.off)
+            if ins.opcode == hx.m_ldx and ins.r.t == hx.mop_S:
+                loads.add(ins.r.s.off)
+            ins = ins.next
+    return spills, loads
+
+
 def main():
     ida_auto.auto_wait()
     assert hx.init_hexrays_plugin()
     assert ida_loader.load_plugin(os.environ["CHERNOBOG_PLUGIN_PATH"])
     assert evaluate("chernobog_activate()")
-    names = ("packed_words", "check_words", "changed_high", "check_changed", "packed_difference")
+    names = (
+        "packed_words",
+        "check_words",
+        "changed_high",
+        "check_changed",
+        "packed_difference",
+        "check_word_loop",
+        "live_pointer",
+        "use_pointer",
+    )
     addresses = [idc.get_name_ea_simple(name) for name in names]
     assert ida_idaapi.BADADDR not in addresses
-    target, caller, changed, negative, difference = addresses
+    target, caller, changed, negative, difference, loop, live, user = addresses
     original = {ea: ida_bytes.get_bytes(ea, ida_funcs.get_func(ea).end_ea - ea) for ea in addresses}
     assert call_shape(caller, target) == (16, 1)
     assert call_shape(negative, changed)[0] == 8
@@ -92,6 +131,19 @@ def main():
         report[profile + "pair"] = text
         assert re.search(r"\.first\s*=\s*(?:2270441766|0x87543126)[uUlL]*;", text), text
         assert re.search(r"\.second\s*=\s*(?:2270441767|0x87543127)[uUlL]*;", text), text
+    # Inlining relocates the three address-taken words into temporary stack
+    # storage. The same callee must work at two different caller frame sizes.
+    outline(target)
+    for site in (caller, loop):
+        assert inline_spills(site) == (set(), set())
+        for profile in ("", "deep_"):
+            text = evaluate(f"chernobog_{profile}deobfuscate_text({site})")
+            report[profile + "outlined_" + idc.get_func_name(site)] = text
+            assert re.search(r"\{\s*return 1[uUlL]*;\s*\}", text), text
+        assert ida_funcs.get_func(target).flags & ida_funcs.FUNC_OUTLINE
+    outline(live)
+    spills, loads = inline_spills(user)
+    assert spills & loads, "a later block still reads the spilled pointer"
     assert all(ida_bytes.get_bytes(ea, len(data)) == data for ea, data in original.items())
     (Path(os.environ["IDAUSR"]).parent / "packed_words.json").write_text(
         json.dumps(report, indent=2)

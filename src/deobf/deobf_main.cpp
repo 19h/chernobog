@@ -278,17 +278,14 @@ static bool prefers_ctree_mba_budget(const mbl_array_t *mba)
     return false;
 }
 
-static bool has_spilled_packed_inputs(const mbl_array_t *mba)
+static bool has_spilled_packed_inputs(const mblock_t *block, size_t &visited)
 {
     using namespace chernobog::mba_smt;
-    if (mba->qty < 2 || mba->qty > int(limits::blocks) || inf_is_be())
-        return false;
+    const auto *mba = block->mba;
     std::set<sval_t> extended;
     const auto spilled = [&](const mop_t &arg)
     { return arg.t == mop_S && arg.s && arg.s->mba == mba && extended.count(arg.s->off); };
-    size_t visited = 0;
-    for (const auto *ins = mba->get_mblock(1)->head; ins && visited++ < limits::statements;
-         ins = ins->next)
+    for (const auto *ins = block->head; ins && visited++ < limits::statements; ins = ins->next)
     {
         if (ins->opcode == m_mov && ins->l.t == mop_d && ins->l.d &&
             packed_qword_helper(*ins->l.d) != m_nop)
@@ -313,16 +310,29 @@ static int run_semantic_mba(mbl_array_t *mba)
     auto *state = get_deobf_state();
     if (!state || !mba)
         return 0;
+    auto &budget = state->mba_smt_budgets[mba->entry_ea];
     // The extra calls-stage analysis recovers narrowed loop-carried constants.
     const bool has_loop = has_reachable_mba_loop(mba);
-    if (mba->maturity == MMAT_CALLS && !has_loop)
+    if (mba->maturity == MMAT_CALLS && (!has_loop || budget.defer_packed_spills))
         return 0;
-    // Two stack-resident vector arguments split the arithmetic into unrelated
-    // prefixes. Save the acyclic budget until propagation exposes the low lane.
-    if (mba->maturity == MMAT_LOCOPT && !has_loop && has_spilled_packed_inputs(mba))
-        return 0;
+    // An outlined expression can be straight-line even inside a caller loop.
+    // Wait for global propagation to remove its duplicate spill computations.
+    if (mba->maturity == MMAT_LOCOPT && !inf_is_be() &&
+        mba->qty <= int(chernobog::mba_smt::limits::blocks))
+    {
+        size_t visited = 0;
+        for (int i = 1; i < mba->qty; ++i)
+        {
+            const auto *block = mba->get_mblock(i);
+            if (((!has_loop && i == 1) || (block->flags & MBL_INLINED)) &&
+                has_spilled_packed_inputs(block, visited))
+            {
+                budget.defer_packed_spills = true;
+                return 0;
+            }
+        }
+    }
 
-    auto &budget = state->mba_smt_budgets[mba->entry_ea];
     const unsigned total_limit = budget.limit_ms;
     struct RestoreBudget
     {

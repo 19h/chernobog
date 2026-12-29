@@ -51,9 +51,11 @@ or `_mm_xor_si128`. Both inputs must be zero-extended 64-bit words. Each low
 lane depends only on those words, including when a sum overflows. The adapter
 checks synthetic helper identity, purity, argument trees and call effects. It
 does not model general vector values, high lanes or ordinary function calls.
-If the two inputs are still spilled in the entry block of an acyclic function,
-the semantic pass waits for global propagation instead of spending its early
-budget on the separate prefixes.
+If the two inputs are still spilled in the entry block of an acyclic function
+or in an inlined block, the semantic pass waits for global propagation. This
+also applies to a straight-line helper in a caller loop: the calls stage may
+still contain duplicate copies of each operand. Deferral lasts only for the
+current microcode generation.
 
 For complete cancellations, the scalar search collects scaled words modulo the
 result width, using `~w = -1 - w` and `~x & ~(x | y) = ~(x | y)`. It proposes a
@@ -426,7 +428,9 @@ done
 
 The native loop checks 4,096 inputs. The IDA probe checks both profiles,
 compares against the disabled pass, and rejects return widening after a partial
-register write or an explicit scalar declaration.
+register write or an explicit scalar declaration. It then marks the helper
+outlined in the disposable database and checks a single call, a call inside a
+loop, and a separate example with a pointer spill read in a later block.
 
 | ID | Assumption / dependent results | Falsification probe |
 |---|---|---|

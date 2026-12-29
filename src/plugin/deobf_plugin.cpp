@@ -721,6 +721,13 @@ static ssize_t idaapi hexrays_callback(void *ud, hexrays_event_t event, va_list 
                       static_cast<unsigned long long>(mba != nullptr ? mba->entry_ea : BADADDR));
         }
     }
+    else if (event == hxe_locopt)
+    {
+        mba_t *mba = va_arg(va, mba_t *);
+        if (mba && mba->has_outlines() && !is_disabled_mode_enabled() &&
+            chernobog_function_deobfuscation_enabled(mba->entry_ea))
+            chernobog::ida_analysis::remove_dead_inline_addresses(mba);
+    }
     else if (event == hxe_begin_inlining)
     {
         codegen_t *codegen = va_arg(va, codegen_t *);
