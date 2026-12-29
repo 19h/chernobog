@@ -157,6 +157,32 @@ ChunkSet ChunkSet::decode(Cursor &cursor, size_t chunks)
     return set;
 }
 
+void ChunkSet::encode(Output &out, size_t chunks) const
+{
+    const size_t count = size(), bytes = (chunks + 7) / 8;
+    const size_t first = next(0).value_or(0), end = previous(index_group).value_or(0) + 1;
+    if (count && count == chunks)
+        out.u8(every_chunk);
+    else if (count > 1 && end - first == count)
+    {
+        out.u8(run);
+        out.u8(uint8_t(first));
+        out.u8(uint8_t(count - 1));
+    }
+    else if (count < bytes || !count)
+    {
+        out.u8(uint8_t(count));
+        for (std::optional<size_t> chunk = next(0); chunk; chunk = next(*chunk + 1))
+            out.u8(uint8_t(*chunk));
+    }
+    else
+    {
+        out.u8(bitmap);
+        for (size_t index = 0; index < bytes; ++index)
+            out.u8(uint8_t(words_[index / 8] >> (index % 8 * 8)));
+    }
+}
+
 bool Index::ChunkEntry::operator==(const ChunkEntry &other) const
 {
     return instructions == other.instructions && epoch == other.epoch && window == other.window &&
@@ -245,6 +271,61 @@ Index Index::decode(const Page &page)
         index.contexts.push_back({context, ChunkSet::decode(contexts, count)});
     contexts.finish();
     return index;
+}
+
+PageBuilder Index::encode(uint32_t lane) const
+{
+    PageBuilder page(PageKind::index, lane, first);
+    const size_t count = chunks.size();
+    Output entries;
+    ChunkEntry previous;
+    for (const ChunkEntry &entry : chunks)
+    {
+        entries.varint(entry.instructions);
+        entries.signed_varint(int64_t(entry.epoch - previous.epoch));
+        entries.signed_varint(int64_t(entry.window - previous.window));
+        entries.u8(entry.barrier);
+        previous = entry;
+    }
+    page.stream(chunk_stream_id, std::move(entries));
+
+    Output form_numbers, executions, form_chunks;
+    uint64_t next = 0;
+    for (const FormEntry &entry : forms)
+    {
+        form_numbers.varint(entry.form - next);
+        next = uint64_t(entry.form) + 1;
+        executions.varint(entry.executions);
+        entry.chunks.encode(form_chunks, count);
+    }
+    page.stream(form_stream, std::move(form_numbers));
+    page.stream(form_count_stream, std::move(executions));
+    page.stream(form_chunk_stream, std::move(form_chunks));
+
+    Output page_numbers, reads, changes;
+    next = 0;
+    for (const PageEntry &entry : pages)
+    {
+        page_numbers.varint(entry.number - next);
+        next = entry.number + 1;
+        entry.reads.encode(reads, count);
+        entry.changes.encode(changes, count);
+    }
+    page.stream(page_stream, std::move(page_numbers));
+    page.stream(page_read_stream, std::move(reads));
+    page.stream(page_change_stream, std::move(changes));
+
+    Output context_numbers, context_chunks;
+    next = 0;
+    for (const ContextEntry &entry : contexts)
+    {
+        context_numbers.varint(entry.context - next);
+        next = entry.context + 1;
+        entry.chunks.encode(context_chunks, count);
+    }
+    page.stream(context_stream, std::move(context_numbers));
+    page.stream(context_chunk_stream, std::move(context_chunks));
+    return page;
 }
 
 void IndexBuilder::add(const Chunk &chunk)

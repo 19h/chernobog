@@ -74,4 +74,7 @@ struct Form
 
 // Appends the forms of a code page for an architecture with `cells` cells.
 void decode_forms(const Page &page, size_t cells, std::vector<Form> &out);
+// A code page with the forms from number `base` on. Their rules can only be
+// `Op::stored` and `Op::memory`.
+PageBuilder encode_forms(uint32_t lane, const std::vector<Form> &forms, size_t base);
 } // namespace chernobog::trace::rxt

@@ -46,7 +46,11 @@ struct Architecture
     // The class of every cell.
     std::vector<RegisterClass> classes() const;
 
+    // Appends a register. It uses the next cells.
+    void add(std::string name, RegisterClass kind, uint16_t bits);
+
     static Architecture decode(Bytes bytes);
+    Output encode() const;
 };
 
 // How much a recording was asked to capture.
@@ -97,5 +101,6 @@ struct Config
 
     bool has(Capability capability) const { return capabilities & uint64_t(capability); }
     static Config decode(const Page &page);
+    PageBuilder encode() const;
 };
 } // namespace chernobog::trace::rxt

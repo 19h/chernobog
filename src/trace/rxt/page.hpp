@@ -1,7 +1,8 @@
 #pragma once
+#include "trace/output.hpp"
 #include "trace/sha256.hpp"
 #include <memory>
-#include <vector>
+#include <utility>
 
 // The container of the recording format `.rxt`, draft version 0.1: a file
 // header followed by pages, each with a digest and separately packed streams.
@@ -12,6 +13,10 @@ constexpr size_t page_header_size = 64;
 // Largest unpacked stream that a reader accepts.
 constexpr size_t max_stream = size_t(1) << 28;
 
+// The version that is read and written.
+std::string format_version();
+// Whether a file starts like a recording of any version.
+bool has_file_magic(Bytes file);
 // Rejects other files, other versions and features that are not known.
 void check_file_header(Bytes file);
 
@@ -84,5 +89,31 @@ class Page
     };
     PageHeader header_;
     std::vector<Entry> streams_;
+};
+
+// The header of a file without special features.
+std::vector<uint8_t> encode_file_header();
+
+// Puts a page together.
+class PageBuilder
+{
+  public:
+    PageBuilder(PageKind kind, uint32_t lane, uint64_t base) : kind_(kind), lane_(lane), base_(base)
+    {
+    }
+    PageKind kind() const { return kind_; }
+    uint32_t lane() const { return lane_; }
+    uint64_t base() const { return base_; }
+
+    // Adds a stream, unless it is empty.
+    void stream(uint16_t id, Output bytes);
+    // The page with its digest.
+    std::vector<uint8_t> seal() const;
+
+  private:
+    PageKind kind_;
+    uint32_t lane_;
+    uint64_t base_;
+    std::vector<std::pair<uint16_t, Output>> streams_;
 };
 } // namespace chernobog::trace::rxt

@@ -26,6 +26,7 @@ class ChunkSet
     bool operator==(const ChunkSet &other) const { return words_ == other.words_; }
 
     static ChunkSet decode(Cursor &cursor, size_t chunks);
+    void encode(Output &out, size_t chunks) const;
 
   private:
     std::array<uint64_t, index_group / 64> words_{};
@@ -77,6 +78,7 @@ struct Index
     bool operator==(const Index &other) const;
 
     static Index decode(const Page &page);
+    PageBuilder encode(uint32_t lane) const;
 };
 
 // Derives indexes from chunks.

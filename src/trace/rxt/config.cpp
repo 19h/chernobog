@@ -67,6 +67,53 @@ Architecture Architecture::decode(Bytes bytes)
     return architecture;
 }
 
+void Architecture::add(std::string name, RegisterClass kind, uint16_t bits)
+{
+    Register entry;
+    entry.name = std::move(name);
+    entry.kind = kind;
+    entry.cell = uint16_t(cells);
+    entry.bits = bits;
+    cells += entry.cells();
+    if (kind == RegisterClass::flags)
+        flags = entry.cell;
+    registers.push_back(std::move(entry));
+}
+
+Output Architecture::encode() const
+{
+    Output out;
+    out.u8(uint8_t(isa));
+    out.varint(flags ? uint64_t(*flags) + 1 : 0);
+    out.varint(registers.size());
+    for (const Register &entry : registers)
+    {
+        out.text(entry.name);
+        out.u8(uint8_t(entry.kind));
+        out.varint(entry.bits);
+    }
+    return out;
+}
+
+PageBuilder Config::encode() const
+{
+    PageBuilder page(PageKind::config, 0, 0);
+    page.stream(architecture_stream, architecture.encode());
+    Output capture;
+    capture.u8(uint8_t(profile));
+    capture.varint(capabilities);
+    capture.varint(chunk_instructions);
+    page.stream(capture_stream, std::move(capture));
+    Output entries;
+    for (const auto &property : properties)
+    {
+        entries.text(property.first);
+        entries.text(property.second);
+    }
+    page.stream(properties_stream, std::move(entries));
+    return page;
+}
+
 Config Config::decode(const Page &page)
 {
     Config config;

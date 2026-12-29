@@ -26,11 +26,21 @@ Bytes payload(Bytes bytes, const PageHeader &header)
 }
 } // namespace
 
+std::string format_version()
+{
+    return std::to_string(major_version) + '.' + std::to_string(minor_version);
+}
+
+bool has_file_magic(Bytes file)
+{
+    return file.size >= sizeof file_magic &&
+           std::equal(std::begin(file_magic), std::end(file_magic), file.begin());
+}
+
 void check_file_header(Bytes file)
 {
     Cursor cursor(file);
-    const Bytes magic = cursor.take(sizeof file_magic);
-    if (!std::equal(magic.begin(), magic.end(), file_magic))
+    if (cursor.take(sizeof file_magic); !has_file_magic(file))
         fail_invalid("not a RAX recording");
     const uint16_t major = cursor.u16(), minor = cursor.u16();
     if (cursor.u32() != byte_order)
@@ -121,5 +131,56 @@ Stream Page::stream(uint16_t id) const
         return Stream(std::move(memory), entry.unpacked);
     }
     return Stream();
+}
+
+std::vector<uint8_t> encode_file_header()
+{
+    Output header;
+    header.raw({file_magic, sizeof file_magic});
+    header.sized(major_version, 2);
+    header.sized(minor_version, 2);
+    header.sized(byte_order, 4);
+    header.u64(0);
+    header.u64(0);
+    return header.take();
+}
+
+void PageBuilder::stream(uint16_t id, Output bytes)
+{
+    if (!bytes.empty())
+        streams_.emplace_back(id, std::move(bytes));
+}
+
+std::vector<uint8_t> PageBuilder::seal() const
+{
+    Output body;
+    for (const auto &[id, bytes] : streams_)
+    {
+        if (bytes.size() > max_stream)
+            fail_unsupported("stream of this size");
+        body.sized(id, 2);
+        // Not packed.
+        body.sized(0, 2);
+        body.sized(bytes.size(), 4);
+        body.sized(bytes.size(), 4);
+    }
+    for (const auto &entry : streams_)
+        body.raw(entry.second.view());
+    Output page;
+    page.sized(page_magic, 4);
+    page.u8(uint8_t(kind_));
+    page.u8(mandatory_flag);
+    page.sized(0, 2);
+    page.sized(lane_, 4);
+    page.sized(streams_.size(), 4);
+    page.u64(body.size());
+    page.u64(base_);
+    Sha256 hash;
+    hash.update(page.view());
+    hash.update(body.view());
+    const Digest digest = hash.finish();
+    page.raw({digest.data(), digest.size()});
+    page.raw(body.view());
+    return page.take();
 }
 } // namespace chernobog::trace::rxt

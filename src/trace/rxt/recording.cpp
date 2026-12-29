@@ -1,4 +1,5 @@
 #include "recording.hpp"
+#include "container.hpp"
 #include "replay.hpp"
 #include <algorithm>
 #include <limits>
@@ -7,31 +8,6 @@ namespace chernobog::trace::rxt
 {
 namespace
 {
-constexpr size_t footer_size = 32;
-constexpr uint8_t footer_magic[8] = {'R', 'X', 'T', 'D', 'O', 'N', 'E', '\n'};
-
-namespace directory_stream
-{
-enum : uint16_t
-{
-    kinds = 1,
-    lanes = 2,
-    lengths = 3,
-    bases = 4,
-    identity = 5
-};
-} // namespace directory_stream
-
-namespace lane_stream
-{
-enum : uint16_t
-{
-    fields = 1,
-    // Name of a lane, or details about its end.
-    text = 2
-};
-} // namespace lane_stream
-
 // Reads the directory of a finished recording. Returns false when there is
 // none, and throws when it is damaged.
 bool read_directory(Bytes file, Directory &directory)
@@ -160,7 +136,7 @@ LaneEnd read_lane_end(const Page &page)
     const Stream stream = page.stream(lane_stream::fields);
     Cursor fields = stream.cursor();
     const uint8_t reason = fields.u8();
-    if (reason < uint8_t(EndReason::completed) || reason > uint8_t(EndReason::unsupported))
+    if (reason < uint8_t(EndReason::completed) || reason > uint8_t(EndReason::unknown))
         fail_invalid("reason for the end of a lane");
     end.reason = EndReason(reason);
     end.instructions = page.header().base;
@@ -173,6 +149,12 @@ LaneEnd read_lane_end(const Page &page)
     return end;
 }
 } // namespace
+
+bool is_complete(EndReason reason)
+{
+    return reason != EndReason::failed && reason != EndReason::unsupported &&
+           reason != EndReason::unknown;
+}
 
 std::optional<size_t> Lane::chunk_of(uint64_t instruction) const
 {
@@ -280,8 +262,9 @@ const Lane *Recording::find_lane(uint32_t id) const
 
 bool Recording::is_complete() const
 {
-    return !lanes_.empty() && std::all_of(lanes_.begin(), lanes_.end(),
-                                          [](const Lane &lane) { return lane.end.has_value(); });
+    return !lanes_.empty() &&
+           std::all_of(lanes_.begin(), lanes_.end(), [](const Lane &lane)
+                       { return lane.end && rxt::is_complete(lane.end->reason); });
 }
 
 std::vector<Form> Recording::forms(const Lane &lane) const

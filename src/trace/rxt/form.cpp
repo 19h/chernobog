@@ -125,4 +125,40 @@ void decode_forms(const Page &page, size_t cells, std::vector<Form> &out)
     effects.finish();
     rules.finish();
 }
+
+PageBuilder encode_forms(uint32_t lane, const std::vector<Form> &forms, size_t base)
+{
+    Output count, addresses, shapes, bytes, effects, operations;
+    count.varint(forms.size() - base);
+    uint64_t expected = 0;
+    for (size_t number = base; number < forms.size(); ++number)
+    {
+        const Form &form = forms[number];
+        if (form.bytes.size() > max_instruction)
+            fail_invalid("length of an instruction");
+        addresses.signed_varint(int64_t(form.address - expected));
+        expected = form.address + form.bytes.size();
+        shapes.u8(uint8_t(form.bytes.size()));
+        shapes.u8(form.mode);
+        shapes.u8(uint8_t(form.flow));
+        bytes.raw({form.bytes.data(), form.bytes.size()});
+        effects.varint(form.accesses.size());
+        for (const AccessShape &access : form.accesses)
+            effects.u8(uint8_t(access.size | (access.write ? write_flag : 0)));
+        effects.varint(form.cells.size());
+        for (const uint16_t cell : form.cells)
+            effects.varint(cell);
+        // These two have no operands.
+        for (const Rule &rule : form.rules)
+            operations.u8(uint8_t(rule.op));
+    }
+    PageBuilder page(PageKind::code, lane, base);
+    page.stream(count_stream, std::move(count));
+    page.stream(address_stream, std::move(addresses));
+    page.stream(shape_stream, std::move(shapes));
+    page.stream(byte_stream, std::move(bytes));
+    page.stream(effect_stream, std::move(effects));
+    page.stream(operation_stream, std::move(operations));
+    return page;
+}
 } // namespace chernobog::trace::rxt

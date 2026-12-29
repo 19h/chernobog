@@ -53,8 +53,13 @@ enum class EndReason : uint8_t
     failed = 8,
     never_triggered = 9,
     // Execution continued in a way that cannot be recorded.
-    unsupported = 10
+    unsupported = 10,
+    // The recording was made from a trace that does not tell why it ends, so
+    // that a part may be missing.
+    unknown = 11
 };
+// Whether a lane that ended like this has all instructions that were asked for.
+bool is_complete(EndReason reason);
 
 struct LaneEnd
 {

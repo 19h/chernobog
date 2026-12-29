@@ -237,6 +237,25 @@ uint64_t from_double(double value)
     return std::isnan(value) ? uint64_t(0x7ff8) << 48 : bits;
 }
 
+// The C runtime of MinGW rounds twice in some cases. A wrong value must not
+// pass as recorded, so nothing is computed with such a runtime.
+bool fuses_exactly()
+{
+    // 1 + 2^-52. Its square and 2^-53 have a sum just above the middle of two
+    // numbers. The compiler must not compute it.
+    volatile double factor = 1.0000000000000002220446049250313;
+    volatile double addend = 0.00000000000000011102230246251565;
+    return from_double(std::fma(factor, factor, addend)) == 0x3ff0000000000003;
+}
+
+double fuse(double x, double y, double z)
+{
+    static const bool is_exact = fuses_exactly();
+    if (!is_exact)
+        fail_unsupported("recording with fused multiplications on this system");
+    return std::fma(x, y, z);
+}
+
 uint32_t single(Op op, uint32_t x, uint32_t y)
 {
     float first, second;
@@ -625,8 +644,8 @@ uint64_t evaluate(const Rule &rule, const uint64_t *operands, uint64_t old, uint
         value = from_double(to_double(x) / to_double(y));
         break;
     case Op::fused_double:
-        value = from_double(std::fma(to_double(x ^ (constant & 1) << 63), to_double(y),
-                                     to_double(z ^ (constant >> 1 & 1) << 63)));
+        value = from_double(fuse(to_double(x ^ (constant & 1) << 63), to_double(y),
+                                 to_double(z ^ (constant >> 1 & 1) << 63)));
         break;
     case Op::add_singles:
     case Op::sub_singles:

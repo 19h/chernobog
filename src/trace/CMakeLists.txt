@@ -13,6 +13,9 @@ if(PROJECT_IS_TOP_LEVEL)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     include(CTest)
 endif()
+# Not a newer one that the compiler prefers: text in UTF-8 has another type there.
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # The MSVC runtime provides threads. When cross-compiling, a probe could find those of the host.
 set(_trace_threads "")
@@ -51,12 +54,20 @@ set_target_properties(chernobog_trace_zstd PROPERTIES C_VISIBILITY_PRESET hidden
 add_library(
     chernobog_trace_core STATIC
     bytes.cpp
+    contexts.cpp
     coverage.cpp
+    effects.cpp
     file.cpp
     progress.cpp
     query.cpp
+    report.cpp
     sha256.cpp
     store.cpp
+    value.cpp
+    import/importer.cpp
+    import/machine_text.cpp
+    import/memory_trace.cpp
+    import/user_text.cpp
     rxt/chunk.cpp
     rxt/column.cpp
     rxt/config.cpp
@@ -68,6 +79,7 @@ add_library(
     rxt/rule.cpp
     rxt/shadow.cpp
     rxt/transcript.cpp
+    rxt/writer.cpp
     $<TARGET_OBJECTS:chernobog_trace_zstd>)
 add_library(chernobog::trace ALIAS chernobog_trace_core)
 target_include_directories(chernobog_trace_core PUBLIC "${_trace_root}/src")
@@ -90,6 +102,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_query_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_query
              COMMAND chernobog_trace_query_tests "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_import_tests "${_trace_root}/tests/trace_import_tests.cpp")
+    target_link_libraries(chernobog_trace_import_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_import
+             COMMAND chernobog_trace_import_tests "${_trace_root}/tests/fixtures/trace")
     if(CMAKE_NM AND NOT WIN32)
         add_test(
             NAME chernobog.trace_symbols
