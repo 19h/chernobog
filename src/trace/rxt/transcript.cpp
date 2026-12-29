@@ -223,6 +223,8 @@ class Transcript
             break;
         case EventCode::memory_unknown:
         case EventCode::transfer_known:
+        case EventCode::transfer_unknown_read:
+        case EventCode::transfer_unknown_write:
             number(event.value);
             number(event.length);
             break;

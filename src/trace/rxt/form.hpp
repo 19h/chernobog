@@ -51,6 +51,9 @@ struct Slot
     uint16_t cell = 0;
 };
 
+// The mode of an instruction when the source of a recording did not tell it.
+constexpr uint8_t unknown_mode = 0xff;
+
 // A static instruction together with the effects of some of its executions.
 struct Form
 {

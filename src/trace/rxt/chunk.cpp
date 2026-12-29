@@ -37,6 +37,8 @@ Event decode_event(uint64_t code, Bytes payload, size_t cells)
         break;
     case EventCode::memory_unknown:
     case EventCode::transfer_known:
+    case EventCode::transfer_unknown_read:
+    case EventCode::transfer_unknown_write:
         event.value = cursor.varint();
         event.length = cursor.varint();
         break;

@@ -76,7 +76,14 @@ enum class Capability : uint64_t
     system_calls = 1 << 10,
     exceptions = 1 << 11,
     // The lanes ran one after the other, so epochs order them exactly.
-    serialized = 1 << 12
+    serialized = 1 << 12,
+    // Instructions that did not simply retire have an outcome.
+    outcomes = 1 << 13,
+    // An instruction followed the previous one of its context directly, unless
+    // a gap or a window lies between them.
+    transitions = 1 << 14,
+    // Registers that change outside the recorded instructions are reported.
+    external_registers = 1 << 15
 };
 
 struct Config

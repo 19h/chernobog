@@ -107,7 +107,7 @@ void test_vectors(const std::string &folder)
     std::vector<std::string> lines;
     for (std::string line; std::getline(list, line);)
         lines.push_back(line);
-    check(lines.size() >= 1790, "the list of vectors is complete");
+    check(lines.size() >= 1999, "the list of vectors is complete");
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
     for (unsigned count = std::min(8u, std::max(1u, std::thread::hardware_concurrency())); count;
@@ -271,6 +271,35 @@ void test_queries(const std::string &folder)
           "a check can be cancelled");
 }
 
+// A recording that was made from an incomplete source.
+void test_partial_knowledge(const std::string &folder)
+{
+    const File file = read_file(folder + "/partial.rxt");
+    const rxt::Recording recording = rxt::Recording::open(view(file));
+    const rxt::Lane &lane = recording.lanes().at(0);
+    const std::vector<rxt::Form> forms = recording.forms(lane);
+    const rxt::Chunk chunk = recording.chunk(lane, 0);
+    const rxt::Architecture &architecture = recording.config().architecture;
+    rxt::Replay replay(chunk, forms, architecture);
+    replay.run_to(chunk.instructions());
+    check(replay.context() == rxt::unknown_context && forms[0].mode == rxt::unknown_mode,
+          "a context and a mode that are not known");
+    std::vector<std::pair<size_t, uint64_t>> known;
+    for (size_t cell = 0; cell < architecture.cells; ++cell)
+        if (const std::optional<uint64_t> value = replay.cell(cell))
+            known.emplace_back(cell, *value);
+    check(known == decltype(known){{0, 0x5004}, {1, 9}, {3, 6}},
+          "an instruction makes a register known");
+    std::vector<int> bytes;
+    for (uint64_t address = 0x5ffa; address < 0x6002; ++address)
+    {
+        const std::optional<uint8_t> byte = replay.memory(address);
+        bytes.push_back(byte ? *byte : -1);
+    }
+    check(bytes == std::vector<int>{0xff, 0x33, 0xff, 0x44, -1, 0x55, 0x22, -1},
+          "a write without contents makes memory unknown");
+}
+
 void test_chunk_sets()
 {
     rxt::ChunkSet set;
@@ -299,6 +328,7 @@ int main(int argc, char **argv)
     test_wide_numbers();
     test_chunk_sets();
     test_queries(argv[1]);
+    test_partial_knowledge(argv[1]);
     test_vectors(argv[1]);
     return failures ? 1 : 0;
 }

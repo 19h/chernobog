@@ -25,6 +25,9 @@ struct Registers
 
 // Numbers of contexts, which are guest threads or CPUs, are below this.
 constexpr uint64_t context_limit = uint64_t(1) << 63;
+// Stands for contexts that the source of a recording did not tell apart, so
+// that consecutive instructions need not belong together.
+constexpr uint64_t unknown_context = context_limit - 1;
 
 struct ContextRegisters
 {
@@ -52,6 +55,9 @@ enum class EventCode : uint16_t
     outcome = 9,
     // Execution was left out. Memory is unknown again.
     gap = 10,
+    // An access, or a part of one, whose contents were not observed.
+    transfer_unknown_read = 11,
+    transfer_unknown_write = 12,
     // Events from this code on do not influence registers and memory.
     first_optional = 64
 };
@@ -88,7 +94,8 @@ struct Event
     bool is_transfer() const
     {
         return code == EventCode::transfer_read || code == EventCode::transfer_write ||
-               code == EventCode::transfer_known;
+               code == EventCode::transfer_known || code == EventCode::transfer_unknown_read ||
+               code == EventCode::transfer_unknown_write;
     }
     // Calls `visit(cell, value)` for each change of an event of registers.
     template <typename Visit> void each_register(Visit visit) const

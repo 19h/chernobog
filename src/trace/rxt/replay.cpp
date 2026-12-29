@@ -189,6 +189,7 @@ void Replay::apply_events(bool transfers)
             shadow_.write(event.value, event.bytes);
             break;
         case EventCode::memory_unknown:
+        case EventCode::transfer_unknown_write:
             shadow_.forget(event.value, event.length);
             break;
         case EventCode::window:
@@ -277,7 +278,10 @@ bool Replay::step(Step &step)
             shadow_.store(place, plan.size, value);
     }
     for (size_t index = form.data; index < count; ++index)
+    {
         cells[plans[index].cell] = values[index];
+        known_[plans[index].cell] = 1;
+    }
     step.position = uint32_t(position_++);
     step.local_form = local_form;
     step.values = values;
