@@ -18,5 +18,6 @@ struct FunctionBudget
     Statistics totals;
 };
 
+bool has_volatile_inputs(ea_t entry);
 int simplify(mbl_array_t *mba, FunctionBudget &budget);
 } // namespace chernobog::mba_smt

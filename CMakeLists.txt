@@ -443,6 +443,7 @@ ida_add_plugin(
     src/ida_analysis/native_classifier.cpp
     src/ida_analysis/stack_stub.cpp
     src/ida_analysis/x86_analysis.cpp
+    src/ida_analysis/x86_stream.cpp
     src/ida_analysis/get_pc_ida.cpp
     src/ida_analysis/native_engine.cpp
     src/ida_analysis/early_hexrays.cpp
@@ -486,6 +487,7 @@ ida_add_plugin(
     src/deobf/analysis/mba_diagnostics.cpp
     src/deobf/handlers/mba_smt.cpp
     src/deobf/handlers/mba_smt_calls.cpp
+    src/deobf/handlers/mba_smt_generated.cpp
     # NEW: MBA rule system
     src/deobf/rules/pattern_rule.cpp
     src/deobf/rules/rule_verifier.cpp
@@ -753,12 +755,19 @@ if(BUILD_TESTING)
                                PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_features(chernobog_x86_abstract_tests PRIVATE cxx_std_17)
     add_test(NAME chernobog.x86_abstract COMMAND chernobog_x86_abstract_tests)
+    add_executable(chernobog_x86_stream_tests tests/x86_stream_tests.cpp)
+    target_include_directories(chernobog_x86_stream_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_compile_features(chernobog_x86_stream_tests PRIVATE cxx_std_17)
+    add_test(NAME chernobog.x86_stream COMMAND chernobog_x86_stream_tests)
     if(UNIX)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
             add_test(NAME chernobog.vmp_corpus
                      COMMAND "${Python3_EXECUTABLE}" -B
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/vmp_corpus_tests.py")
+            add_test(NAME chernobog.stream_repair
+                     COMMAND "${Python3_EXECUTABLE}" -I -B
+                             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stream_repair.py")
             add_test(NAME chernobog.ida_runner
                      COMMAND "${Python3_EXECUTABLE}"
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_run_ida_smoke.py")
@@ -900,6 +909,15 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_mba_smt_tests PRIVATE chernobog_mba_smt_core)
     target_compile_features(chernobog_mba_smt_tests PRIVATE cxx_std_17)
     add_test(NAME chernobog.mba_smt COMMAND chernobog_mba_smt_tests)
+
+    add_executable(chernobog_mba_generated_tests tests/mba_generated_tests.cpp)
+    target_include_directories(chernobog_mba_generated_tests
+                               PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_include_directories(chernobog_mba_generated_tests SYSTEM
+                               PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
+    target_link_libraries(chernobog_mba_generated_tests PRIVATE chernobog_mba_smt_core)
+    target_compile_features(chernobog_mba_generated_tests PRIVATE cxx_std_17)
+    add_test(NAME chernobog.mba_generated COMMAND chernobog_mba_generated_tests)
 
     add_executable(chernobog_mba_smt_context_tests tests/mba_smt_context_tests.cpp)
     target_include_directories(chernobog_mba_smt_context_tests

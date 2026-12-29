@@ -1,11 +1,13 @@
 #include "early_hexrays.hpp"
 #include "arm64e_hexrays.hpp"
 #include "../deobf/handlers/indirect_branch.h"
+#include "../deobf/handlers/mba_smt_generated.hpp"
 
 #include "analysis_config.hpp"
 #include "get_pc_ida.hpp"
 #include "ida_sdk_compat.hpp"
 #include "x86_analysis.hpp"
+#include "x86_stream.hpp"
 
 #include "../common/warn_off.h"
 #include <bytes.hpp>
@@ -1540,16 +1542,20 @@ struct EarlyHexRaysAnalysis::Impl final : microcode_filter_t
 
     int microcode(mba_t *mba)
     {
-        if (get_dbctx_id() != owner_database || !config.enabled || !config.generated_gotos ||
-            mba == nullptr)
+        if (get_dbctx_id() != owner_database || !config.enabled || mba == nullptr)
             return 0;
         if (!mba_within_bounds(*mba, config))
         {
             ++statistics.bounded_skips;
             return 0;
         }
-        const int changes = convert_resolved_returns(*mba, config);
+        const int changes = config.generated_gotos ? convert_resolved_returns(*mba, config) : 0;
         statistics.generated_gotos += size_t(changes);
+        if (config.condition_codegen && config.constant_folding)
+            statistics.folded_instructions += size_t(simplify_stream_conditions(mba));
+        if (config.constant_folding)
+            statistics.folded_instructions +=
+                size_t(mba_smt::simplify_generated(*mba, read_constant_memory));
         return changes;
     }
 

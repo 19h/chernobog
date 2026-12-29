@@ -49,6 +49,7 @@
 #include "../ida_analysis/early_hexrays.hpp"
 #include "../ida_analysis/native_engine.hpp"
 #include "../ida_analysis/x86_analysis.hpp"
+#include "../ida_analysis/x86_stream.hpp"
 
 #include <chernobog/build_provenance.hpp>
 
@@ -1508,6 +1509,33 @@ error_t native_region_facts(idc_value_t *argv, idc_value_t *r, bool candidate_de
     return eOk;
 }
 
+error_t idaapi idc_native_stream_preview(idc_value_t *argv, idc_value_t *r)
+{
+    const auto root = arg_ea(argv[0]);
+    auto *host = current_host();
+    const auto *engine = host ? host->native_analysis_engine() : nullptr;
+    using View = ida_analysis::StreamInspection;
+    auto view = engine ? engine->inspect_stream(root) : View{};
+    if (!engine)
+        view.reason = "native analysis context unavailable";
+    std::ostringstream out;
+    out << "{\"schema\":1,\"available\":" << (view.available ? "true" : "false")
+        << ",\"root\":" << inspection_json_quote(hybrid::view_hex(root))
+        << ",\"published\":false,\"truncated\":" << (view.truncated ? "true" : "false")
+        << ",\"reason\":" << inspection_json_quote(view.reason)
+        << ",\"scope\":\"Owned AMD64 entry; flat ordinary single-threaded memory, unchanged code, normal completion. Conditional facts are not repairs.\""
+        << ",\"limits\":{\"bytes\":" << View::byte_limit << ",\"nodes\":" << View::node_limit
+        << ",\"edges\":" << View::edge_limit << "}";
+    inspection_json_rows(out, "nodes", view.nodes);
+    inspection_json_rows(out, "edges", view.edges);
+    inspection_json_rows(out, "conflicts", view.conflicts);
+    inspection_json_rows(out, "records", view.records);
+    inspection_json_rows(out, "repairs", view.repairs);
+    out << '}';
+    r->set_string(out.str().c_str());
+    return eOk;
+}
+
 error_t idaapi idc_native_region_facts(idc_value_t *argv, idc_value_t *r)
 {
     return native_region_facts(argv, r, false);
@@ -2164,6 +2192,9 @@ const idc_entry_t idc_entries[] = {
     {"chernobog_native_condition_diagnostics", idc_native_condition_diagnostics, args_ea,
      "chernobog_native_condition_diagnostics(ea)",
      "Read-only bounded owned-function condition sites and model decisions; no proof publication"},
+    {"chernobog_native_stream_preview", idc_native_stream_preview, args_ea,
+     "chernobog_native_stream_preview(function_ea)",
+     "Read-only AMD64 competing streams, conditional facts and certified copy repairs"},
     {"chernobog_native_region_facts", idc_native_region_facts, args_ea,
      "chernobog_native_region_facts(root_ea)",
      "Read-only root-scoped ownerless graph facts; preserves both direct successors and never publishes IDA edges"},

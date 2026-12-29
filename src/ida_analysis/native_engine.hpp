@@ -13,6 +13,7 @@ namespace chernobog::ida_analysis
 {
 
 struct X86RegionInspection;
+struct StreamInspection;
 
 // Read-only projection of live conclusions, never persisted ownership receipts.
 struct NativeInspection
@@ -83,6 +84,7 @@ class NativeAnalysisEngine
     const NativeAnalysisStats &stats() const;
     NativeInspection inspect(uint64_t function_start) const;
     NativeConditionInspection inspect_conditions(uint64_t function_start) const;
+    StreamInspection inspect_stream(uint64_t root) const;
     X86RegionInspection inspect_region(uint64_t root, bool candidate_decode = false) const;
 
   private:

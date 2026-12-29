@@ -12,6 +12,7 @@
 #include "handlers/mba_simplify.h"
 #include "handlers/mba_smt.h"
 #include "handlers/mba_smt_calls.h"
+#include "handlers/mba_smt_generated.hpp"
 #include "handlers/mba_smt_packed.hpp"
 #include "handlers/vm_mba.h"
 #include "handlers/identity_call.h"
@@ -144,6 +145,21 @@ void chernobog_begin_mba_tracking(mbl_array_t *mba)
     budget.snapshot = {state->mba_generations[mba], 0};
     budget.limit_ms = budget.profile == chernobog::mba_smt::Profile::Deep ? 30000 : 1000;
     chernobog::hybrid::solver_inspection_begin(uint64_t(mba->entry_ea));
+}
+
+chernobog::mba_smt::FunctionBudget *chernobog_generation_budget(mba_t *mba)
+{
+    auto *state = get_deobf_state();
+    qstring enabled;
+    if (!state || !mba || !chernobog_function_deobfuscation_enabled(mba->entry_ea) ||
+        (qgetenv("CHERNOBOG_MBA_SMT", &enabled) && enabled == "0"))
+        return nullptr;
+    auto generation = state->mba_generations.find(mba);
+    auto budget = state->mba_smt_budgets.find(mba->entry_ea);
+    if (generation == state->mba_generations.end() || budget == state->mba_smt_budgets.end() ||
+        generation->second != budget->second.snapshot.generation)
+        return nullptr;
+    return &budget->second;
 }
 
 bool chernobog_function_requires_deobfuscation(ea_t func_ea)

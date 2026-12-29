@@ -8,9 +8,6 @@
 
 namespace chernobog::mba_smt
 {
-namespace
-{
-
 bool has_volatile_inputs(ea_t entry)
 {
     tinfo_t function_type;
@@ -45,6 +42,8 @@ bool has_volatile_inputs(ea_t entry)
     return false;
 }
 
+namespace
+{
 class BudgetCharge
 {
   public:

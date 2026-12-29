@@ -181,6 +181,51 @@ may revisit subtrees in O(N^2) work, and the complete recursive algebraic walk
 has an O(N^3) structural upper bound with O(N) recursion and intermediate storage.
 The existing node and depth limits apply; SMT work is additional.
 
+### Generated AMD64 projections
+
+Before local optimization, the early Hex-Rays pass can simplify two kinds of
+single-block register slices independently of return recovery and of any
+[stream layout proposal](x86-finite-dispatch.md#competing-streams-in-an-owned-function).
+This runs after MBA generation tracking starts, under the function's Normal or
+Deep budget. It requires early constant folding and the semantic pass. Disabling
+`CHERNOBOG_IDA_GENERATED_GOTOS` alone does not disable these proofs.
+
+- **Packed qword.** A separate 128-bit bitvector model follows generated
+  register copies, low/high qword merges, dword shuffles, logical lane shifts,
+  masks, XOR and packing. `PACKUSWB` interprets each input word as signed,
+  clamps it to 0 through 255, and packs the first input into the low bytes.
+  Truncation alone is not equivalent. Both halves of a 16-byte mask must be
+  loaded and read-only in one segment, with no known writes. The solver checks
+  that the low qword of the last contributing pack equals the original scalar
+  and that the store value equals `~source ^ loaded_word` for independent
+  symbolic words. Only the value operand of the store changes. The address,
+  segment, memory reads and other live outputs are not replaced.
+- **Incremented byte index.** The slice starts from an exact zero extension
+  of a byte and includes wrapping 32-bit arithmetic and a widened high product.
+  A first wrap suggests a divisor greater than one. All 256 inputs must match
+  `(uint64_t(byte) + 1) % divisor`, including the case `byte == 255` where
+  the dividend is 256. A bitvector proof still has to accept the candidate.
+
+Both paths require a cheaper expression and a second proof against the actual
+emitted operands. The pass rechecks the contributing instruction window, helper
+frames, mask and register versions, generation and mutation epoch before the
+swap. Unknown producers, impure helpers, changed source registers, stale
+snapshots, cancellation and inconclusive proofs leave the original code intact.
+No general 128-bit support is added to the scalar term language. The scan is
+limited to 1,024 blocks, 32,768 instructions and 12 candidate attempts. Each
+backward scan visits at most 384 preceding instructions and follows at most
+256 register definitions.
+
+A separate generated condition check admits a narrow two-block implication.
+For a 32-bit `cmp lhs,rhs` with a known sign-clear `lhs`, the taken unsigned
+`lhs >= rhs` edge implies `0 <= lhs - rhs <= lhs`. A following `JNS` is true if
+SF survives. The native and generated proofs must agree on the edge, with a
+unique entrance, same comparison operands for carry and subtraction, and sign
+computed from that difference. A flag writer, another predecessor or a possible
+negative left operand defeats the match. Only the generated condition operand
+changes; the loads, stores, flag producers, native branch and xrefs remain.
+This check also respects `CHERNOBOG_IDA_CONDITION_CODEGEN`.
+
 ## Validation and assumptions
 
 The symbolic-expression fixtures include these reductions. `x`, `y`, and `z`
@@ -410,6 +455,22 @@ Its `CHERNOBOG_MBA_CALL_PROBE=foo` mode checks `main` and
 `block_decrypt_strings` in the supplied binary. `CHERNOBOG_MBA_CALL_VIEWS=1`
 exercises actual pseudocode views instead of the text APIs.
 The view probe navigates forward and backward through its function list.
+
+`chernobog.mba_generated` tests saturation, lane ordering, altered masks,
+moduli, cancellation and staleness. For the generated AMD64 adapter, the
+following independent ELF fixture runs the native oracle and compares the
+actual generated stores, reads and indices with the pass off and on:
+
+```sh
+work=$(mktemp -d)
+gcc -O0 -msse2 tests/mba_generated_fixture.c -o "$work/generated"
+"$work/generated"
+for backend in cobra legacy; do
+    python3 -I tests/run_ida_smoke.py "$work/generated" tests/ida_mba_generated_probe.py \
+        --ida "$(command -v idat)" --plugin "$PLUGIN" --output-dir "$work/$backend" \
+        --set CHERNOBOG_IDA_GENERATED_GOTOS=0 --set CHERNOBOG_MBA_BACKEND="$backend"
+done
+```
 
 To exercise packed addition, standalone packed subtraction and two-register
 returns on x86-64 Linux, set `PLUGIN` to the built plugin and run:

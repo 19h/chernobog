@@ -1,4 +1,5 @@
 #include "x86_analysis.hpp"
+#include "x86_stream.hpp"
 #include "native_classifier.hpp"
 #include "../common/bounded_dataflow.h"
 #include "../common/x86_string_memory.h"
@@ -150,12 +151,7 @@ namespace
 {
 using namespace x86_abstract;
 
-struct Slice
-{
-    int reg = -1;
-    unsigned width = 0;
-    unsigned offset = 0;
-};
+using x86_stream::Slice;
 
 Slice register_slice(const op_t &operand)
 {
@@ -2369,6 +2365,95 @@ std::optional<X86RegisterFact> flow_value(const insn_t &insn, size_t depth, Read
     return X86RegisterFact{value, flow->support};
 }
 } // namespace
+
+// This relative-memory domain is for the explicit stream analysis only. In
+// particular, it does not feed the native engine's automatic xref publisher.
+void step_x86_context(x86_stream::Context &s, const insn_t &i)
+{
+    const auto barrier = [&] { s = {}; };
+    if (!mode64(i) || !natad(i) || i.segpref || !x86_condition_prefix_supported(i) ||
+        has_ti0(i.ea) || has_ti1(i.ea) || is_manual_insn(i.ea))
+        return barrier();
+    const auto cond = x86_condition(i.itype);
+    if (i.itype == NN_nop || i.itype == NN_jmp || (cond && cond->use == X86ConditionUse::branch))
+        return;
+    const auto address = [&](const op_t &op) -> std::optional<x86_stream::Address>
+    {
+        if ((op.type != o_displ && op.type != o_phrase) || x86_index_reg(i, op) != R_none)
+            return {};
+        int base = x86_base_reg(i, op);
+        if (base < R_ax || base > R_r15)
+            return {};
+        return s.origins[base - R_ax].add(op.type == o_phrase ? 0 : sval_t(op.addr));
+    };
+    const auto dst = register_slice(i.Op1), src = register_slice(i.Op2);
+    const unsigned bits = unsigned(get_dtype_size(i.Op1.dtype) * 8);
+    if (!valid_width(bits))
+        return barrier();
+    if (i.itype == NN_lea && dst.reg >= 0 && bits == 64)
+    {
+        s.assign(dst, {}, address(i.Op2));
+        return;
+    }
+    if (i.itype == NN_imul && dst.reg >= 0)
+    {
+        // Only explicit-destination IMUL preserves unrelated registers.
+        const auto shape = multiply_encoding(i);
+        if (!shape || shape->full)
+            return barrier();
+        s.assign(dst, {});
+        s.flags = UINT64_MAX;
+        return;
+    }
+    if (i.Op3.type != o_void)
+        return barrier();
+    const auto value = [&](const op_t &op, const Slice &slice) -> std::optional<uint64_t>
+    {
+        if (op.type == o_imm)
+            return State{}.read(op, bits);
+        if (slice.reg >= 0)
+            return s.read(slice);
+        return s.load(address(op), unsigned(get_dtype_size(op.dtype) * 8));
+    };
+    const auto rhs = value(i.Op2, src);
+    if (i.itype == NN_mov || i.itype == NN_movzx)
+    {
+        if (dst.reg >= 0)
+        {
+            const auto alias =
+                src.reg >= 0 && src.width == 64 ? std::optional{s.origins[src.reg]} : std::nullopt;
+            s.assign(dst, rhs, alias);
+        }
+        else if (i.itype == NN_mov && (i.Op1.type == o_displ || i.Op1.type == o_phrase) && rhs)
+            s.store(address(i.Op1), bits, rhs);
+        else
+            return barrier();
+        return;
+    }
+    const auto op = operation(i.itype);
+    const bool same =
+        dst.reg >= 0 && dst.reg == src.reg && dst.width == src.width && dst.offset == src.offset;
+    if (op == Operation::compare || op == Operation::test)
+    {
+        s.compare(op, bits, value(i.Op1, dst), rhs, same);
+        return;
+    }
+    if (dst.reg < 0 || (op != Operation::add && op != Operation::sub && op != Operation::bit_xor &&
+                        op != Operation::bit_and && op != Operation::bit_or &&
+                        op != Operation::rotate_left && op != Operation::rotate_right))
+        return barrier();
+    Flags flags;
+    const auto result = transfer(op, bits, s.read(dst), rhs, same, flags);
+    std::optional<x86_stream::Address> alias;
+    if (bits == 64 && rhs && (op == Operation::add || op == Operation::sub))
+    {
+        const auto delta = int64_t(*rhs);
+        if (delta != INT64_MIN)
+            alias = s.origins[dst.reg].add(op == Operation::add ? delta : -delta);
+    }
+    s.assign(dst, result, alias);
+    s.flags = x86_stream::completions(flags);
+}
 
 void invalidate_x86_oversized_owner_cache(uint64_t first, uint64_t end)
 {

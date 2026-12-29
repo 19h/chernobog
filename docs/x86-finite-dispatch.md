@@ -77,6 +77,105 @@ Selecting an overlapping entry is an explicit analysis choice. The target proof
 does not establish that the previous instruction stream is unreachable. Apply
 such recovery to an analysis copy when both streams need to remain available.
 
+### Competing streams in an owned function
+
+`chernobog_native_stream_preview(function_ea)` is a read-only IDC query for an
+AMD64 **function entry**. It does not use a previous decompilation, alter items,
+install xrefs or publish native opaque predicates. It is separate from both
+128-node ownerless queries and the orphan recovery flags above.
+
+The inspector snapshots the loaded executable chunks and decodes each exact
+successor address with the SDK, including addresses inside data or another
+instruction. It keeps both arms of direct conditional branches and the normal
+continuation of calls without following callees. It records unavailable bytes,
+control transfers it cannot follow, returns and calls as frontiers. `nodes`
+records the proposed instruction size and bytes alongside IDA's current item;
+`edges` retains the architectural alternatives even when a branch is decided.
+Each `conflicts` row identifies a **pair** of overlapping starts, not a byte
+count or a request to choose a winner.
+
+`records` gives the two destinations, outcome, predecessor support and reason:
+
+- `OPEN`: no universal outcome. Keep both exits.
+- `conditional`: a local implication on the candidate paths. It cannot authorize
+  a layout edit. In particular a known condition after an open fork is not a
+  witness that execution took that fork.
+- `proven`: the decision also lies on a forced entry chain. Only rows with
+  `reason: certified` and a matching span in `repairs` qualify for export.
+
+The proof uses flat, ordinary single-threaded memory, stable code and normal
+instruction completion. Full-width copies, LEA and checked constant adjustments
+can relate a register to an incoming base. RBP has no special status. The
+inspector forwards at most 64 little-endian bytes through one proven base at a
+time. It never initializes that memory from writable database contents.
+Different unknown bases can alias. Unsupported writes, pointer clobbers, calls,
+segment overrides, locked operations and conflicting joins lose facts. Known
+volatile inputs disable these proofs. This is not a model of MMIO, concurrent
+writes, asynchronous entry or self-modifying code.
+
+The limits are 128 chunks, 16 KiB, 4,096 visited starts, 8,192 edges, 32,768
+entry points, 256 incoming references per byte and 32,768 in total. At most
+512 predicates use 32-node backward slices, including virtual edge nodes,
+with up to eight correlated alternatives and 64 rounds. A cut predecessor
+contributes unknown, overflow joins all alternatives, and nonconvergence keeps
+the condition open. Check `available` and `truncated` before using any rows.
+No path is chosen by decode order, coverage or stack plausibility.
+
+#### Exporting a new analysis copy
+
+Start with a **closed, packed** `.i64`. Set `PLUGIN` to the built plugin and
+`ENTRY` to the function entry. The first command only prints JSON; the second
+requests a fresh proof and a separate output. The JSON includes instruction
+bytes and should be handled like the input database.
+
+```sh
+python3 -I python/chernobog_stream_repair.py source.i64 --root "$ENTRY" \
+    --ida "$(command -v idat)" --plugin "$PLUGIN"
+python3 -I python/chernobog_stream_repair.py source.i64 --root "$ENTRY" \
+    --ida "$(command -v idat)" --plugin "$PLUGIN" --output recovered.i64
+```
+
+The first supported repair is deliberately narrow: a forced taken Jcc skips
+into an automatic code item at its fallthrough. The replacement is a linear
+stream in the same single chunk that rejoins an unchanged head within 64 bytes.
+The inspector must exclude every competing start that intersects the span,
+including starts before it. Other entries are included in the live graph.
+Reachable unexamined calls, incomplete control flow and a contested entry chain
+block certification. A separate open overlap can remain unchanged. No general
+code-from-data conversion or in-place apply operation is provided.
+
+The worker disables automatic transformations, rechecks the proposal, ownership,
+bytes, references and protected metadata, then reclassifies only incompatible
+items on a disposable copy. It marks the excluded prefix as non-code data. It
+checks stack deltas, retained edges, segment contents and loaded-byte masks,
+function chunks and unaffected analysis. A fresh process reopens the checkpoint
+and must reproduce its fingerprint before publication. Publication requires a
+new filename on a filesystem supporting hard links. Exit status 2 means refusal
+or failure, including when nothing qualifies. Existing outputs are never replaced.
+
+#### Regression fixture
+
+On x86-64 Linux, use the active probe to check generated branch operands and
+the disabled probe to create an isolated source for the export commands:
+
+```sh
+work=$(mktemp -d)
+gcc -O0 -fcf-protection=none -fno-stack-protector tests/x86_stream_fixture.c -o "$work/streams"
+for disabled in 0 1; do
+    python3 -I tests/run_ida_smoke.py "$work/streams" tests/ida_x86_stream_probe.py \
+        --ida "$(command -v idat)" --plugin "$PLUGIN" --output-dir "$work/probe$disabled" \
+        --set CHERNOBOG_DISABLE="$disabled"
+done
+ENTRY=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pair"]["root"])' \
+    "$work/probe1/streams.json")
+python3 -I python/chernobog_stream_repair.py "$work/probe1/source.i64" --root "$ENTRY" \
+    --ida "$(command -v idat)" --plugin "$PLUGIN" --output "$work/recovered.i64"
+```
+
+The pair has one certified span and one genuinely open overlap. Repeating the
+export on the recovered copy must refuse with no new file. `chernobog.x86_stream`
+and `chernobog.stream_repair` cover the portable domain and failure paths.
+
 ## Outlined callee preservation
 
 For a conventional framed AMD64 callee marked outlined, the adapter validates the

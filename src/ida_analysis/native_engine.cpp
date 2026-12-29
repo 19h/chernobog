@@ -12,6 +12,7 @@
 #include "get_pc_ida.hpp"
 #include "ida_sdk_compat.hpp"
 #include "x86_analysis.hpp"
+#include "x86_stream.hpp"
 #include "proof_receipt.hpp"
 
 #include "../common/warn_off.h"
@@ -4011,6 +4012,20 @@ NativeConditionInspection NativeAnalysisEngine::inspect_conditions(uint64_t func
 {
     return impl_ != nullptr ? impl_->inspect_conditions(function_start)
                             : NativeConditionInspection{};
+}
+
+StreamInspection NativeAnalysisEngine::inspect_stream(uint64_t root) const
+{
+    // Explicit, read-only inspection is also available to an isolated worker
+    // with automatic native transformations disabled.
+    if (impl_ && get_dbctx_id() == impl_->owner_database && !impl_->closing_database &&
+        !impl_->replaying_undo && !impl_->pending_ownership_recovery &&
+        !impl_->native_mutation_depth)
+        return inspect_x86_stream(root);
+    StreamInspection result;
+    result.root = root;
+    result.reason = "native analysis context unavailable";
+    return result;
 }
 
 X86RegionInspection NativeAnalysisEngine::inspect_region(uint64_t root, bool candidate_decode) const
