@@ -112,6 +112,14 @@ ChunkSet ChunkSet::operator|(const ChunkSet &other) const
     return result;
 }
 
+ChunkSet ChunkSet::operator&(const ChunkSet &other) const
+{
+    ChunkSet result = *this;
+    for (size_t word = 0; word < words_.size(); ++word)
+        result.words_[word] &= other.words_[word];
+    return result;
+}
+
 ChunkSet ChunkSet::decode(Cursor &cursor, size_t chunks)
 {
     ChunkSet set;

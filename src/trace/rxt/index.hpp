@@ -22,6 +22,7 @@ class ChunkSet
     // The last chunk of the set below `end`.
     std::optional<size_t> previous(size_t end) const;
     ChunkSet operator|(const ChunkSet &other) const;
+    ChunkSet operator&(const ChunkSet &other) const;
     bool operator==(const ChunkSet &other) const { return words_ == other.words_; }
 
     static ChunkSet decode(Cursor &cursor, size_t chunks);

@@ -1,0 +1,220 @@
+#include "store.hpp"
+#include <algorithm>
+#include <numeric>
+#include <tuple>
+
+namespace chernobog::trace
+{
+namespace
+{
+// The runs of instructions between switches, windows and gaps.
+void find_spans(Section &section)
+{
+    const rxt::Chunk &chunk = section.chunk;
+    std::vector<Span> &spans = section.spans;
+    Span span;
+    span.context = chunk.contexts().front().context;
+    span.window = chunk.window();
+    const auto split = [&](uint32_t position)
+    {
+        if (position == span.begin)
+            return;
+        span.end = position;
+        spans.push_back(span);
+        span.begin = position;
+        span.after_gap = false;
+    };
+    for (const rxt::Event &event : chunk.events())
+    {
+        switch (event.code)
+        {
+        case rxt::EventCode::context_switch:
+            if (event.value != span.context)
+                split(event.position);
+            span.context = event.value;
+            break;
+        case rxt::EventCode::window:
+            split(event.position);
+            span.window = event.value;
+            break;
+        case rxt::EventCode::gap:
+            split(event.position);
+            span.after_gap = true;
+            break;
+        default:
+            break;
+        }
+    }
+    split(chunk.instructions());
+    section.ends_in_gap = span.after_gap;
+}
+} // namespace
+
+const Span &Section::span_at(uint32_t position) const
+{
+    const auto after =
+        std::upper_bound(spans.begin(), spans.end(), position,
+                         [](uint32_t wanted, const Span &span) { return wanted < span.begin; });
+    return *(after - 1);
+}
+
+Store::Store(std::shared_ptr<const void> owner, Bytes file, size_t cache_bytes)
+    : owner_(std::move(owner)), recording_(rxt::Recording::open(file)), cache_bytes_(cache_bytes)
+{
+    lanes_.reserve(recording_.lanes().size());
+    for (const rxt::Lane &lane : recording_.lanes())
+    {
+        LaneData data;
+        data.forms = recording_.forms(lane);
+        data.by_address.resize(data.forms.size());
+        std::iota(data.by_address.begin(), data.by_address.end(), 0);
+        std::sort(data.by_address.begin(), data.by_address.end(),
+                  [&](uint32_t first, uint32_t second)
+                  {
+                      return std::tie(data.forms[first].address, first) <
+                             std::tie(data.forms[second].address, second);
+                  });
+        data.index = recording_.index(lane);
+        lanes_.push_back(std::move(data));
+    }
+    number_events();
+}
+
+void Store::number_events()
+{
+    struct Place
+    {
+        uint64_t epoch;
+        Segment segment;
+    };
+    std::vector<Place> places;
+    for (size_t number = 0; number < lanes_.size(); ++number)
+    {
+        const rxt::Lane &lane = recording_.lanes()[number];
+        LaneData &data = lanes_[number];
+        data.segments.reserve(lane.chunks.size());
+        uint64_t base = 0, epoch = 0;
+        for (const rxt::Index &group : data.index)
+            for (const rxt::Index::ChunkEntry &entry : group.chunks)
+            {
+                const size_t chunk = data.segments.size();
+                if (lane.chunks[chunk].base != base)
+                    fail_invalid("chunk that does not follow the last one");
+                base += entry.instructions;
+                // A lane keeps its order even if its epochs do not.
+                epoch = std::max(epoch, entry.epoch);
+                data.segments.push_back(0);
+                places.push_back(
+                    {epoch, {0, entry.instructions, uint32_t(number), uint32_t(chunk)}});
+            }
+    }
+    std::sort(places.begin(), places.end(),
+              [](const Place &first, const Place &second)
+              {
+                  return std::tie(first.epoch, first.segment.lane, first.segment.chunk) <
+                         std::tie(second.epoch, second.segment.lane, second.segment.chunk);
+              });
+    uint64_t next = 0;
+    for (Place &place : places)
+    {
+        Segment &segment = place.segment;
+        lanes_[segment.lane].segments[segment.chunk] = uint32_t(segments_.size());
+        segment.first = next;
+        next += segment.instructions;
+        segments_.push_back(segment);
+    }
+}
+
+size_t Store::segment_of(uint64_t event) const
+{
+    const auto after = std::upper_bound(segments_.begin(), segments_.end(), event,
+                                        [](uint64_t wanted, const Segment &segment)
+                                        { return wanted < segment.first; });
+    return size_t(after - segments_.begin()) - 1;
+}
+
+std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const
+{
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const auto found = cache_.find(segment);
+        if (found != cache_.end())
+        {
+            uses_.splice(uses_.begin(), uses_, found->second.use);
+            return found->second.section;
+        }
+    }
+    // Two threads may read the same chunk, but they do not wait for others.
+    std::shared_ptr<const Section> section = read_section(segments_[segment]);
+    if (!keep)
+        return section;
+    const size_t bytes = section->path.size() * sizeof(uint32_t) +
+                         section->spans.size() * sizeof(Span) +
+                         section->chunk.events().size() * sizeof(rxt::Event);
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto [entry, is_new] = cache_.try_emplace(segment);
+    if (!is_new)
+        return entry->second.section;
+    uses_.push_front(segment);
+    entry->second = {section, bytes, uses_.begin()};
+    cached_bytes_ += bytes;
+    while (cached_bytes_ > cache_bytes_ && uses_.size() > 1)
+    {
+        const auto oldest = cache_.find(uses_.back());
+        cached_bytes_ -= oldest->second.bytes;
+        cache_.erase(oldest);
+        uses_.pop_back();
+    }
+    return section;
+}
+
+std::shared_ptr<const Section> Store::read_section(const Segment &segment) const
+{
+    auto section = std::make_shared<Section>();
+    section->chunk = recording_.chunk(recording_.lanes()[segment.lane], segment.chunk);
+    if (section->chunk.instructions() != segment.instructions)
+        fail_invalid("index that does not match its chunks");
+    const std::vector<uint32_t> &forms = section->chunk.forms();
+    if (!forms.empty() && forms.back() >= lanes_[segment.lane].forms.size())
+        fail_invalid("form that is not defined");
+    section->path = section->chunk.path();
+    find_spans(*section);
+    return section;
+}
+
+Execution Store::execution(uint64_t event) const
+{
+    const size_t segment = segment_of(event);
+    return execution(segment, *section(segment), uint32_t(event - segments_[segment].first));
+}
+
+Execution Store::execution(size_t segment, const Section &section, uint32_t position) const
+{
+    const Segment &place = segments_[segment];
+    const Span &span = section.span_at(position);
+    Execution execution;
+    execution.event = place.first + position;
+    execution.lane = place.lane;
+    execution.instruction = section.chunk.base() + position;
+    execution.context = span.context;
+    execution.window = span.window;
+    execution.form = &lanes_[place.lane].forms[section.chunk.forms()[section.path[position]]];
+    const std::vector<rxt::Event> &events = section.chunk.events();
+    auto found = std::lower_bound(events.begin(), events.end(), position,
+                                  [](const rxt::Event &entry, uint32_t wanted)
+                                  { return entry.position < wanted; });
+    for (; found != events.end() && found->position == position; ++found)
+        if (found->code == rxt::EventCode::outcome)
+            execution.outcome = rxt::Outcome(found->value);
+    execution.after_gap = position == span.begin && span.after_gap;
+    // The chunks before it can be empty.
+    bool is_first = position == 0;
+    for (uint32_t chunk = place.chunk; is_first && chunk && !execution.after_gap; --chunk)
+    {
+        const auto before = this->section(lanes_[place.lane].segments[chunk - 1]);
+        execution.after_gap = before->ends_in_gap;
+        is_first = before->path.empty();
+    }
+    return execution;
+}
+} // namespace chernobog::trace

@@ -1,0 +1,128 @@
+#pragma once
+#include "rxt/recording.hpp"
+#include <list>
+#include <memory>
+#include <mutex>
+
+namespace chernobog::trace
+{
+// Consecutive instructions of a chunk that ran in one context and window
+// without a gap between them.
+struct Span
+{
+    // Positions in the chunk.
+    uint32_t begin = 0, end = 0;
+    uint64_t context = 0, window = 0;
+    // Whether the chunk says that execution was left out directly before.
+    bool after_gap = false;
+};
+
+// A chunk with its path.
+struct Section
+{
+    rxt::Chunk chunk;
+    // Local forms; see `rxt::Chunk::forms`.
+    std::vector<uint32_t> path;
+    // They cover the path. None is empty.
+    std::vector<Span> spans;
+    // Whether execution was left out after the last instruction.
+    bool ends_in_gap = false;
+
+    const Span &span_at(uint32_t position) const;
+};
+
+// An executed instruction.
+struct Execution
+{
+    // Its number among the events of the recording.
+    uint64_t event = 0;
+    // Position in `rxt::Recording::lanes`, and the number within the lane.
+    uint32_t lane = 0;
+    uint64_t instruction = 0;
+    uint64_t context = 0, window = 0;
+    // It lives as long as the store.
+    const rxt::Form *form = nullptr;
+    // Missing when the instruction retired, or when the recording does not
+    // tell; see `rxt::Capability::outcomes`.
+    std::optional<rxt::Outcome> outcome;
+    // Whether execution was left out between it and the previous instruction of
+    // the lane.
+    bool after_gap = false;
+};
+
+// An open recording. It numbers the events of all lanes and keeps the chunks
+// that were used last. All functions can be called from several threads. They
+// throw FormatError when the recording is damaged.
+//
+// Within a lane, the numbers have the order of execution. Chunks of different
+// lanes are ordered by the time when they ended, because the exact order of
+// their instructions is not known.
+class Store
+{
+  public:
+    // The instructions of a chunk among all events.
+    struct Segment
+    {
+        uint64_t first = 0;
+        uint32_t instructions = 0;
+        // Position in `rxt::Recording::lanes`.
+        uint32_t lane = 0;
+        uint32_t chunk = 0;
+
+        uint64_t end() const { return first + instructions; }
+    };
+    struct LaneData
+    {
+        std::vector<rxt::Form> forms;
+        // Numbers of the forms in ascending order of their addresses.
+        std::vector<uint32_t> by_address;
+        // One for each `rxt::index_group` chunks.
+        std::vector<rxt::Index> index;
+        // The segment of every chunk.
+        std::vector<uint32_t> segments;
+    };
+
+    static constexpr size_t default_cache = size_t(128) << 20;
+
+    // `owner` keeps the bytes of the file alive.
+    Store(std::shared_ptr<const void> owner, Bytes file, size_t cache_bytes = default_cache);
+
+    const rxt::Recording &recording() const { return recording_; }
+    const LaneData &lane(size_t number) const { return lanes_[number]; }
+    // One for every chunk, in the order of their events.
+    const std::vector<Segment> &segments() const { return segments_; }
+    // Number of recorded instructions.
+    uint64_t events() const { return segments_.empty() ? 0 : segments_.back().end(); }
+    // The segment of an event, which must exist.
+    size_t segment_of(uint64_t event) const;
+
+    // A walk over many segments sets `keep` to false. It then leaves those in
+    // the cache that others are using.
+    std::shared_ptr<const Section> section(size_t segment, bool keep = true) const;
+    // An event that exists.
+    Execution execution(uint64_t event) const;
+    Execution execution(size_t segment, const Section &section, uint32_t position) const;
+
+  private:
+    struct Entry
+    {
+        std::shared_ptr<const Section> section;
+        size_t bytes = 0;
+        std::list<size_t>::iterator use;
+    };
+
+    void number_events();
+    std::shared_ptr<const Section> read_section(const Segment &segment) const;
+
+    std::shared_ptr<const void> owner_;
+    rxt::Recording recording_;
+    std::vector<LaneData> lanes_;
+    std::vector<Segment> segments_;
+    size_t cache_bytes_;
+    mutable std::mutex mutex_;
+    // By segment. The segment that was used last comes first in `uses_`.
+    mutable std::unordered_map<size_t, Entry> cache_;
+    mutable std::list<size_t> uses_;
+    mutable size_t cached_bytes_ = 0;
+};
+} // namespace chernobog::trace

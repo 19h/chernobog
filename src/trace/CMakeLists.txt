@@ -51,7 +51,12 @@ set_target_properties(chernobog_trace_zstd PROPERTIES C_VISIBILITY_PRESET hidden
 add_library(
     chernobog_trace_core STATIC
     bytes.cpp
+    coverage.cpp
+    file.cpp
+    progress.cpp
+    query.cpp
     sha256.cpp
+    store.cpp
     rxt/chunk.cpp
     rxt/column.cpp
     rxt/config.cpp
@@ -67,6 +72,7 @@ add_library(
 add_library(chernobog::trace ALIAS chernobog_trace_core)
 target_include_directories(chernobog_trace_core PUBLIC "${_trace_root}/src")
 target_compile_features(chernobog_trace_core PUBLIC cxx_std_17)
+target_link_libraries(chernobog_trace_core PUBLIC ${_trace_threads})
 if(MSVC)
     target_compile_options(chernobog_trace_core PRIVATE /W4 /fp:precise)
 else()
@@ -77,9 +83,13 @@ endif()
 
 if(BUILD_TESTING)
     add_executable(chernobog_trace_tests "${_trace_root}/tests/trace_tests.cpp")
-    target_link_libraries(chernobog_trace_tests PRIVATE chernobog::trace ${_trace_threads})
+    target_link_libraries(chernobog_trace_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_format
              COMMAND chernobog_trace_tests "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_query_tests "${_trace_root}/tests/trace_query_tests.cpp")
+    target_link_libraries(chernobog_trace_query_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_query
+             COMMAND chernobog_trace_query_tests "${_trace_root}/tests/fixtures/trace")
     if(CMAKE_NM AND NOT WIN32)
         add_test(
             NAME chernobog.trace_symbols
