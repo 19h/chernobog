@@ -1,0 +1,158 @@
+# Runs chernobog-trace and compares its output and exit status: -DTOOL, -DFIXTURES and -DWORK, a
+# directory that can be overwritten. TOOL can be a list that starts with an emulator.
+file(REMOVE_RECURSE "${WORK}")
+file(MAKE_DIRECTORY "${WORK}")
+
+# expect(STATUS OUTPUT ARGUMENTS...) compares the whole standard output. An output that starts with
+# "~" is a regular expression that has to match a part of the standard output or the messages.
+function(expect status expected)
+    execute_process(
+        COMMAND ${TOOL} ${ARGN}
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE output
+        ERROR_VARIABLE messages)
+    list(JOIN ARGN " " command)
+    if(NOT result EQUAL status)
+        message(SEND_ERROR "${command}: status ${result} instead of ${status}\n${messages}")
+    endif()
+    if(expected MATCHES "^~(.*)$")
+        set(pattern "${CMAKE_MATCH_1}")
+        if(NOT "${output}${messages}" MATCHES "${pattern}")
+            message(SEND_ERROR "${command}: no \"${pattern}\" in\n${output}${messages}")
+        endif()
+    elseif(NOT output STREQUAL expected)
+        message(SEND_ERROR "${command}: got\n${output}instead of\n${expected}")
+    endif()
+endfunction()
+
+string(
+    CONCAT trace
+           "INS 0x0000000000001000  x86_64   90\n"
+           "INS 0x0000000000001001  x86_64   eb fd\n"
+           "INS 0x0000000000001000  x86_64   90\n"
+           "a damaged line\n"
+           "INS 0x0000000000002000  x86_64   c3\n")
+file(WRITE "${WORK}/user.txt" "${trace}")
+string(
+    CONCAT trace
+           "INS 0x0000000000001000   50       | rsp = 0xfff8\n"
+           "INS 0x0000000000001001   90       | \n"
+           "INS 0x0000000000001002   0f 28 c1 | \n"
+           "\tXMM0 := 0000000000000001_0000000000000002\n")
+file(WRITE "${WORK}/machine.txt" "${trace}")
+file(WRITE "${WORK}/other.txt" "This is not a trace.\n")
+
+# Events
+expect(
+    0
+    "event  lane  window  address  mode  bytes  after_gap
+0      0     0       0x1000   64    90     -
+1      0     0       0x1001   64    ebfd   -
+2      0     0       0x1000   64    90     -
+3      0     0       0x2000   64    c3     yes
+"
+    events
+    "${WORK}/user.txt")
+expect(
+    0
+    "event,lane,context,window,address,mode,bytes,outcome,after_gap,registers,accesses
+0,0,,0,0x1000,64,90,,,,
+2,0,,0,0x1000,64,90,,,,
+"
+    events
+    "${WORK}/user.txt"
+    --address
+    0x1000
+    --format=csv)
+string(
+    CONCAT
+        first
+        "{\"event\":0,\"lane\":0,\"context\":null,\"window\":0,\"address\":\"0x1000\",\"mode\":null,"
+        "\"bytes\":\"50\",\"outcome\":null,\"after_gap\":null,\"registers\":{\"rsp\":\"0xfff8\"},"
+        "\"accesses\":null}")
+expect(0 "{\"schema\":1,\"rows\":[${first}],\"next\":1}\n" events "${WORK}/machine.txt" --limit 1
+       --format json)
+expect(0 "${first}\n" events "${WORK}/machine.txt" --limit 1 --format jsonl)
+expect(0 "~xmm0=0x00000000000000010000000000000002\n$" events "${WORK}/machine.txt" --from 2)
+expect(0 "~there is more. continue with --from 2\n$" events "${WORK}/user.txt" --limit 2)
+expect(0 "2\n" events "${WORK}/user.txt" --count --events 1:3)
+expect(0 "{\"schema\":1,\"count\":3}\n" events "${WORK}/user.txt" --count --address 0x1000:0x1001
+       --address 4097:8193 --format json --from 1)
+expect(0 "event  lane  context  window  address  mode  bytes  outcome  after_gap  registers  accesses\n"
+       events "${WORK}/user.txt" --address 0x3000)
+
+# Coverage and contexts
+expect(
+    0
+    "address,size,executions,versions
+0x1000,1,2,1
+0x1001,2,1,1
+0x2000,1,1,1
+"
+    coverage
+    "${WORK}/user.txt"
+    --format
+    csv)
+expect(
+    0
+    "begin   end     instructions  executions
+0x1000  0x1003  2             3
+0x2000  0x2001  1             1
+"
+    coverage
+    "${WORK}/user.txt"
+    --ranges)
+expect(0 "~\"address\":\"0x1001\".*\"next\":\"0x2000\"" coverage "${WORK}/user.txt" --from 0x1001
+       --limit 1 --format json)
+expect(0 "lane  name            instructions\n0     unknown thread  4\n" contexts
+       "${WORK}/user.txt")
+
+# Import: the result answers like the trace, and is the same every time.
+expect(0 "schema: 1\nformat: user-text\ninstructions: 4\n" import "${WORK}/user.txt" -o
+       "${WORK}/user.rxt")
+expect(0 "~not imported: lines that are not understood .1, the first at 4" import
+       "${WORK}/user.txt" --output "${WORK}/again.rxt")
+file(SHA256 "${WORK}/user.rxt" first)
+file(SHA256 "${WORK}/again.rxt" second)
+if(NOT first STREQUAL second)
+    message(SEND_ERROR "an import is not reproducible")
+endif()
+file(SHA256 "${WORK}/user.txt" source)
+expect(0 "~format: rxt.*source-format=user-text source-sha256=${source}" inspect
+       "${WORK}/user.rxt")
+expect(0 "4\n" events "${WORK}/user.rxt" --count)
+expect(0 "schema: 1\nvalid: yes\ncomplete: no\nclosed: yes\ninstructions: 4\n" verify
+       "${WORK}/user.rxt")
+if(EXISTS "${WORK}/user.rxt.partial")
+    message(SEND_ERROR "an import leaves its temporary file")
+endif()
+
+# Recordings
+expect(0 "~\"valid\":true,\"complete\":true,\"closed\":true" verify "${FIXTURES}/x86_64.rxt" --format
+       json)
+expect(0 "~\"architecture\":\"aarch64\"" inspect "${FIXTURES}/aarch64.rxt" --format json)
+
+# Errors
+expect(1 "~other.txt: not a recording or a trace of RAX" events "${WORK}/other.txt")
+expect(1 "~not a trace of RAX" import "${WORK}/other.txt" -o "${WORK}/other.rxt")
+expect(1 "~already a recording" import "${WORK}/user.rxt" -o "${WORK}/other.rxt")
+if(EXISTS "${WORK}/other.rxt")
+    message(SEND_ERROR "a failed import leaves a file")
+endif()
+expect(3 "~missing.rxt" inspect "${WORK}/missing.rxt")
+expect(3 "~user.rxt" import "${WORK}/user.txt" -o "${WORK}/missing/user.rxt")
+expect(2 "~would replace the trace" import "${WORK}/user.txt" -o "${WORK}/user.txt")
+expect(2 "~a command is missing")
+expect(2 "~a file is missing" events)
+expect(2 "~unknown command \"list\"" list "${WORK}/user.txt")
+expect(2 "~unknown option --lines" events "${WORK}/user.txt" --lines 3)
+expect(2 "~--limit: \"0x\" is not a number" events "${WORK}/user.txt" --limit 0x)
+expect(2 "~--from: \"18446744073709551616\" is not" events "${WORK}/user.txt" --from
+       18446744073709551616)
+expect(2 "~\"5:5\" is an empty range" events "${WORK}/user.txt" --address 5:5)
+expect(2 "~--ranges does not fit" events "${WORK}/user.txt" --ranges)
+expect(2 "~there is no such lane" events "${WORK}/user.txt" --lane 1)
+expect(2 "~prints text or json" inspect "${WORK}/user.txt" --format csv)
+expect(2 "~import needs -o" import "${WORK}/user.txt")
+expect(0 "~Usage: chernobog-trace COMMAND FILE" --help)
+expect(0 "~recording format: 0.1\nresult schema: 1" --version)

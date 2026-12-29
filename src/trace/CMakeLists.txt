@@ -93,6 +93,13 @@ else()
                                                         -ffp-contract=off)
 endif()
 
+add_executable(chernobog_trace_cli cli/arguments.cpp cli/main.cpp cli/output.cpp)
+set_target_properties(chernobog_trace_cli PROPERTIES OUTPUT_NAME chernobog-trace)
+target_link_libraries(chernobog_trace_cli PRIVATE chernobog::trace)
+if(MINGW)
+    target_link_options(chernobog_trace_cli PRIVATE -municode)
+endif()
+
 if(BUILD_TESTING)
     add_executable(chernobog_trace_tests "${_trace_root}/tests/trace_tests.cpp")
     target_link_libraries(chernobog_trace_tests PRIVATE chernobog::trace)
@@ -106,6 +113,13 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_import_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_import
              COMMAND chernobog_trace_import_tests "${_trace_root}/tests/fixtures/trace")
+    add_test(
+        NAME chernobog.trace_cli
+        COMMAND
+            "${CMAKE_COMMAND}" "-DTOOL=$<TARGET_FILE:chernobog_trace_cli>"
+            "-DFIXTURES=${_trace_root}/tests/fixtures/trace"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace-cli-test" -P
+            "${_trace_root}/tests/trace_cli.cmake")
     if(CMAKE_NM AND NOT WIN32)
         add_test(
             NAME chernobog.trace_symbols

@@ -432,6 +432,49 @@ microcode, run the flattening detector, and print its verdict to the output
 window. No mutation components are enabled, so it reports detector behavior
 without applying any deobfuscation.
 
+### Read Execution Recordings
+
+`chernobog-trace` reads what rax has recorded while it ran a program or a whole
+machine (`rax-user --record run.rxt program`, `rax --record boot.rxt ...`). It
+needs neither IDA nor rax. The plugin does not use recordings yet.
+
+```bash
+cmake -S src/trace -B build-trace && cmake --build build-trace --config Release
+
+chernobog-trace inspect run.rxt                      # contents, and how it ended
+chernobog-trace verify run.rxt                       # check digests, restore everything
+chernobog-trace events run.rxt --limit 100           # instructions in their order
+chernobog-trace events run.rxt --address 0x401200    # every execution of one address
+chernobog-trace events run.rxt --address 0x401200 --count
+chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
+chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
+chernobog-trace contexts run.rxt                     # guest threads or CPUs
+```
+
+`--format` selects `text`, `json`, `jsonl` or `csv`. JSON results have a `schema`
+number, and `next` tells where to go on (`--from`) when `--limit` cut the result.
+`chernobog-trace --help` lists the other options and the exit status. The same
+input always gives the same output.
+
+A recording says which kinds of data it has. Everything else is shown as
+unavailable (`null` in JSON), never as zero: for example, `registers: {}` means
+that an instruction changed no register, and `registers: null` that registers
+were not recorded.
+
+The older traces of rax can be read as well. They are converted in memory;
+`chernobog-trace import trace.txt -o trace.rxt` keeps the result.
+
+| Source | What it has | What it does not have |
+|---|---|---|
+| `rax-user --trace` | Addresses and bytes of instructions; threads only when they ran in parallel | Registers and memory; whether an instruction completed; the mode of 32-bit Arm code, except where only Thumb is possible |
+| `rax --trace` (x86) | Instructions, and changes of eight general registers, the flags and XMM0 to XMM15 | R8 to R15; memory; instructions that the emulator did not log |
+| `rax-user --mem-trace` (x86) | Addresses of instructions, and their memory accesses with up to eight bytes of the contents | Bytes of instructions; registers. Its memory maps are not imported yet. |
+
+No older trace says that one line directly follows the one before it, or whether
+its end is the end of the program. Converted recordings therefore never claim
+either. The flags in `rax --trace` can be older than their instruction. Lines and
+records that are not understood are counted, reported and marked as gaps.
+
 ### Environment Variables
 
 | Variable | Description |
@@ -876,7 +919,8 @@ ctest --test-dir build-trace --build-config Release --output-on-failure
 
 Its tests compare what it restores from the
 [published test vectors](tests/fixtures/trace/vectors.txt) of the format,
-including truncated and damaged files. No plugin feature uses the reader yet.
+including truncated and damaged files. They also compare every query with a walk
+over all instructions, and written recordings with what was put into them.
 
 Disposable live-IDB scripts under `tests/ida_early_*_smoke.py` cover x86
 call/pop CFG recovery at native, flowchart, and codegen stages plus ARM64
