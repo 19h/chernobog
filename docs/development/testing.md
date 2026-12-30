@@ -1,0 +1,134 @@
+[← Contributing](../../CONTRIBUTING.md) · [Verification](verification.md)
+
+# Testing
+
+Three kinds of tests: programs that run without IDA, probes that run inside IDA, and
+measurements on larger inputs. Only the first kind runs in CI for every change.
+
+## Test programs
+
+```sh
+cmake --preset native-release
+cmake --build --preset native-release
+ctest --test-dir build --output-on-failure
+ctest --test-dir build -R 'chernobog\.x86' --output-on-failure    # a part of them
+```
+
+They need no IDA and no license. `chernobog.mba_catalog` and a few others use a small
+replacement for the SDK classes that they touch.
+
+| Targets | Test |
+|---|---|
+| `chernobog.core` | Bit vectors, native classification |
+| `chernobog.x86_abstract`, `chernobog.x86_stream`, `chernobog.analysis_prefix` | [Native x86](../specifications/x86/README.md): transfer rules, streams, prefixes |
+| `chernobog.finite_domain`, `chernobog.stack_stubs`, `chernobog.stream_repair` | Finite tables, stack stubs, repair of overlapping code |
+| `chernobog.arm64e` | [Pointer authentication](../specifications/arm64/pointer-authentication.md) encodings |
+| `chernobog.static_analysis`, `chernobog.block_merge`, `chernobog.shim_compiler_arguments` | Budgets of static decoding, detector for split blocks, and the compiler options of both |
+| `chernobog.program_model`, `chernobog.evidence`, `chernobog.rax_hybrid` | [Emulation](../specifications/emulation/README.md): copy of the program, identity of evidence, runs |
+| `chernobog.rotating_strings` | String transforms |
+| `chernobog.z3`, `chernobog.symbolic_executor` | Solver queries, recurrences |
+| `chernobog.mba_catalog`, `chernobog.mba_match_replay`, `chernobog.mba_diagnostics` | [MBA catalog](../specifications/mba/rules.md): proofs of all rules, matching, diagnostics |
+| `chernobog.mba_smt`, `chernobog.mba_smt_context`, `chernobog.mba_generated` | [MBA synthesis](../specifications/mba/synthesis.md) |
+| `chernobog.mba_cobra_candidates`, `chernobog.mba_cobra_manifest`, `chernobog.mba_cobra_provenance`, `chernobog.mba_cobra_budget`, `chernobog.mba_cobra_faults` | [CoBRA](../specifications/mba/cobra.md): candidates, frozen fixtures, origin of the source, budget, failures |
+| `chernobog.mba_d810_runtime_fixture` | The program that IDA probes for MBA use |
+| `chernobog.vm_boundaries`, `chernobog.vm_regions`, `chernobog.vm_semantics`, `chernobog.vm_push_handlers`, `chernobog.vm_observations`, `chernobog.vm_native_observations`, `chernobog.vm_transitions` | [VM regions](../specifications/vm/README.md) |
+| `chernobog.warbird` | [WARBIRD](../specifications/vm/warbird.md) |
+| `chernobog.trace_format`, `chernobog.trace_query`, `chernobog.trace_history`, `chernobog.trace_state`, `chernobog.trace_machine`, `chernobog.trace_value`, `chernobog.trace_note`, `chernobog.trace_flow`, `chernobog.trace_call`, `chernobog.trace_call_report`, `chernobog.trace_text`, `chernobog.trace_text_report`, `chernobog.trace_mapping`, `chernobog.trace_overlay`, `chernobog.trace_import`, `chernobog.trace_cache`, `chernobog.trace_session`, `chernobog.trace_symbols` | [Recordings](../guides/recordings/README.md): library |
+| `chernobog.trace_cli` | `chernobog-trace` |
+| `chernobog.trace_timeline`, `chernobog.trace_coverage`, `chernobog.trace_state_windows` | Python part of the windows, without IDA |
+| `chernobog.ida_runner`, `chernobog.vmp_corpus` | The runner below, and rules for test corpora |
+
+The recording tests can be built without the rest:
+[chernobog-trace alone](../getting-started/building.md#chernobog-trace-alone).
+`chernobog_trace_benchmark --check FILE...` fails when a query on a long recording is too
+slow.
+
+On Windows, CI runs only a part of them. The [verification page](verification.md) says what
+is covered where.
+
+## Probes in IDA
+
+The scripts `tests/ida_*.py` run inside IDA and check the listing, the microcode or the
+pseudocode of one input. Start them with the isolated runner:
+
+```sh
+python3 tests/run_ida_smoke.py \
+    --ida "$(command -v idat)" --plugin build/local-plugins/chernobog.so \
+    --set CHERNOBOG_SMOKE_EA=0x114b --set CHERNOBOG_WRITABLE_CONST=2 \
+    --output-dir /tmp/probe \
+    program tests/ida_decompile_probe.py
+```
+
+This probe decompiles the function at `CHERNOBOG_SMOKE_EA`.
+
+The runner
+
+- copies the input, and creates a new IDA user directory with only this plugin;
+- removes all `CHERNOBOG_*` variables of your shell. `--set` passes the wanted ones;
+- turns rax off, unless there is `--enable-rax`;
+- fails without a line `[chernobog][...] PASS` in the log, because IDA does not always pass
+  on an exit status. `--expect-log` changes the pattern;
+- keeps the database, `ida.log` and a [report](../../tests/IDA_RUN_REPORT.md) `run.json`
+  with `--output-dir`. This includes a copy of the plugin of more than 50 MB;
+- refuses databases as input, unless there is `--allow-database`.
+
+`CHERNOBOG_IDAT`, `CHERNOBOG_PLUGIN` and `IDA_LICENSE_FILE` can take the place of `--ida`,
+`--plugin` and `--license`. Each probe describes in its first lines which input and
+variables it wants. Many of them have a program `tests/run_*.py` that builds the input,
+executes it, and starts the probe.
+
+| Probes | Subject |
+|---|---|
+| `ida_native_*`, `ida_get_pc*`, `ida_stack_*`, `ida_x86_*`, `ida_*conditions*`, `ida_partial_*`, `ida_rep_*`, `ida_indirect_jump_*`, `ida_ownerless_*` | Native x86 |
+| `ida_early_*`, `ida_arm64e_primitives_probe.py` | Early microcode |
+| `ida_cff_*`, `ida_recurrent_guard_smoke.py`, `ida_hikari_*`, `ida_writable_dispatch_probe.py`, `ida_finite_*`, `ida_cfg_join_probe.py`, `ida_optblock_lifetime_probe.py` | Hikari control flow |
+| `ida_mba_*`, `ida_protected_mba_probe.py` | MBA |
+| `ida_rax_*`, `ida_*string*`, `ida_runtime_utf8_smoke.py`, `ida_numeric_cfstring_smoke.py` | Emulation and strings |
+| `ida_vm_*`, `ida_vmp_*`, `ida_warbird_probe.py` | VM regions |
+| `ida_trace_*` | Recordings. The windows need graphical IDA, for example below `xvfb-run` |
+| `ida_idc_smoke.py` | All IDC functions |
+| `ida_decompile_probe.py`, `ida_interr_scan.py` | Decompile one function, or a whole program, and look for internal errors |
+
+The *Source and tests* section of each [specification](../specifications/README.md) names
+the probes of its subject.
+
+IDA keeps the plugin file that it has loaded. After a new build, restart IDA, and compare
+the line `[chernobog] build=...` in the Output window with the build.
+
+## Recordings from end to end
+
+`tests/trace_acceptance.py` records a small program and a small kernel with rax and checks
+the answers instruction by instruction:
+
+```sh
+python3 tests/trace_acceptance.py --rax DIRECTORY --tool build-trace/chernobog-trace \
+    --idat "$CHERNOBOG_IDAT" --plugin "$CHERNOBOG_PLUGIN"
+```
+
+`DIRECTORY` has `rax` and `rax-user`. The last two options add the check inside IDA.
+
+## Measurements and archives
+
+| Scripts | Do |
+|---|---|
+| `tests/run_*.py` | Build inputs, run a native reference and probes, and write a manifest |
+| `tests/verify_*.py` | Check a capture again, without chernobog |
+| `tests/score_*.py` | Compare a capture with a frozen list of expected results |
+| `tests/cobra_*.py` | Acceptance of the MBA backend on all platforms, started by hand in `.github/workflows/mba-cobra-runtime.yml` |
+
+The results are [records](../records/README.md). Many of these scripts need inputs that are
+not in the repository, and stop when they are missing.
+
+## Notes beside the tests
+
+| Note | Subject |
+|---|---|
+| [IDA_RUN_REPORT](../../tests/IDA_RUN_REPORT.md) | Fields of `run.json` |
+| [CATALOG_HARNESS](../../tests/CATALOG_HARNESS.md) | How the MBA catalog is tested without IDA |
+| [RECURRENT_SWITCH](../../tests/RECURRENT_SWITCH.md), [RECURRENT_GUARDS](../../tests/RECURRENT_GUARDS.md) | Encoded dispatchers and their guards |
+| [SYMBOLIC_EXECUTOR](../../tests/SYMBOLIC_EXECUTOR.md) | Recurrences and feasibility queries |
+| [EARLY_INDEXED_READ](../../tests/EARLY_INDEXED_READ.md), [EARLY_WRITABLE_READ](../../tests/EARLY_WRITABLE_READ.md) | Constant reads in early microcode |
+| [RUNTIME_UTF8](../../tests/RUNTIME_UTF8.md), [NUMERIC_CFSTRING_DISPLAY](../../tests/NUMERIC_CFSTRING_DISPLAY.md), [BOUNDED_LIBC_MODELS](../../tests/BOUNDED_LIBC_MODELS.md) | Strings from runs |
+| [NATIVE_PREFIX_GATE](../../tests/NATIVE_PREFIX_GATE.md), [STATIC_ANALYSIS_BUDGET](../../tests/STATIC_ANALYSIS_BUDGET.md), [BLOCK_MERGE_BENCHMARK](../../tests/BLOCK_MERGE_BENCHMARK.md) | Cost of native decoding and detection |
+| [PROGRAM_MODEL_BENCHMARK](../../tests/PROGRAM_MODEL_BENCHMARK.md), [EVIDENCE_BENCHMARK](../../tests/EVIDENCE_BENCHMARK.md), [IDENTITY_COMPARISON_BENCHMARK](../../tests/IDENTITY_COMPARISON_BENCHMARK.md) | Cost of the identity of evidence |
+| [VMP_NATIVE](../../tests/VMP_NATIVE.md) | A record of the first native analysis |
