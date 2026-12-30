@@ -206,7 +206,7 @@ Applied after microcode optimization for additional cleanup:
 - **String Decryption** - Decrypts strings visible only at Ctree maturity
 
 ### Scripting
-- **IDC Orchestration** - 102 `chernobog_*` functions registered in IDA's IDC
+- **IDC Orchestration** - 104 `chernobog_*` functions registered in IDA's IDC
   interpreter cover the whole plugin: introspection, runtime options,
   analysis-only detection, per-function and database-wide deobfuscation,
   pseudocode extraction, the native pre-lifting passes, bounded rax
@@ -460,6 +460,9 @@ chernobog-trace events run.rxt --writes 0x7ff0:0x8000
 chernobog-trace events run.rxt --type system-call    # what called the system
 chernobog-trace events run.rxt --return-of 1200      # where the call at event 1200
                                                      # had returned
+chernobog-trace registers run.rxt --event 1200       # registers before and after it
+chernobog-trace memory run.rxt --event 1200 --address 0x7ff0:0x8000
+                                                     # what this memory had before it
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
 chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
 chernobog-trace coverage run.rxt --first             # with the first event of each
@@ -643,6 +646,8 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. `functions`: the [functions of the database](#coverage-of-functions) instead of addresses, with `unobserved` also those that did not run. Several recordings can be [put together](#coverage-of-several-recordings) |
+| `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event) |
+| `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database or `recorded_address`: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 1048576. `moment`: `"before"` or `"after"` |
 | `chernobog_trace_overlay(recording, options)` | Shows coverage as [colors in the windows](#show-coverage-in-the-windows-of-ida) of this database. `coverage`: an object with the options of `chernobog_trace_coverage` for the choice of recordings and executions. `colors`, `palette`, `opacity`, `unobserved`, `views`, `background`; `off` |
 | `chernobog_trace_bookmarks(recording, options)` | `set`: an event or a list, with `name`, `note`, `color` (`"#80c0ff"`) and `group`; `remove`: events; `remove_group`. `export` adds an object that `import` takes for the same recording, also on another computer. An event that has another bookmark already keeps it, unless there is `replace` |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
@@ -661,6 +666,39 @@ too. They belong to the recording, so that every database that uses it has them.
 The database itself is not changed. Each open database has recordings of its own.
 When a file is missing, another file with the same contents that was used before
 takes its place, or the converted copy of an older trace in the cache.
+
+#### Registers and memory at an event
+
+A recording with registers and memory (`rax-user --record-profile standard`) can
+tell what an instruction found and what it left behind. `chernobog-trace registers`
+and `chernobog-trace memory` answer the same as these functions:
+
+```python
+trace("registers", 0, event=1200)["rows"]                   # before, after, set
+trace("memory", 0, event=1200, address=here(), size=64)     # as the program had it
+trace("memory", 0, event=1200, recorded_address="0x7ffff7ffe9e0", moment="after")
+```
+
+Memory comes in rows of bytes about which the same is known. Nothing is ever shown
+as zero because it is missing:
+
+| `source` | Where the bytes come from |
+|---|---|
+| `write`, `read` | The instruction at the event `from` wrote or read them |
+| `change` | Something else than an instruction stored them before the event `from`, such as a system call or a loader |
+| `later-read` | The event `from` reads them later, and nothing has changed them until then |
+
+| `missing` | Why there are no bytes |
+|---|---|
+| `unseen` | The recording has nothing about this memory |
+| `left-out` | Execution was left out before the event `from`, and nobody has used the memory since |
+| `changed` | Something changed the memory, but the recording does not have the new contents |
+
+Bytes are `certain` when the instruction at the event used them itself, or when the
+recording has everything that changes memory. That is not so for memory that other
+processes share, for recordings without `external-writes` among the contents that
+`inspect` lists, and for traces that were imported. For registers, `certain` is
+about all of them. Memory is that of the address space in which the instruction ran.
 
 #### Coverage of several recordings
 
@@ -1096,6 +1134,8 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_windows(recording)` | Recording windows |
 | `chernobog_trace_events(recording, options)` | Executed instructions in their order |
 | `chernobog_trace_coverage(recording, options)` | Executed addresses or functions with counts |
+| `chernobog_trace_registers(recording, options)` | Registers before and after an event |
+| `chernobog_trace_memory(recording, options)` | Contents of memory at an event, and what tells them |
 | `chernobog_trace_overlay(recording, options)` | Show coverage as colors in the windows of the database |
 | `chernobog_trace_known()` | Recordings that this or other databases have used |
 | `chernobog_trace_bookmarks(recording, options)` | Marked events of a recording, with names, notes, colors and groups |

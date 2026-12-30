@@ -144,6 +144,10 @@ class Mapping
     // as where it goes.
     std::optional<uint64_t> find_address(const Execution &execution, const Setting &setting,
                                          uint64_t address) const;
+    // Where the instruction finds what the database has at an address. Nothing
+    // when the program is not loaded there.
+    std::optional<uint64_t> find_recorded(const Execution &execution, const Setting &setting,
+                                          uint64_t address) const;
 
   private:
     void find_images();

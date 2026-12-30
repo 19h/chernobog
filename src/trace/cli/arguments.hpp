@@ -18,6 +18,8 @@ enum class Command : uint8_t
     stats,
     verify,
     events,
+    registers,
+    memory,
     exports,
     coverage,
     contexts,
@@ -53,6 +55,11 @@ struct Arguments
     // Print only the other end of the call at this event.
     std::optional<uint64_t> return_of, call_of;
     std::optional<uint64_t> limit;
+    // The event whose state is wanted, and whether that after it is meant.
+    std::optional<uint64_t> event;
+    bool after = false;
+    // The wanted memory.
+    AddressRange memory;
     // Print only the number of events.
     bool count = false;
     bool ranges = false;

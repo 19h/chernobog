@@ -3,6 +3,7 @@
 #include "trace/json.hpp"
 #include "trace/overlay.hpp"
 #include "trace/requests.hpp"
+#include "trace/rxt/writer.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -573,6 +574,138 @@ void test_answers(const std::string &folder, const Place &place)
         check(after != before, std::string("a change by ") + name + " " + options);
         before = after;
     }
+}
+
+// A process that loads the program at 0x558123400000 before event 1 and removes
+// it before event 3. The other instructions are in it.
+void write_states(const fs::path &path)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    rxt::Config config;
+    using rxt::Capability;
+    for (const Capability capability :
+         {Capability::instruction_bytes, Capability::registers, Capability::reads,
+          Capability::writes, Capability::external_writes, Capability::external_registers,
+          Capability::modules, Capability::mappings})
+        config.capabilities |= uint64_t(capability);
+    config.chunk_instructions = 2;
+    config.architecture.add("rax", rxt::RegisterClass::scalar, 64);
+    config.architecture.add("rflags", rxt::RegisterClass::flags, 32);
+    config.architecture.add("xmm0", rxt::RegisterClass::vector, 128);
+    rxt::RecordingWriter file(
+        [&](Bytes bytes)
+        { out.write(reinterpret_cast<const char *>(bytes.data), std::streamsize(bytes.size)); },
+        config);
+    file.add_lane();
+    rxt::LaneWriter lane(file, "", 1);
+    const uint64_t base = 0x558123400000;
+    const uint8_t nop[] = {0x90};
+    Output process;
+    process.varint(102);
+    process.varint(1);
+    lane.system_event(rxt::system_code::process, std::move(process));
+    lane.change(0, 1);
+    lane.instruction(lane.site(0x401000, 0, {nop, 1}));
+
+    Output module;
+    for (const uint64_t field : {uint64_t(0), base, uint64_t(0x4000), uint64_t(0), uint64_t(1),
+                                 uint64_t(rxt::ImageFormat::elf)})
+        module.varint(field);
+    module.data({});
+    const std::vector<uint8_t> digest(32, 0x11);
+    module.data({digest.data(), digest.size()});
+    module.text("/bin/first");
+    lane.system_event(rxt::system_code::loaded, std::move(module));
+    Output mapping;
+    for (const uint64_t field :
+         {base + 0x2000, uint64_t(0x1000), uint64_t(rxt::access::read | rxt::access::write),
+          uint64_t(1), uint64_t(0x1800)})
+        mapping.varint(field);
+    mapping.text("/bin/first");
+    lane.system_event(rxt::system_code::mapped, std::move(mapping));
+    const uint8_t loaded[] = {1, 2, 3, 4};
+    lane.memory(base + 0x2000, {loaded, 4});
+    lane.change(0, 0x1234);
+    lane.change(2, 7);
+    lane.access(true, base + 0x2002, 2, 0x0605);
+    lane.instruction(lane.site(base + 0x1000, 0, {nop, 1}));
+    lane.instruction(lane.site(base + 0x1001, 0, {nop, 1}));
+
+    Output unloaded;
+    unloaded.varint(0);
+    lane.system_event(rxt::system_code::unloaded, std::move(unloaded));
+    lane.instruction(lane.site(0x401000, 0, {nop, 1}));
+    lane.finish(rxt::EndReason::completed, "");
+    file.finish();
+}
+
+void test_states(const std::string &folder, const Place &place)
+{
+    write_states(place.root / "states.rxt");
+    Desk desk(place, "/states.i64");
+    desk.attach(place.root / "states.rxt");
+    check_text(get(desk.wait(), {"mapping"}), "\"verified\"", "the program is known");
+
+    const Value registers = desk.ask("registers", 0, R"({"event":1})");
+    check_text(rows(registers, {"register", "before", "after", "set"}),
+               "rax 0x1 0x1234 yes, rflags - - no, "
+               "xmm0 - 0x????????????????0000000000000007 yes",
+               "registers at an event");
+    check_text(get(registers, {"mapping"}) + get(registers, {"context"}) +
+                   get(registers, {"certain"}),
+               "\"verified\"1true", "what is known about all of them");
+
+    const std::vector<const char *> columns = {
+        "address", "database_address", "size", "bytes", "source", "from", "certain", "missing"};
+    const Value before = desk.ask("memory", 0, R"({"event":1,"address":"0x12000","size":6})");
+    check_text(rows(before, columns),
+               "0x558123402000 0x12000 4 01020304 change 1 yes -, "
+               "0x558123402004 0x12004 2 - - - - unseen",
+               "memory of the program before an event");
+    check_text(get(before, {"memory"}) + get(before, {"moment"}) + get(before, {"mapping"}),
+               "nothing\"before\"\"verified\"", "what was asked");
+    check_text(get(before, {"mapped"}),
+               R"({"address":"0x558123402000","size":"0x1000","access":"rw-","shared":false,)"
+               R"("offset":"0x1800","name":"/bin/first"})",
+               "what is mapped there");
+    check_text(
+        rows(desk.ask("memory", 0, R"({"event":2,"recorded_address":"0x558123402000","size":4})"),
+             columns),
+        "0x558123402000 0x12000 2 0102 change 1 yes -, "
+        "0x558123402002 0x12002 2 0506 write 1 yes -",
+        "memory by its recorded address");
+    check_text(
+        rows(desk.ask("memory", 0, R"({"event":1,"moment":"after","address":"0x12002","size":2})"),
+             columns),
+        "0x558123402002 0x12002 2 0506 write 1 yes -", "memory after an event");
+    for (const char *const options :
+         {R"({"event":0,"address":"0x12000"})", R"({"event":3,"address":"0x12000"})",
+          R"({"event":1,"address":"0x15000"})"})
+        check_text(error_of(desk.ask("memory", 0, options)), "\"unmapped\"",
+                   std::string("the program is not there: ") + options);
+    check_text(
+        rows(desk.ask("memory", 0, R"({"event":3,"recorded_address":"0x558123402000","size":2})"),
+             columns),
+        "0x558123402000 - 2 0102 change 1 yes -", "memory that the program left");
+
+    for (const char *const options :
+         {R"({"address":1})", R"({"event":9,"recorded_address":1})", R"({"event":1})",
+          R"({"event":1,"address":1,"recorded_address":1})",
+          R"({"event":1,"recorded_address":1,"size":0})",
+          R"({"event":1,"recorded_address":1,"size":1048577})",
+          R"({"event":1,"recorded_address":"0xffffffffffffffff","size":2})",
+          R"({"event":1,"recorded_address":1,"moment":"later"})"})
+        check_text(error_of(desk.ask("memory", 0, options)), "\"invalid\"",
+                   std::string("a question about memory that makes no sense: ") + options);
+    check_text(error_of(desk.ask("registers")), "\"invalid\"", "registers without an event");
+    check_text(error_of(desk.ask("registers", 0, R"({"event":4})")), "\"invalid\"",
+               "an event that does not exist");
+    const uint64_t other = desk.attach(folder + "/contexts.rxt");
+    desk.wait(other);
+    check_text(error_of(desk.ask("registers", other, R"({"event":1})")), "\"unavailable\"",
+               "a recording without registers");
+    check_text(error_of(desk.ask("memory", other, R"({"event":1,"recorded_address":1})")),
+               "\"unavailable\"", "a recording without memory");
 }
 
 // A trace with one-byte instructions at these offsets from 0x401000.
@@ -1289,6 +1422,7 @@ int main(int argc, char **argv)
     test_functions(folder, Place(root / "functions"));
     test_overlay(folder, Place(root / "overlay"));
     test_bookmarks(folder, Place(root / "bookmarks"));
+    test_states(folder, Place(root / "states"));
     test_restoring(folder, Place(root / "restoring"));
     test_management(folder, Place(root / "management"));
     test_changes(Place(root / "changes"));

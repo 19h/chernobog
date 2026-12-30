@@ -234,7 +234,7 @@ Value describe_event(EventReader &reader, uint64_t event)
         for (const RegisterChange &change : known.registers)
         {
             const rxt::Register &entry = config.architecture.registers[change.number];
-            registers.set(entry.name, describe_register(entry, change));
+            registers.set(entry.name, describe_register(entry, change.cells));
         }
     }
     if (has_accesses)

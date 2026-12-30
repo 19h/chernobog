@@ -1,5 +1,6 @@
 #include "arguments.hpp"
 #include "trace/options.hpp"
+#include <algorithm>
 #include <iterator>
 #include <tuple>
 
@@ -20,6 +21,8 @@ Commands:
   stats                How much code and memory was used, and the size
   verify               Check every digest and restore every instruction
   events               Executed instructions in their order
+  registers            Registers before and after an event
+  memory               Contents of memory at an event
   export [-o OUT]      All of them, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
@@ -74,6 +77,22 @@ Options for events, export and coverage:
 The first nine can be repeated. One of several addresses, registers, accesses,
 modules, spaces, processes or types is enough, but each kind of option has to
 apply.
+
+Options for registers and memory:
+  --event N            The event. It must be given.
+  --address A[:B]      Memory from A up to but not including B, or 16 bytes
+                       (memory). It must be given, with an address of the
+                       recorded program.
+  --after              The memory after the event instead of that before it
+                       (memory). What the system does between two events belongs
+                       to the memory before the second one.
+A row of memory has bytes about which the same is known. `source` tells what has
+shown them: a read or a write of the event `from`, a change by something else
+before this event, or a later read, when nothing has changed the memory until
+then. Without bytes, `missing` tells why: the recording has nothing about them
+(unseen), execution was left out (left-out), or something has changed them that
+did not tell the new contents (changed). They are not `certain` when something
+that the recording does not have can have changed them in the meantime.
 
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
@@ -140,9 +159,12 @@ AddressRange parse_address(const std::string &text, const std::string &option)
     return {range.first, range.second - 1};
 }
 
-constexpr const char *command_names[] = {"inspect",  "stats",    "verify", "events",  "export",
-                                         "coverage", "contexts", "spaces", "modules", "windows",
-                                         "import",   "index",    "cache"};
+// By `Command`.
+constexpr const char *command_names[] = {"inspect", "stats",   "verify",   "events",   "registers",
+                                         "memory",  "export",  "coverage", "contexts", "spaces",
+                                         "modules", "windows", "import",   "index",    "cache"};
+// Bytes of memory when only the first address is named.
+constexpr uint64_t default_memory = 16;
 
 Command parse_command(const std::string &name)
 {
@@ -189,9 +211,18 @@ struct Option
 };
 
 const Option options[] = {
-    {"--address", selecting,
+    {"--address", selecting | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
-     { arguments.filter.addresses.push_back(parse_address(value, option)); }},
+     {
+         arguments.filter.addresses.push_back(parse_address(value, option));
+         arguments.memory = arguments.filter.addresses.back();
+         if (value.find(':') == std::string::npos)
+             arguments.memory.last += std::min(default_memory - 1, ~arguments.memory.first);
+     }},
+    {"--event", only(Command::registers) | only(Command::memory),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.event = parse_number(value, option); }},
+    {"--after", only(Command::memory), nullptr, &Arguments::after},
     {"--changes", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.names.registers.push_back(value); }},
     {"--reads", selecting,
@@ -296,6 +327,11 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         throw UsageError("--return-of and --call-of do not fit other options for events");
     if (command == Command::import && arguments.output.empty())
         throw UsageError("import needs -o with the name of the recording");
+    const bool is_state = command == Command::registers || command == Command::memory;
+    if (is_state && !arguments.event)
+        throw UsageError(std::string(command_names[size_t(command)]) + " needs --event");
+    if (command == Command::memory && arguments.filter.addresses.size() != 1)
+        throw UsageError("memory needs one --address");
     if (arguments.before && (arguments.count || arguments.from))
         throw UsageError("--before does not fit --from and --count");
     const int removals =
@@ -311,7 +347,7 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
                           (command == Command::cache && !removals) || command == Command::exports ||
                           command == Command::coverage || command == Command::contexts ||
                           command == Command::spaces || command == Command::modules ||
-                          command == Command::windows;
+                          command == Command::windows || is_state;
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");
 }

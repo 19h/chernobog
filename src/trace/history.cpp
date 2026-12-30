@@ -43,7 +43,7 @@ struct ChunkFacts
         uint32_t position;
         rxt::SystemEvent event;
     };
-    // Processes, images and ends, in their order.
+    // Processes, images, mappings and ends, in their order.
     std::vector<Change> changes;
     // A machine can change its tables very often, but there are few different
     // ones.
@@ -156,6 +156,9 @@ ChunkFacts History::Builder::read(const rxt::Chunk &chunk)
             [[fallthrough]];
         case rxt::system_code::loaded:
         case rxt::system_code::unloaded:
+        case rxt::system_code::mapped:
+        case rxt::system_code::unmapped:
+        case rxt::system_code::is_protected:
         case rxt::system_code::thread:
         case rxt::system_code::process_ended:
             facts.changes.push_back({event.position, *rxt::decode_system_event(event)});
@@ -210,12 +213,14 @@ void History::Builder::add_lane(uint32_t number)
     LaneState &state = history_.lanes_[number];
     state.first_space = history_.spaces_.size();
     state.first_image = history_.images_.size();
+    state.first_mapping = history_.mappings_.size();
     if (origin)
         copy_origin(*origin, *lane.origin);
     for (const uint32_t segment : store_.lane(number).segments)
         add_segment(segment);
     state.end_space = history_.spaces_.size();
     state.end_image = history_.images_.size();
+    state.end_mapping = history_.mappings_.size();
     states_[number] = State::done;
 }
 
@@ -262,6 +267,21 @@ void History::Builder::copy_origin(uint32_t number, const rxt::Origin &origin)
         image.is_copy = true;
         images_[image.module.number] = uint32_t(history_.images_.size());
         history_.images_.push_back(std::move(image));
+    }
+    for (size_t at = from.first_mapping; at < from.end_mapping; ++at)
+    {
+        MappingChange change = history_.mappings_[at];
+        if (change.instruction >= cut)
+            break;
+        if (change.space)
+        {
+            const auto copy = copies.find(*change.space);
+            if (copy == copies.end())
+                continue;
+            change.space = copy->second;
+        }
+        change.instruction = 0;
+        history_.mappings_.push_back(std::move(change));
     }
     if (!cut)
         return;
@@ -385,6 +405,12 @@ void History::Builder::change(const rxt::SystemEvent &event, uint64_t instructio
         history_.images_[image->second].end = instruction;
         images_.erase(image);
     }
+    else if (const auto *mapped = std::get_if<rxt::MapEvent>(&event))
+        history_.mappings_.push_back({setting_.space, instruction, *mapped});
+    else if (const auto *unmapped = std::get_if<rxt::UnmapEvent>(&event))
+        history_.mappings_.push_back({setting_.space, instruction, *unmapped});
+    else if (const auto *is_protected = std::get_if<rxt::ProtectEvent>(&event))
+        history_.mappings_.push_back({setting_.space, instruction, *is_protected});
     else if (const auto *thread = std::get_if<rxt::ThreadEvent>(&event))
     {
         if (thread->ending)
@@ -496,6 +522,47 @@ std::optional<uint32_t> History::find_module(uint32_t lane, uint64_t number) con
         if (images_[at].module.number == number)
             return uint32_t(at);
     return std::nullopt;
+}
+
+std::optional<MappedMemory> History::find_memory(uint32_t lane, uint64_t instruction,
+                                                 const std::optional<uint32_t> &space,
+                                                 uint64_t address) const
+{
+    const LaneState &state = lanes_[lane];
+    const auto is_wanted = [&](const MappingChange &change)
+    { return change.space == space && change.contains(address); };
+    size_t after = state.first_mapping;
+    while (after < state.end_mapping && mappings_[after].instruction <= instruction)
+        ++after;
+    MappedMemory memory;
+    bool has_access = false;
+    for (size_t at = after; at-- > state.first_mapping && !memory.source;)
+    {
+        const MappingChange &change = mappings_[at];
+        if (!is_wanted(change))
+            continue;
+        if (std::holds_alternative<rxt::UnmapEvent>(change.event))
+            return std::nullopt;
+        if (const auto *protection = std::get_if<rxt::ProtectEvent>(&change.event))
+        {
+            if (!has_access)
+                memory.access = protection->access;
+            has_access = true;
+            continue;
+        }
+        memory.source = &std::get<rxt::MapEvent>(change.event);
+        memory.begin = change.instruction;
+        // A protection does not tell whether the memory is shared.
+        const uint8_t kept = has_access ? rxt::access::shared : rxt::access::all;
+        memory.access = uint8_t((memory.access & ~kept) | (memory.source->access & kept));
+    }
+    if (!memory.source)
+        return std::nullopt;
+    for (size_t at = after; at < state.end_mapping && !memory.end; ++at)
+        if (is_wanted(mappings_[at]) &&
+            !std::holds_alternative<rxt::ProtectEvent>(mappings_[at].event))
+            memory.end = mappings_[at].instruction;
+    return memory;
 }
 
 KindSet History::kinds_before(size_t segment) const

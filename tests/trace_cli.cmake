@@ -477,6 +477,79 @@ expect(
     --events
     0:6)
 
+# Registers and memory at an event
+expect(
+    0
+    "address  size  bytes     source  missing   from  certain
+0x1079   4     43434243  read    -         92    no
+0x107d   20    -         -       left-out  72    -
+0x1091   4     43434041  read    -         92    no
+"
+    memory
+    "${FIXTURES}/x86_64.rxt"
+    --event
+    100
+    --address
+    0x1079:0x1095)
+expect(
+    0
+    "{\"schema\":1,\"event\":100,\"moment\":\"after\",\"address\":\"0x107c\",\"size\":16,\
+\"mapped\":null,\"rows\":[{\"address\":\"0x107c\",\"size\":1,\"bytes\":\"43\",\"source\":\"read\",\
+\"missing\":null,\"from\":92,\"certain\":false},{\"address\":\"0x107d\",\"size\":15,\
+\"bytes\":null,\"source\":null,\"missing\":\"left-out\",\"from\":72,\"certain\":null}],\
+\"next\":null}
+"
+    memory
+    "${FIXTURES}/x86_64.rxt"
+    --event
+    100
+    --after
+    --address
+    0x107c
+    --format
+    json)
+expect(
+    0
+    "~\nrbx,scalar,0x1079,0x1079,no\n"
+    registers
+    "${FIXTURES}/x86_64.rxt"
+    --event
+    100
+    --format
+    csv)
+expect(0 "~not have everything that changes registers" registers "${FIXTURES}/x86_64.rxt" --event 5)
+expect(2 "~registers needs --event" registers "${FIXTURES}/x86_64.rxt")
+expect(2 "~there is no event 3600" registers "${FIXTURES}/x86_64.rxt" --event 3600)
+expect(
+    2
+    "~--address does not fit registers"
+    registers
+    "${FIXTURES}/x86_64.rxt"
+    --event
+    1
+    --address
+    1)
+expect(2 "~memory needs one --address" memory "${FIXTURES}/x86_64.rxt" --event 1)
+expect(
+    2
+    "~at most 1048576 bytes"
+    memory
+    "${FIXTURES}/x86_64.rxt"
+    --event
+    1
+    --address
+    0:0x100001)
+expect(4 "~has no registers" registers "${FIXTURES}/contexts.rxt" --event 1)
+expect(
+    4
+    "~has no memory accesses"
+    memory
+    "${FIXTURES}/contexts.rxt"
+    --event
+    1
+    --address
+    1)
+
 # Statistics
 string(
     CONCAT

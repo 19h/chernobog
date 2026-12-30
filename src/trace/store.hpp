@@ -8,6 +8,7 @@
 namespace chernobog::trace
 {
 class History;
+class StateReader;
 
 // Consecutive instructions of a chunk that ran in one context and window
 // without a gap between them.
@@ -124,6 +125,8 @@ class Store
     // What the system around the instructions did. The first call reads every
     // chunk, while others wait. It lives as long as the store.
     const History &history(Progress *progress = nullptr) const;
+    // Restores registers and memory. It lives as long as the store.
+    const StateReader &states() const { return *states_; }
 
     // Checks every digest, restores every instruction and reads every event.
     // Progress counts the instructions.
@@ -152,5 +155,6 @@ class Store
     mutable size_t cached_bytes_ = 0;
     mutable std::mutex history_mutex_;
     mutable std::shared_ptr<const History> history_;
+    std::shared_ptr<const StateReader> states_;
 };
 } // namespace chernobog::trace

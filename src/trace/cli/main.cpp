@@ -2,6 +2,7 @@
 #include "trace/file.hpp"
 #include "trace/options.hpp"
 #include "trace/sha256.hpp"
+#include "trace/state_report.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -124,6 +125,34 @@ int run_events(const OpenTrace &trace, const Arguments &arguments)
     result.set("schema", Value::number(report_schema));
     result.set("count", Value::number(count));
     print(arguments.format == Format::json ? result.json() + '\n' : std::to_string(count) + '\n');
+    return success;
+}
+
+// Prints the registers or the memory at an event.
+int run_state(const Store &store, const Arguments &arguments)
+{
+    StateReport report;
+    try
+    {
+        report = arguments.command == Command::registers
+                     ? describe_registers(store, *arguments.event)
+                     : describe_memory(store, *arguments.event,
+                                       arguments.after ? Moment::after : Moment::before,
+                                       arguments.memory, &progress);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError(error.what());
+    }
+    if (arguments.format == Format::json)
+    {
+        print(report.value().json() + '\n');
+        return success;
+    }
+    print(render(report.table, arguments.format));
+    const Value *certain = report.facts.find("certain");
+    if (certain && !*certain->get_boolean())
+        warn("the recording does not have everything that changes registers");
     return success;
 }
 
@@ -314,6 +343,9 @@ int run(Arguments arguments)
         return run_verify(trace, arguments);
     case Command::events:
         return run_events(trace, arguments);
+    case Command::registers:
+    case Command::memory:
+        return run_state(store, arguments);
     case Command::exports:
         return run_export(trace, arguments);
     case Command::coverage:

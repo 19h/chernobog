@@ -1,4 +1,5 @@
 #include "effects.hpp"
+#include "accesses.hpp"
 #include <algorithm>
 
 namespace chernobog::trace
@@ -24,12 +25,28 @@ Effects EffectReader::read(uint64_t event)
         replay_.emplace(section_->chunk, forms, store_.recording().config().architecture);
     }
     replay_->run_to(position);
+
+    Effects effects;
+    const auto add_access = [&](bool write, uint64_t address, uint64_t size, const uint8_t *bytes)
+    {
+        MemoryAccess access;
+        access.write = write;
+        access.address = address;
+        access.size = size;
+        if (bytes)
+            access.bytes.emplace(bytes, bytes + size);
+        effects.accesses.push_back(std::move(access));
+    };
+    const std::vector<rxt::Event> &events = section_->chunk.events();
+    const auto first = std::lower_bound(events.begin(), events.end(), position,
+                                        [](const rxt::Event &entry, uint32_t wanted)
+                                        { return entry.position < wanted; });
+    visit_transfers(events, size_t(first - events.begin()), *replay_, add_access);
     rxt::Replay::Step step;
     replay_->step(step);
     const rxt::Form &form = forms[section_->chunk.forms()[step.local_form]];
+    visit_accesses(form, step.values, add_access);
 
-    Effects effects;
-    read_accesses(position, form, step, effects.accesses);
     std::vector<size_t> changed;
     for (const uint16_t cell : form.cells)
         changed.push_back(registers_[cell]);
@@ -46,54 +63,5 @@ Effects EffectReader::read(uint64_t event)
         effects.registers.push_back(std::move(change));
     }
     return effects;
-}
-
-void EffectReader::read_accesses(uint32_t position, const rxt::Form &form,
-                                 const rxt::Replay::Step &step, std::vector<MemoryAccess> &accesses)
-{
-    const std::vector<rxt::Event> &events = section_->chunk.events();
-    auto event = std::lower_bound(events.begin(), events.end(), position,
-                                  [](const rxt::Event &entry, uint32_t wanted)
-                                  { return entry.position < wanted; });
-    for (; event != events.end() && event->position == position; ++event)
-    {
-        if (!event->is_transfer())
-            continue;
-        MemoryAccess access;
-        access.write = event->is_write();
-        access.address = event->value;
-        access.size = event->bytes.size ? event->bytes.size : event->length;
-        if (event->bytes.size)
-            access.bytes.emplace(event->bytes.begin(), event->bytes.end());
-        else if (event->code == rxt::EventCode::transfer_known)
-        {
-            // The recording leaves out what was known from earlier accesses.
-            // The length is not checked, but only a chunk of bytes is known.
-            std::vector<uint8_t> bytes;
-            while (bytes.size() < access.size)
-            {
-                const std::optional<uint8_t> byte = replay_->memory(access.address + bytes.size());
-                if (!byte)
-                    break;
-                bytes.push_back(*byte);
-            }
-            if (bytes.size() == access.size)
-                access.bytes = std::move(bytes);
-        }
-        accesses.push_back(std::move(access));
-    }
-    const uint64_t *value = step.values;
-    for (const rxt::AccessShape &shape : form.accesses)
-    {
-        MemoryAccess access;
-        access.write = shape.write;
-        access.address = *value++;
-        access.size = shape.size;
-        std::vector<uint8_t> &bytes = access.bytes.emplace();
-        for (unsigned unit = 0; unit < shape.units(); ++unit, ++value)
-            for (unsigned byte = 0; byte < shape.unit_size(unit); ++byte)
-                bytes.push_back(uint8_t(*value >> (8 * byte)));
-        accesses.push_back(std::move(access));
-    }
 }
 } // namespace chernobog::trace

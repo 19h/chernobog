@@ -120,6 +120,16 @@ error_t idaapi idc_trace_coverage(idc_value_t *arguments, idc_value_t *result)
     return ask_about("coverage", arguments, true, result);
 }
 
+error_t idaapi idc_trace_registers(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("registers", arguments, true, result);
+}
+
+error_t idaapi idc_trace_memory(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("memory", arguments, true, result);
+}
+
 error_t idaapi idc_trace_bookmarks(idc_value_t *arguments, idc_value_t *result)
 {
     return ask_about("bookmarks", arguments, true, result);
@@ -170,6 +180,12 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_coverage", idc_trace_coverage, args_recording_options,
      "chernobog_trace_coverage(recording, options)",
      "Executed addresses, compared with this database", true},
+    {"chernobog_trace_registers", idc_trace_registers, args_recording_options,
+     "chernobog_trace_registers(recording, options)",
+     "Registers before and after an event of a recording", true},
+    {"chernobog_trace_memory", idc_trace_memory, args_recording_options,
+     "chernobog_trace_memory(recording, options)",
+     "Contents of memory at an event of a recording, and what tells them", true},
     {"chernobog_trace_bookmarks", idc_trace_bookmarks, args_recording_options,
      "chernobog_trace_bookmarks(recording, options)",
      "Marked events of a recording, which can be changed, exported and imported", true},

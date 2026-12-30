@@ -1,5 +1,6 @@
 #include "store.hpp"
 #include "history.hpp"
+#include "state.hpp"
 #include <algorithm>
 #include <numeric>
 #include <tuple>
@@ -57,7 +58,8 @@ const Span &Section::span_at(uint32_t position) const
 }
 
 Store::Store(std::shared_ptr<const void> owner, Bytes file, size_t cache_bytes)
-    : owner_(std::move(owner)), recording_(rxt::Recording::open(file)), cache_bytes_(cache_bytes)
+    : owner_(std::move(owner)), recording_(rxt::Recording::open(file)), cache_bytes_(cache_bytes),
+      states_(std::make_shared<StateReader>(*this))
 {
     lanes_.reserve(recording_.lanes().size());
     for (const rxt::Lane &lane : recording_.lanes())

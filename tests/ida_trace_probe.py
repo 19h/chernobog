@@ -217,6 +217,61 @@ def check_calls(recording):
     return returned
 
 
+def check_states(recording):
+    """Check registers and memory around events of the program; return their number."""
+    available = answer("status", recording)["details"]["available"]
+    event = answer("events", recording, program=True, limit=1)["rows"][0]["event"]
+    if "registers" not in available:
+        require(error_of("registers", recording, event=event) == "unavailable", "missing registers")
+        return 0
+    checked = constants = 0
+    rows = answer("events", recording, program=True, limit=3000)["rows"]
+    for row, following in list(zip(rows, rows[1:]))[::50]:
+        state = answer("registers", recording, event=row["event"])
+        changed = {entry["register"]: entry["after"] for entry in state["rows"] if entry["set"]}
+        require(changed == row["registers"], "changed registers of event %d" % row["event"])
+        if following["event"] == row["event"] + 1 and not following["before"]:
+            later = answer("registers", recording, event=following["event"])
+            require(
+                [entry["after"] for entry in state["rows"]]
+                == [entry["before"] for entry in later["rows"]],
+                "registers behind event %d" % row["event"],
+            )
+        checked += 1
+    if "reads" not in available:
+        return checked
+    # What the program reads from memory that it cannot write is in the database, too.
+    distance = int(rows[0]["database_address"], 16) - int(rows[0]["address"], 16)
+    for start in idautils.Segments():
+        segment = ida_segment.getseg(start)
+        if segment.perm & ida_segment.SEGPERM_WRITE or not ida_bytes.is_loaded(start):
+            continue
+        if segment.type == ida_segment.SEG_XTRN:
+            continue
+        place, end = start - distance, segment.end_ea - distance
+        reads = answer("events", recording, program=True, reads="%#x:%#x" % (place, end), limit=200)
+        for row in reads["rows"][::10]:
+            access = next(
+                access
+                for access in row["accesses"]
+                if access["kind"] == "read" and place <= int(access["address"], 16) < end
+            )
+            address, size = int(access["address"], 16) + distance, access["size"]
+            memory = answer("memory", recording, event=row["event"], address=address, size=size)
+            require(
+                "".join(part["bytes"] or "??" * part["size"] for part in memory["rows"])
+                == ida_bytes.get_bytes(address, size).hex(),
+                "constant memory at %#x" % address,
+            )
+            require(
+                all(int(part["database_address"], 16) - address < size for part in memory["rows"]),
+                "where the database has this memory",
+            )
+            constants += 1
+    print("[chernobog][trace] %d states, %d constants" % (checked, constants))
+    return checked
+
+
 def check_bookmarks(recording, rows):
     """Mark the first events of some addresses, and take the marks to another place."""
     first = {row["first"]: row["address"] for row in rows[:5]}
@@ -323,12 +378,13 @@ def main():
     )
     require(answer("list")["problem"] is None, "the workspace")
     check_bookmarks(recording, rows)
+    states = check_states(recording)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
     require(database_digest() == before, "the database was changed")
     print(
         "[chernobog][trace] PASS %s: %d choices, %d functions, %d addresses, %d executions, "
-        "%d calls that returned, code %s"
+        "%d calls that returned, %d states, code %s"
         % (
             ida_nalt.get_root_filename(),
             processes,
@@ -336,6 +392,7 @@ def main():
             counts["addresses"],
             counts["executions"],
             returned,
+            states,
             counts["code"],
         )
     )

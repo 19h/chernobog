@@ -20,7 +20,10 @@ void set_address(Value &row, const History &history, uint64_t address,
 // A number of `size` bytes from its bytes in ascending order. Those that are
 // not known become question marks.
 std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes);
-Value describe_register(const rxt::Register &entry, const RegisterChange &change);
+Value describe_register(const rxt::Register &entry, const Cells &cells);
+// Adds "address", "size", "access", "shared", "offset" and "name" of a mapping
+// with these rights.
+void set_mapping(Value &row, const rxt::MapEvent &mapping, uint8_t rights);
 // Adds how a thread or a process ended.
 void set_ending(Value &row, const std::optional<rxt::Ending> &ending);
 // An object with "kind", which is the name of the kind, and what is known about

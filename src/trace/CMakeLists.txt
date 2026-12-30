@@ -90,6 +90,7 @@ endif()
 
 add_library(
     chernobog_trace_core STATIC
+    accesses.cpp
     bookmark_request.cpp
     bytes.cpp
     cache.cpp
@@ -119,6 +120,9 @@ add_library(
     requests.cpp
     session.cpp
     sha256.cpp
+    state.cpp
+    state_report.cpp
+    state_request.cpp
     statements.cpp
     store.cpp
     summary.cpp
@@ -180,6 +184,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_history_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_history COMMAND chernobog_trace_history_tests
                                                   "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_state_tests "${_trace_root}/tests/trace_state_tests.cpp")
+    target_link_libraries(chernobog_trace_state_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_state COMMAND chernobog_trace_state_tests
+                                                "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_flow_tests "${_trace_root}/tests/trace_flow_tests.cpp")
     target_link_libraries(chernobog_trace_flow_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_flow COMMAND chernobog_trace_flow_tests

@@ -70,6 +70,36 @@ struct LoadedImage
     }
 };
 
+// A change of what an address space has as memory.
+struct MappingChange
+{
+    // Position in `History::spaces`.
+    std::optional<uint32_t> space;
+    // The first instruction of the lane that finds it.
+    uint64_t instruction = 0;
+    std::variant<rxt::MapEvent, rxt::UnmapEvent, rxt::ProtectEvent> event;
+
+    bool contains(uint64_t address) const
+    {
+        return std::visit([address](const auto &range)
+                          { return address - range.address < range.length; }, event);
+    }
+};
+
+// Memory that an instruction found mapped at an address.
+struct MappedMemory
+{
+    // What was mapped. It lives as long as the history. Its access can have
+    // changed since.
+    const rxt::MapEvent *source = nullptr;
+    // See `rxt::access`.
+    uint8_t access = 0;
+    // The first instruction of the lane that finds it, and the first one that
+    // does not find it at this address.
+    uint64_t begin = 0;
+    std::optional<uint64_t> end;
+};
+
 // Where an instruction ran, as far as the recording tells.
 struct Setting
 {
@@ -136,6 +166,16 @@ class History
     // tables.
     std::optional<uint32_t> find_module(uint32_t lane, uint64_t number) const;
     std::optional<uint32_t> find_space(uint32_t lane, const rxt::SystemEvent &event) const;
+    // What an instruction of a lane found at an address. Nothing when it was
+    // not mapped, or when the recording does not tell about mappings.
+    std::optional<MappedMemory> find_memory(uint32_t lane, uint64_t instruction,
+                                            const std::optional<uint32_t> &space,
+                                            uint64_t address) const;
+
+    // The setting at the start of a segment, before its events.
+    const Setting &start(size_t segment) const { return segments_[segment].start; }
+    // Changes the setting when the event is about it. `lane` has the event.
+    void apply(uint32_t lane, const rxt::Event &event, Setting &setting) const;
 
     // What the events of the recording and those of a segment tell about.
     KindSet kinds() const { return kinds_; }
@@ -160,23 +200,24 @@ class History
         bool is_only_space = true;
         ChunkKinds kinds;
     };
-    // Positions in `spaces_` and `images_`.
+    // Positions in `spaces_`, `images_` and `mappings_`.
     struct LaneState
     {
         size_t first_space = 0, end_space = 0;
         size_t first_image = 0, end_image = 0;
+        size_t first_mapping = 0, end_mapping = 0;
     };
     // Whether there is translation, root, upper root and tag.
     using TranslationKey = std::tuple<bool, uint64_t, uint64_t, uint64_t>;
     class Builder;
 
     static TranslationKey key_of(const rxt::TranslationEvent &event);
-    // Changes the setting when the event is about it. `lane` has the event.
-    void apply(uint32_t lane, const rxt::Event &event, Setting &setting) const;
 
     const Store &store_;
     std::vector<AddressSpace> spaces_;
     std::vector<LoadedImage> images_;
+    // Those of a lane follow each other in their order.
+    std::vector<MappingChange> mappings_;
     std::vector<ThreadEnd> thread_ends_;
     KindSet kinds_;
     std::vector<SegmentState> segments_;

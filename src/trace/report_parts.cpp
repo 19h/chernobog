@@ -53,7 +53,7 @@ Value describe_registers(const rxt::Architecture &architecture, const rxt::Event
         const rxt::Register &entry = architecture.registers[number];
         const auto first = cells.begin() + entry.cell, last = first + entry.cells();
         if (std::any_of(first, last, [](const auto &cell) { return cell.has_value(); }))
-            registers.set(entry.name, describe_register(entry, {number, {first, last}}));
+            registers.set(entry.name, describe_register(entry, {first, last}));
     }
     return registers;
 }
@@ -82,13 +82,7 @@ struct SystemWriter
     }
     void operator()(const rxt::Module &event) const { set_module(event.number); }
     void operator()(const rxt::UnloadEvent &event) const { set_module(event.module); }
-    void operator()(const rxt::MapEvent &event) const
-    {
-        set_range(row, event.address, event.length);
-        set_rights(row, event.access);
-        row.set("offset", describe_address(event.offset));
-        row.set("name", describe_name(event.name));
-    }
+    void operator()(const rxt::MapEvent &event) const { set_mapping(row, event, event.access); }
     void operator()(const rxt::UnmapEvent &event) const
     {
         set_range(row, event.address, event.length);
@@ -190,12 +184,20 @@ std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes)
     return text;
 }
 
-Value describe_register(const rxt::Register &entry, const RegisterChange &change)
+void set_mapping(Value &row, const rxt::MapEvent &mapping, uint8_t rights)
 {
-    if (entry.bits <= 64 && change.cells.front())
-        return Value::address(*change.cells.front());
+    set_range(row, mapping.address, mapping.length);
+    set_rights(row, rights);
+    row.set("offset", describe_address(mapping.offset));
+    row.set("name", describe_name(mapping.name));
+}
+
+Value describe_register(const rxt::Register &entry, const Cells &cells)
+{
+    if (entry.bits <= 64 && cells.front())
+        return Value::address(*cells.front());
     std::vector<std::optional<uint8_t>> bytes;
-    for (const std::optional<uint64_t> &cell : change.cells)
+    for (const std::optional<uint64_t> &cell : cells)
         for (unsigned byte = 0; byte < 8 && bytes.size() < (entry.bits + 7u) / 8; ++byte)
             bytes.push_back(cell ? std::optional<uint8_t>(uint8_t(*cell >> (8 * byte)))
                                  : std::nullopt);

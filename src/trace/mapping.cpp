@@ -326,4 +326,27 @@ std::optional<uint64_t> Mapping::find_address(const Execution &execution, const 
         return std::nullopt;
     return database_.base + (address - history_.images()[*image].module.base);
 }
+
+std::optional<uint64_t> Mapping::find_recorded(const Execution &execution, const Setting &setting,
+                                               uint64_t address) const
+{
+    const uint64_t offset = address - database_.base;
+    if (choice_.base)
+    {
+        const uint64_t recorded = *choice_.base + offset;
+        return find_address(execution, setting, recorded) == address
+                   ? std::optional<uint64_t>(recorded)
+                   : std::nullopt;
+    }
+    for (const uint32_t number : selected_images_)
+    {
+        const LoadedImage &image = history_.images()[number];
+        const uint64_t recorded = image.module.base + offset;
+        // Another image can have replaced a part of this one.
+        if (image.lane == execution.lane && image.is_loaded_at(execution.instruction) &&
+            image.contains(recorded) && find_address(execution, setting, recorded) == address)
+            return recorded;
+    }
+    return std::nullopt;
+}
 } // namespace chernobog::trace

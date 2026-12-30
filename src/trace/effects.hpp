@@ -4,14 +4,16 @@
 
 namespace chernobog::trace
 {
+// The contents of a register, with one value for each of its cells, least
+// significant first. Cells that the recording does not know are missing.
+using Cells = std::vector<std::optional<uint64_t>>;
+
 // A register that an instruction has changed, with its contents afterwards.
 struct RegisterChange
 {
     // Position in `rxt::Architecture::registers`.
     size_t number = 0;
-    // One for each cell, least significant first. Cells that the recording
-    // does not know are missing.
-    std::vector<std::optional<uint64_t>> cells;
+    Cells cells;
 };
 
 struct MemoryAccess
@@ -42,9 +44,6 @@ class EffectReader
     Effects read(uint64_t event);
 
   private:
-    void read_accesses(uint32_t position, const rxt::Form &form, const rxt::Replay::Step &step,
-                       std::vector<MemoryAccess> &accesses);
-
     const Store &store_;
     // The register of each cell.
     std::vector<size_t> registers_;
