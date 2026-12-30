@@ -168,6 +168,15 @@ Value describe_process(const History &history, const std::optional<uint32_t> &sp
     return owner ? Value::number(owner->process) : Value();
 }
 
+void set_address(Value &row, const History &history, uint64_t address,
+                 const std::optional<uint32_t> &image)
+{
+    row.set("address", Value::address(address));
+    row.set("module", describe_number(image));
+    row.set("offset",
+            image ? Value::address(address - history.images()[*image].module.base) : Value());
+}
+
 std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes)
 {
     constexpr char digits[] = "0123456789abcdef";

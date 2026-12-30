@@ -90,6 +90,7 @@ endif()
 
 add_library(
     chernobog_trace_core STATIC
+    bookmark_request.cpp
     bytes.cpp
     cache.cpp
     calls.cpp

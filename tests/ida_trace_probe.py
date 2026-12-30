@@ -163,6 +163,23 @@ def check_calls(recording):
     return returned
 
 
+def check_bookmarks(recording, rows):
+    """Mark the first events of some addresses, and take the marks to another place."""
+    first = {row["first"]: row["address"] for row in rows[:5]}
+    answer("bookmarks", recording, set=list(first), name="M\u00e4rz", note='"a"\n\\b', group="g")
+    marked = answer("bookmarks", recording, set=min(first), color="#80C0FF", export=True)
+    require(marked["changed"] == 1, "the change of a bookmark")
+    found = {row["event"]: row["database_address"] for row in marked["rows"]}
+    require(found == first, "the addresses of the bookmarks")
+    require(marked["rows"][0]["name"] == "M\u00e4rz", "the name of a bookmark")
+    require(marked["rows"][0]["note"] == '"a"\n\\b', "the note of a bookmark")
+    require(marked["rows"][0]["color"] == "#80c0ff", "the color of a bookmark")
+    require(answer("bookmarks", recording, remove_group="g")["rows"] == [], "removed bookmarks")
+    again = answer("bookmarks", recording, **{"import": marked["export"]})
+    require(again["rows"] == marked["rows"], "imported bookmarks")
+    require(error_of("bookmarks", recording, set=1, color="blue") == "invalid", "a wrong color")
+
+
 def choose_everything(recording):
     """When several processes ran the program, each of them can be chosen alone."""
     status = answer("status", recording)
@@ -247,6 +264,7 @@ def main():
         "the list: %s" % listed,
     )
     require(answer("list")["problem"] is None, "the workspace")
+    check_bookmarks(recording, rows)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
     require(database_digest() == before, "the database was changed")

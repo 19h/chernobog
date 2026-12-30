@@ -433,7 +433,10 @@ void Session::collect(Attachment &attachment)
     }
     const Mapping &mapping = result.loaded->mapping;
     if (result.is_other)
+    {
         attachment.scope = {};
+        attachment.bookmarks.clear();
+    }
     attachment.warnings.insert(attachment.warnings.end(), result.warnings.begin(),
                                result.warnings.end());
     attachment.path = result.path;
@@ -601,6 +604,30 @@ void Session::set_labels(uint32_t number, const Workspace::Labels &labels)
     if (workspace_ && !attachment.is_temporary)
         workspace_->set_labels(attachment.key, labels);
     attachment.labels = labels;
+}
+
+// Another process can have changed them, so that they are always read again.
+Workspace::Bookmarks Session::bookmarks(uint32_t number)
+{
+    const Attachment &attachment = get(number);
+    return workspace_ && !attachment.is_temporary ? workspace_->bookmarks(attachment.key)
+                                                  : attachment.bookmarks;
+}
+
+void Session::change_bookmarks(uint32_t number,
+                               const std::function<void(Workspace::Bookmarks &)> &change)
+{
+    Attachment &attachment = get(number);
+    if (attachment.key.empty())
+        throw std::invalid_argument("the recording has to be loaded first");
+    if (workspace_ && !attachment.is_temporary)
+    {
+        workspace_->change_bookmarks(attachment.key, change);
+        return;
+    }
+    Workspace::Bookmarks changed = attachment.bookmarks;
+    change(changed);
+    attachment.bookmarks = std::move(changed);
 }
 
 bool Session::set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording> mapped)

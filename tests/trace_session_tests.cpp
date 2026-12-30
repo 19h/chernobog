@@ -182,8 +182,37 @@ void test_workspace(const fs::path &directory)
               found[0].is_active && found[1].path == "/two" && found[1].choice == "c" &&
               found[1].scope == "s" && !found[1].is_active,
           "attachments keep their order");
+    using Bookmarks = Workspace::Bookmarks;
+    first.change_bookmarks("k", [](Bookmarks &marks)
+                           { marks = {{9, {"n", "o", "#000001", "g"}}, {4, {}}}; });
+    check(!message_of<std::runtime_error>(
+               [&]
+               {
+                   second.change_bookmarks("k",
+                                           [](Bookmarks &marks)
+                                           {
+                                               marks.clear();
+                                               throw std::runtime_error("no");
+                                           });
+               })
+               .empty(),
+          "a change that fails");
+    const Bookmarks marks = second.bookmarks("k");
+    check(marks.size() == 2 && marks.count(4) && marks.at(9).name == "n" &&
+              marks.at(9).note == "o" && marks.at(9).color == "#000001" &&
+              marks.at(9).group == "g" && second.bookmarks("x").empty(),
+          "bookmarks are there for others");
     second.set_attachments("a", {});
     second.set_labels("k", {});
+    check(first.bookmarks("k").size() == 2, "bookmarks need no labels");
+    {
+        // As the first version was.
+        Database database(place.workspace(), Database::Access::write);
+        database.run("DROP TABLE bookmark");
+        database.run("PRAGMA user_version = 1");
+    }
+    check(second.bookmarks("k").empty() && second.attachments("b").size() == 1,
+          "an older workspace keeps what it has");
     check(first.attachments("a").empty() && first.attachments("b").size() == 1 &&
               first.labels("k").empty(),
           "attachments of another database stay");
@@ -510,6 +539,98 @@ void write_offsets(const fs::path &path, const std::string &offsets)
     std::ofstream file(path, std::ios::binary | std::ios::trunc);
     for (const char offset : offsets)
         file << "INS 0x000000000040100" << offset << "  x86_64   90\n";
+}
+
+void test_bookmarks(const std::string &folder, const Place &place)
+{
+    const auto show = [](const Value &answer)
+    {
+        return rows(answer,
+                    {"event", "address", "database_address", "name", "note", "color", "group"}) +
+               " / " + get(answer, {"changed"}) + get(answer, {"kept"});
+    };
+    Desk desk(place, "/marks.i64");
+    const uint64_t number = desk.attach(folder + "/programs.rxt");
+    desk.wait(number);
+    desk.ask("select", number, R"({"spaces":[2]})");
+    const auto ask = [&](const std::string &options)
+    { return desk.ask("bookmarks", number, options); };
+    check_text(show(ask("")), " / 00", "no bookmarks");
+    check_text(show(ask(R"({"set":13,"name":"Call","color":"#80C0ff","group":"io"})")),
+               "13 0x558123401003 0x11003 Call  #80c0ff io / 10", "the first bookmark");
+    check_text(show(ask(R"({"set":[23,13],"note":"a\nb"})")),
+               "13 0x558123401003 0x11003 Call a\\x0ab #80c0ff io, 23 0x401000 -  a\\x0ab -  / 20",
+               "a note for two events");
+    check_text(ask("").find("rows")->items()->front().json(),
+               R"({"event":13,"lane":1,"context":102,"address":"0x558123401003","module":4,)"
+               R"("offset":"0x1003","database_address":"0x11003","name":"Call","note":"a\u000ab",)"
+               R"("color":"#80c0ff","group":"io"})",
+               "all members of a bookmark");
+    check_text(show(ask(R"({"set":13,"name":"","color":""})")),
+               "13 0x558123401003 0x11003  a\\x0ab - io, 23 0x401000 -  a\\x0ab -  / 10",
+               "texts can be taken away");
+    check_text(get(ask(R"({"set":13,"group":"io"})"), {"changed"}), "0", "nothing new");
+
+    // Another session of the same recording has them, too.
+    Desk other(place, "/other.i64");
+    other.wait(other.attach(folder + "/programs.rxt"));
+    check_text(rows(other.ask("bookmarks"), {"event", "group"}), "13 io, 23 ",
+               "bookmarks belong to the recording");
+    other.ask("bookmarks", 0, R"({"set":2,"name":"Early"})");
+    check_text(rows(ask(""), {"event"}), "2, 13, 23", "changes of another session");
+
+    const std::string exported = get(ask(R"({"export":true})"), {"export"});
+    check_text(exported,
+               R"({"format":"chernobog-bookmarks","version":1,"key":)" +
+                   get(desk.ask("status"), {"key"}) +
+                   R"(,"instructions":25,"bookmarks":[)"
+                   R"({"event":2,"address":"0x7f0000000500","name":"Early","note":"",)"
+                   R"("color":null,"group":""},)"
+                   R"({"event":13,"address":"0x558123401003","name":"","note":"a\u000ab",)"
+                   R"("color":null,"group":"io"},)"
+                   R"({"event":23,"address":"0x401000","name":"","note":"a\u000ab",)"
+                   R"("color":null,"group":""}]})",
+               "exported bookmarks");
+    check_text(rows(ask(R"({"remove_group":"io"})"), {"event"}), "2, 23", "without a group");
+    check_text(rows(ask(R"({"remove":[2,5]})"), {"event"}), "23", "without an event");
+    ask(R"({"set":23,"name":"Mine"})");
+    check_text(rows(ask(R"({"import":)" + exported + "}"), {"event", "name"}) + " / " +
+                   get(ask(R"({"import":)" + exported + "}"), {"kept"}),
+               "2 Early, 13 , 23 Mine / 1", "imported bookmarks replace nothing");
+    check_text(rows(ask(R"({"replace":true,"import":)" + exported + "}"), {"event", "name"}),
+               "2 Early, 13 , 23 ", "imported bookmarks replace others");
+    check_text(get(ask(R"({"export":true})"), {"export"}), exported, "the same as before");
+
+    const auto refused = [&](const std::string &options)
+    { check_text(error_of(ask(options)), "\"invalid\"", "bookmarks that do not fit: " + options); };
+    for (const char *options :
+         {R"({"set":25})", R"({"set":1,"remove":1})", R"({"name":"x"})", R"({"replace":true})",
+          R"({"set":1,"color":"red"})", R"({"set":1,"color":"#12345g"})", R"({"import":{}})",
+          R"({"import":[]})", R"({"import":{"format":"chernobog-bookmarks","version":2}})"})
+        refused(options);
+    const auto changed = [&](const std::string &from, const std::string &to)
+    {
+        std::string text = exported;
+        text.replace(text.find(from), from.size(), to);
+        return R"({"import":)" + text + "}";
+    };
+    refused(changed("\"event\":13", "\"event\":14"));
+    refused(changed("\"event\":13", "\"event\":99"));
+    refused(changed("\"event\":13,", ""));
+    refused(changed("\"note\":", "\"notes\":"));
+    refused(changed("\"key\":\"", "\"key\":\"0"));
+    check_text(rows(ask(""), {"event"}), "2, 13, 23", "mistakes change nothing");
+
+    // Those of a temporary recording are gone with it.
+    const uint64_t temporary = desk.attach(folder + "/machine.rxt", R"({"temporary":true})");
+    desk.wait(temporary);
+    desk.ask("bookmarks", temporary, R"({"set":3,"name":"Here"})");
+    check_text(rows(desk.ask("bookmarks", temporary), {"event", "name"}), "3 Here",
+               "a bookmark of a temporary recording");
+    desk.ask("detach", temporary);
+    const uint64_t again = desk.attach(folder + "/machine.rxt");
+    desk.wait(again);
+    check_text(rows(desk.ask("bookmarks", again), {"event"}), "", "it was not stored");
 }
 
 // Questions about several recordings of the same program.
@@ -896,6 +1017,7 @@ int main(int argc, char **argv)
     test_workspace(root / "workspace");
     test_answers(folder, Place(root / "answers"));
     test_several(folder, Place(root / "several"));
+    test_bookmarks(folder, Place(root / "bookmarks"));
     test_restoring(folder, Place(root / "restoring"));
     test_management(folder, Place(root / "management"));
     test_changes(Place(root / "changes"));

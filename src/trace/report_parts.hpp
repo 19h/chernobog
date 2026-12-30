@@ -13,6 +13,10 @@ template <typename Number> Value describe_number(const std::optional<Number> &nu
 Value describe_context(uint64_t context);
 // The process of an address space, when it belongs to one.
 Value describe_process(const History &history, const std::optional<uint32_t> &space);
+// Adds "address", and "module" and "offset" for its image, which is a position in
+// `History::images`.
+void set_address(Value &row, const History &history, uint64_t address,
+                 const std::optional<uint32_t> &image);
 // A number of `size` bytes from its bytes in ascending order. Those that are
 // not known become question marks.
 std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes);

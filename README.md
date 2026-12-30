@@ -610,6 +610,7 @@ versions. An address space of a machine is never presented as a process.
 | `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. Several recordings can be [put together](#coverage-of-several-recordings) |
+| `chernobog_trace_bookmarks(recording, options)` | `set`: an event or a list, with `name`, `note`, `color` (`"#80c0ff"`) and `group`; `remove`: events; `remove_group`. `export` adds an object that `import` takes for the same recording, also on another computer. An event that has another bookmark already keeps it, unless there is `replace` |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
 
 The filters are `address` (`"0x401200"`, or `"0x401200:0x401300"` without the last
@@ -619,12 +620,13 @@ one, or a list) and `program` for the program of the database, or
 `window`, `lane`, `context` and `events`. With `everything`, the limits from
 `chernobog_trace_select()` do not apply.
 
-Attached recordings, their names and choices are remembered for the file of the
+Attached recordings and their choices are remembered for the file of the
 database, outside of it: in the user's directory for data, or in the file that
-`CHERNOBOG_TRACE_WORKSPACE` names. The database itself is not changed. Each open
-database has recordings of its own. When a file is missing, another file with the
-same contents that was used before takes its place, or the converted copy of an
-older trace in the cache.
+`CHERNOBOG_TRACE_WORKSPACE` names. Names, tags, notes and bookmarks are there,
+too. They belong to the recording, so that every database that uses it has them.
+The database itself is not changed. Each open database has recordings of its own.
+When a file is missing, another file with the same contents that was used before
+takes its place, or the converted copy of an older trace in the cache.
 
 #### Coverage of several recordings
 
@@ -906,6 +908,7 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_events(recording, options)` | Executed instructions in their order |
 | `chernobog_trace_coverage(recording, options)` | Executed addresses with counts |
 | `chernobog_trace_known()` | Recordings that this or other databases have used |
+| `chernobog_trace_bookmarks(recording, options)` | Marked events of a recording, with names, notes, colors and groups |
 | `chernobog_trace_cache(options)` | Data that was derived from recordings; can be removed |
 
 Conventions:

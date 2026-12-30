@@ -197,11 +197,7 @@ Value describe_event(EventReader &reader, uint64_t event)
     row.set("context", describe_context(execution.context));
     row.set("window", Value::number(execution.window));
     row.set("privilege", describe_number(setting.privilege));
-    row.set("address", Value::address(form.address));
-    row.set("module", describe_number(image));
-    row.set("offset",
-            image ? Value::address(form.address - reader.history.images()[*image].module.base)
-                  : Value());
+    set_address(row, reader.history, form.address, image);
     row.set("mode", describe_mode(config.architecture.isa, form.mode));
     row.set("bytes",
             form.bytes.empty() ? Value() : Value::bytes({form.bytes.data(), form.bytes.size()}));

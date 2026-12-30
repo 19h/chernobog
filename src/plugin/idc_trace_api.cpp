@@ -120,6 +120,11 @@ error_t idaapi idc_trace_coverage(idc_value_t *arguments, idc_value_t *result)
     return ask_about("coverage", arguments, true, result);
 }
 
+error_t idaapi idc_trace_bookmarks(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("bookmarks", arguments, true, result);
+}
+
 const char args_none[] = {0};
 const char args_options[] = {VT_STR, 0};
 const char args_recording[] = {VT_LONG, 0};
@@ -159,6 +164,9 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_coverage", idc_trace_coverage, args_recording_options,
      "chernobog_trace_coverage(recording, options)",
      "Executed addresses, compared with this database", true},
+    {"chernobog_trace_bookmarks", idc_trace_bookmarks, args_recording_options,
+     "chernobog_trace_bookmarks(recording, options)",
+     "Marked events of a recording, which can be changed, exported and imported", true},
     {"chernobog_trace_known", idc_trace_known, args_none, "chernobog_trace_known()",
      "Recordings that this or other databases have used"},
     {"chernobog_trace_cache", idc_trace_cache, args_options, "chernobog_trace_cache(options)",

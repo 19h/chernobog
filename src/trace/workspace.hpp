@@ -1,5 +1,7 @@
 #pragma once
 #include "database.hpp"
+#include <functional>
+#include <map>
 #include <vector>
 
 namespace chernobog::trace
@@ -31,6 +33,23 @@ class Workspace
     // `key` is that of `key_of`.
     Labels labels(const std::string &key);
     void set_labels(const std::string &key, const Labels &labels);
+
+    // An event that somebody wants to find again. Everything can be empty.
+    struct Bookmark
+    {
+        std::string name, note;
+        // As "#rrggbb".
+        std::string color;
+        // Bookmarks with the same group belong together.
+        std::string group;
+    };
+    // By the number of the event. They belong to the contents of a recording,
+    // too.
+    using Bookmarks = std::map<uint64_t, Bookmark>;
+    Bookmarks bookmarks(const std::string &key);
+    // Stores what `change` leaves of them. Nobody else can change them
+    // meanwhile. Nothing happens when it throws.
+    void change_bookmarks(const std::string &key, const std::function<void(Bookmarks &)> &change);
 
     // A recording that is attached to a database.
     struct Attachment

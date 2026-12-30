@@ -253,6 +253,29 @@ std::vector<std::string> Options::texts(const std::string &name)
     return texts;
 }
 
+std::optional<Options> Options::object(const std::string &name)
+{
+    const Value *value = find(name);
+    if (!value)
+        return std::nullopt;
+    if (!value->members())
+        refuse(name, "an object");
+    return Options(*value);
+}
+
+std::vector<Options> Options::objects(const std::string &name)
+{
+    std::vector<Options> objects;
+    for_each_item(name,
+                  [&](const Value &item)
+                  {
+                      if (!item.members())
+                          refuse(name, "a list of objects");
+                      objects.emplace_back(item);
+                  });
+    return objects;
+}
+
 std::vector<AddressRange> Options::addresses(const std::string &name)
 {
     std::vector<AddressRange> ranges;

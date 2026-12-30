@@ -119,6 +119,8 @@ struct Attachment
     // Empty until it is known.
     std::string key;
     Workspace::Labels labels;
+    // Only of a recording that is forgotten with the session.
+    Workspace::Bookmarks bookmarks;
     MappingChoice choice;
     Scope scope;
     // Why it failed.
@@ -186,6 +188,10 @@ class Session
     void detach(uint32_t number);
     void set_scope(uint32_t number, const Scope &scope);
     void set_labels(uint32_t number, const Workspace::Labels &labels);
+    // The recording must have been loaded. `change` is as for the workspace.
+    Workspace::Bookmarks bookmarks(uint32_t number);
+    void change_bookmarks(uint32_t number,
+                          const std::function<void(Workspace::Bookmarks &)> &change);
     // Takes the result of `map_again`. False when the recording was loaded
     // again or the program was moved meanwhile.
     bool set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording> mapped);

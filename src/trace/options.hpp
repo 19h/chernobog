@@ -37,6 +37,9 @@ class Options
     std::vector<AddressRange> addresses(const std::string &name);
     // As for `parse_events`.
     std::optional<std::pair<uint64_t, uint64_t>> events(const std::string &name);
+    // An object with options of its own, or a list of objects.
+    std::optional<Options> object(const std::string &name);
+    std::vector<Options> objects(const std::string &name);
 
     // Refuses members that nobody has asked for. They are mistakes, and to
     // ignore them would give a result that looks like an answer.

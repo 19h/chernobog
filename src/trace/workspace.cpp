@@ -34,6 +34,16 @@ CREATE TABLE attachment(
     scope TEXT NOT NULL,
     PRIMARY KEY(database, position)) STRICT, WITHOUT ROWID;
 )",
+    R"(
+CREATE TABLE bookmark(
+    recording TEXT NOT NULL,
+    event INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    note TEXT NOT NULL,
+    color TEXT NOT NULL,
+    collection TEXT NOT NULL,
+    PRIMARY KEY(recording, event)) STRICT, WITHOUT ROWID;
+)",
 };
 
 uint64_t read_pragma(Database &database, const char *pragma)
@@ -54,6 +64,16 @@ uint64_t version_of(Database &database)
     if (version > std::size(steps))
         throw StorageError("a newer version has made the workspace");
     return version;
+}
+
+Workspace::Bookmarks read_bookmarks(Database &database, const std::string &key)
+{
+    Workspace::Bookmarks bookmarks;
+    Statement rows = database.query(
+        "SELECT event, name, note, color, collection FROM bookmark WHERE recording = ?", key);
+    while (rows.step())
+        bookmarks[rows.number(0)] = {rows.text(1), rows.text(2), rows.text(3), rows.text(4)};
+    return bookmarks;
 }
 } // namespace
 
@@ -97,6 +117,26 @@ std::optional<Database> Workspace::open(Database::Access access)
     database.run(("PRAGMA user_version = " + std::to_string(std::size(steps))).c_str());
     transaction.commit();
     return database;
+}
+
+Workspace::Bookmarks Workspace::bookmarks(const std::string &key)
+{
+    std::optional<Database> database = open(Database::Access::read);
+    return database ? read_bookmarks(*database, key) : Bookmarks();
+}
+
+void Workspace::change_bookmarks(const std::string &key,
+                                 const std::function<void(Bookmarks &)> &change)
+{
+    std::optional<Database> database = open(Database::Access::write);
+    Transaction transaction(*database, Database::Access::write);
+    Bookmarks bookmarks = read_bookmarks(*database, key);
+    change(bookmarks);
+    database->change("DELETE FROM bookmark WHERE recording = ?", key);
+    for (const auto &[event, bookmark] : bookmarks)
+        database->change("INSERT INTO bookmark VALUES(?, ?, ?, ?, ?, ?)", key, event, bookmark.name,
+                         bookmark.note, bookmark.color, bookmark.group);
+    transaction.commit();
 }
 
 Workspace::Labels Workspace::labels(const std::string &key)
