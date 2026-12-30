@@ -137,6 +137,7 @@ add_library(
     rxt/chunk.cpp
     rxt/column.cpp
     rxt/config.cpp
+    rxt/contents.cpp
     rxt/flow.cpp
     rxt/form.cpp
     rxt/index.cpp

@@ -1,5 +1,6 @@
 #include "recording.hpp"
 #include "container.hpp"
+#include "contents.hpp"
 #include "replay.hpp"
 #include "trace/progress.hpp"
 #include <algorithm>
@@ -167,6 +168,14 @@ std::optional<size_t> Lane::chunk_of(uint64_t instruction) const
     return size_t(after - chunks.begin()) - 1;
 }
 
+const PageRef *Lane::contents_page(uint64_t offset) const
+{
+    const auto after =
+        std::upper_bound(contents.begin(), contents.end(), offset,
+                         [](uint64_t wanted, const PageRef &page) { return wanted < page.base; });
+    return after == contents.begin() ? nullptr : &after[-1];
+}
+
 Recording Recording::open(Bytes file)
 {
     check_file_header(file);
@@ -200,7 +209,7 @@ Recording Recording::open(Bytes file)
 
 void Recording::add_page(const PageRef &page, std::map<uint32_t, Lane> &lanes) const
 {
-    if (page.kind < uint8_t(PageKind::config) || page.kind > uint8_t(PageKind::directory))
+    if (page.kind < uint8_t(PageKind::config) || page.kind > uint8_t(PageKind::contents))
     {
         if (load(page).header().mandatory)
             fail_unsupported("page kind " + std::to_string(page.kind));
@@ -230,6 +239,11 @@ void Recording::add_page(const PageRef &page, std::map<uint32_t, Lane> &lanes) c
     case PageKind::index:
         lane.indexes.push_back(page);
         break;
+    case PageKind::contents:
+        if (!lane.contents.empty() && lane.contents.back().base >= page.base)
+            fail_invalid("contents of memory out of order");
+        lane.contents.push_back(page);
+        break;
     case PageKind::lane_end:
         lane.end = read_lane_end(load(page));
         break;
@@ -238,7 +252,6 @@ void Recording::add_page(const PageRef &page, std::map<uint32_t, Lane> &lanes) c
     }
 }
 
-// Reads a page and checks its digest.
 Page Recording::load(const PageRef &page) const
 {
     const Bytes bytes = file_.part(size_t(page.offset), size_t(page.length));
@@ -358,6 +371,7 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
     uint64_t done = 0;
     for (const Lane &lane : lanes_)
     {
+        walk_contents(*this, lane, [](uint64_t, Bytes) {});
         const std::vector<Form> forms = this->forms(lane);
         const std::vector<Index> groups = index(lane);
         UsedBytes used;

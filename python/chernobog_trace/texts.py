@@ -97,6 +97,8 @@ HAPPENING_TYPES = (
     ("memory", "Memory changed from outside"),
     ("stored", "Physical memory changed from outside"),
     ("page", "New places of pages in physical memory"),
+    ("contents", "Recorded contents of memory"),
+    ("system-registers", "Recorded system registers"),
     ("window", "Starts of recording windows"),
     ("gap", "Missing instructions"),
 )
@@ -187,6 +189,13 @@ def happening_text(happening, mode, architecture):
         known = "" if happening["known"] else ", unknown contents"
         place = "%s, %s bytes" % (happening["physical_address"], happening["size"])
         return "Physical memory changed from outside: %s%s" % (place, known)
+    if kind == "contents":
+        address = happening.get("address") or happening["physical_address"]
+        what = "Memory" if "address" in happening else "Physical memory"
+        return "%s was recorded: %s, %s bytes" % (what, address, happening["size"])
+    if kind == "system-registers":
+        name = context_name(mode, happening["context"])
+        return "System registers of %s: %s" % (name, list_registers(happening["registers"]))
     if kind == "page":
         if happening["physical_address"] is None:
             return "Page %s is not mapped any more" % happening["address"]

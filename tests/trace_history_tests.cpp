@@ -106,6 +106,11 @@ void test_events()
     exception.text("#PF");
     Output stored = numbers({0x7ffd, 3});
     stored.text("abc");
+    Output registers = numbers({1, 2});
+    registers.text("cr3");
+    registers.text("\x01\x02");
+    registers.text("gdt");
+    registers.text("123456789");
     const std::map<uint16_t, Output> events = {
         {system_code::process, numbers({100, 2})},
         {system_code::translation, numbers({1, 0x1000, 0x2000, 300})},
@@ -123,7 +128,9 @@ void test_events()
         {system_code::process_ended, numbers({100, 1, 3})},
         {system_code::cpu, numbers({1, 4})},
         {system_code::page, numbers({0xffff880000123, 4 | 8 | 1, 0xfee00})},
-        {system_code::stored, stored}};
+        {system_code::stored, stored},
+        {system_code::contents, numbers({0x7ffd, 0x3000, 4, 0x12345})},
+        {system_code::registers, registers}};
     for (const auto &entry : events)
     {
         const std::string name = "event " + std::to_string(entry.first);
@@ -194,7 +201,21 @@ void test_events()
     check(unknown.length == 3 && !unknown.bytes.size, "an unknown change of physical memory");
     check(is_damaged(system_code::stored, numbers({1, 3, 2, 0, 0}).view()),
           "a change with too few contents");
-    check(!decode(system_code::stored + 1, numbers({1}).view()), "an unknown event");
+    const auto told = std::get<ContentsEvent>(read(system_code::contents));
+    check(told.address == 0x7ffd && told.length == 0x3000 && told.place && told.place->lane == 3 &&
+              told.place->offset == 0x12345,
+          "contents of memory");
+    const Output zeros = numbers({0x7ffd, 0x3000, 0});
+    check(!std::get<ContentsEvent>(*decode(system_code::contents, zeros.view())).place,
+          "memory that has only zeros");
+    check(is_damaged(system_code::contents, numbers({1, 1, (uint64_t(1) << 32) + 1, 0}).view()),
+          "contents of a lane that cannot exist");
+    const auto state = std::get<SystemRegistersEvent>(read(system_code::registers));
+    check(state.context == 1 && state.registers.size() == 2 && state.registers[0].name == "cr3" &&
+              state.registers[0].bytes == std::vector<uint8_t>{1, 2} &&
+              state.registers[1].name == "gdt" && state.registers[1].bytes.size() == 9,
+          "system registers");
+    check(!decode(system_code::registers + 1, numbers({1}).view()), "an unknown event");
     check(!decode(uint16_t(EventCode::gap), {}), "an event of another kind");
     check(std::get<ExceptionEvent>(
               *decode(system_code::exception, numbers({9, 77, 1, 2, 0, 3, 0}).view()))

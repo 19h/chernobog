@@ -42,6 +42,14 @@ void set_rights(Value &row, uint8_t rights)
     row.set("shared", Value::boolean(rights & rxt::access::shared));
 }
 
+// The number that these bytes are, the least significant one first.
+Value describe_bytes(const std::vector<uint8_t> &bytes)
+{
+    if (bytes.size() <= 8)
+        return Value::address(load_little(bytes.data(), bytes.size()));
+    return Value::text(wide_number({bytes.begin(), bytes.end()}));
+}
+
 // The registers that an event changed outside the recorded instructions.
 Value describe_registers(const rxt::Architecture &architecture, const rxt::Event &event)
 {
@@ -61,6 +69,7 @@ Value describe_registers(const rxt::Architecture &architecture, const rxt::Event
 // Adds what is known about an event of the system.
 struct SystemWriter
 {
+    const Store &store;
     const History &history;
     uint32_t lane;
     Value &row;
@@ -154,6 +163,20 @@ struct SystemWriter
         row.set("size", Value::address(event.length));
         row.set("known", Value::boolean(event.bytes.size != 0));
     }
+    void operator()(const rxt::ContentsEvent &event) const
+    {
+        const bool is_physical = store.recording().config().has(rxt::Capability::translations);
+        row.set(is_physical ? "physical_address" : "address", Value::address(event.address));
+        row.set("size", Value::address(event.length));
+    }
+    void operator()(const rxt::SystemRegistersEvent &event) const
+    {
+        Value registers = Value::object();
+        for (const rxt::SystemRegister &entry : event.registers)
+            registers.set(entry.name, describe_bytes(entry.bytes));
+        row.set("context", describe_context(event.context));
+        row.set("registers", std::move(registers));
+    }
 
     void set_module(uint64_t number) const
     {
@@ -225,6 +248,8 @@ void set_ending(Value &row, const std::optional<rxt::Ending> &ending)
     row.set("status", ending ? Value::number(ending->status) : Value());
 }
 
+namespace
+{
 Value describe_happening(const Store &store, uint32_t lane, const Happening &happening)
 {
     const rxt::Event &event = *happening.event;
@@ -253,7 +278,42 @@ Value describe_happening(const Store &store, uint32_t lane, const Happening &hap
         break;
     }
     if (const std::optional<rxt::SystemEvent> decoded = rxt::decode_system_event(event))
-        std::visit(SystemWriter{store.history(), lane, row}, *decoded);
+        std::visit(SystemWriter{store, store.history(), lane, row}, *decoded);
     return row;
+}
+
+rxt::ContentsEvent read_contents(const Happening &happening)
+{
+    return std::get<rxt::ContentsEvent>(*rxt::decode_system_event(*happening.event));
+}
+} // namespace
+
+Value describe_happenings(const Store &store, uint32_t lane,
+                          const std::vector<Happening> &happenings)
+{
+    Value list = Value::list();
+    for (size_t at = 0; at < happenings.size(); ++at)
+    {
+        const Happening &happening = happenings[at];
+        if (happening.kind != Kind::contents)
+        {
+            list.push(describe_happening(store, lane, happening));
+            continue;
+        }
+        // A checkpoint can have thousands of them. Mostly their memory adjoins.
+        rxt::ContentsEvent all = read_contents(happening);
+        for (; at + 1 < happenings.size() && happenings[at + 1].kind == Kind::contents; ++at)
+        {
+            const rxt::ContentsEvent next = read_contents(happenings[at + 1]);
+            if (next.address != all.address + all.length)
+                break;
+            all.length += next.length;
+        }
+        Value row = Value::object();
+        row.set("kind", Value::text(name_of(happening.kind)));
+        SystemWriter{store, store.history(), lane, row}(all);
+        list.push(std::move(row));
+    }
+    return list;
 }
 } // namespace chernobog::trace

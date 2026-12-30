@@ -86,6 +86,32 @@ StoreEvent read_store(Cursor &cursor)
         fail_invalid("contents of physical memory");
     return store;
 }
+
+ContentsEvent read_contents(Cursor &cursor)
+{
+    ContentsEvent contents;
+    contents.address = cursor.varint();
+    contents.length = cursor.varint();
+    // Zero stands for memory that has only zeros, and others are one above the
+    // number of a lane.
+    if (const uint64_t lane = cursor.below((uint64_t(1) << 32) + 1, "lane"))
+        contents.place = ContentsPlace{uint32_t(lane - 1), cursor.varint()};
+    return contents;
+}
+
+SystemRegistersEvent read_registers(Cursor &cursor)
+{
+    SystemRegistersEvent event;
+    event.context = cursor.varint();
+    event.registers.resize(cursor.count(2));
+    for (SystemRegister &entry : event.registers)
+    {
+        entry.name = cursor.text();
+        const Bytes bytes = cursor.take(cursor.count(1));
+        entry.bytes.assign(bytes.begin(), bytes.end());
+    }
+    return event;
+}
 } // namespace
 
 // Later versions can add fields to the end of an event, so that bytes may be
@@ -154,6 +180,10 @@ std::optional<SystemEvent> decode_system_event(const Event &event)
         return read_page(cursor);
     case system_code::stored:
         return read_store(cursor);
+    case system_code::contents:
+        return read_contents(cursor);
+    case system_code::registers:
+        return read_registers(cursor);
     default:
         return std::nullopt;
     }

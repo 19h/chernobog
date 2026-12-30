@@ -256,10 +256,45 @@ struct StoreEvent
     Bytes bytes;
 };
 
+// A place in the contents of memory that a lane has, see `ContentsReader`.
+struct ContentsPlace
+{
+    // `Lane::id`, which need not be the lane of the event.
+    uint32_t lane = 0;
+    uint64_t offset = 0;
+};
+
+// The recorder has looked at memory that instructions need not have used. This
+// tells what it had there, but no change. The addresses are those of the physical
+// memory in a machine whose pages the recording knows, and otherwise those of the
+// current address space.
+struct ContentsEvent
+{
+    uint64_t address = 0, length = 0;
+    // Missing when there are only zeros.
+    std::optional<ContentsPlace> place;
+};
+
+struct SystemRegister
+{
+    // Such as "cr3".
+    std::string name;
+    // Least significant byte first.
+    std::vector<uint8_t> bytes;
+};
+
+// What a CPU has in registers that have no cells. Nothing tells when they change.
+struct SystemRegistersEvent
+{
+    uint64_t context = 0;
+    std::vector<SystemRegister> registers;
+};
+
 using SystemEvent =
     std::variant<ProcessEvent, TranslationEvent, PrivilegeEvent, Module, UnloadEvent, MapEvent,
                  UnmapEvent, ProtectEvent, CallEvent, ReturnEvent, ExceptionEvent, ResumeEvent,
-                 ThreadEvent, ProcessEndEvent, CpuEvent, PageEvent, StoreEvent>;
+                 ThreadEvent, ProcessEndEvent, CpuEvent, PageEvent, StoreEvent, ContentsEvent,
+                 SystemRegistersEvent>;
 
 // Nothing for an event of another kind, and for one that this version does not
 // know. Throws FormatError when the event is damaged.
@@ -286,7 +321,9 @@ enum : uint16_t
     process_ended = 77,
     cpu = 78,
     page = 79,
-    stored = 80
+    stored = 80,
+    contents = 81,
+    registers = 82
 };
 }
 } // namespace chernobog::trace::rxt

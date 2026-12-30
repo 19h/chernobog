@@ -649,7 +649,7 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. `functions`: the [functions of the database](#coverage-of-functions) instead of addresses, with `unobserved` also those that did not run. Several recordings can be [put together](#coverage-of-several-recordings) |
 | `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event) |
-| `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 1048576. `moment`: `"before"` or `"after"` |
+| `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"` |
 | `chernobog_trace_overlay(recording, options)` | Shows coverage as [colors in the windows](#show-coverage-in-the-windows-of-ida) of this database. `coverage`: an object with the options of `chernobog_trace_coverage` for the choice of recordings and executions. `colors`, `palette`, `opacity`, `unobserved`, `views`, `background`; `off` |
 | `chernobog_trace_bookmarks(recording, options)` | `set`: an event or a list, with `name`, `note`, `color` (`"#80c0ff"`) and `group`; `remove`: events; `remove_group`. `export` adds an object that `import` takes for the same recording, also on another computer. An event that has another bookmark already keeps it, unless there is `replace` |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
@@ -689,7 +689,8 @@ as zero because it is missing:
 |---|---|
 | `write`, `read` | The instruction at the event `from` wrote or read them |
 | `change` | Something else than an instruction stored them before the event `from`, such as a system call or a loader |
-| `later-read` | The event `from` reads them later, and nothing has changed them until then |
+| `contents` | The recorder had them before the event `from`, at a checkpoint or because the memory was new |
+| `later-read`, `later-contents` | The event `from` reads them later, or the recorder had them later, and nothing has changed them until then |
 
 | `missing` | Why there are no bytes |
 |---|---|
@@ -704,6 +705,15 @@ bytes. Their contents then come from every address through which the machine has
 used the same physical memory, in all of its address spaces, and from what devices
 have stored there. A page has a place from the first time that an instruction uses
 it with the current translation tables.
+
+Without checkpoints, only memory is known that instructions or the system have used.
+`--record-profile full` makes one at the start of each recording window. It has all
+memory, apart from what a program shares with others and from pages of files that it
+has not used yet. `--record-checkpoint 1000000` makes another one after every million
+instructions, so that long recordings are searched faster. `before` in the results
+of `events` lists what a checkpoint has: `contents` for its memory, and
+`system-registers` for registers of a machine such as `cr3`, which are known only
+there.
 
 Bytes are `certain` when the instruction at the event used them itself, or when the
 recording has everything that changes memory. That is not so for memory that other

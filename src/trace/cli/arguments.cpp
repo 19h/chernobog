@@ -57,8 +57,8 @@ Options for events, export and coverage:
                        system-return, loaded, unloaded, mapped, unmapped,
                        protected, thread-started, thread-ended, process-ended,
                        cpu-started, cpu-stopped, cpu-reset, cpu-saved, page,
-                       stored, memory or registers. `before` and `after` in the
-                       results tell what it was.
+                       stored, memory, registers, contents or system-registers.
+                       `before` and `after` in the results tell what it was.
   --lane N             Only this lane; `inspect` lists them
   --context N          Only this guest thread or CPU
   --window N           Only this recording window
@@ -90,13 +90,15 @@ Options for registers and memory:
                        to the memory before the second one.
 A row of memory has bytes about which the same is known. `source` tells what has
 shown them: a read or a write of the event `from`, a change by something else
-before this event, or a later read, when nothing has changed the memory until
-then. Without bytes, `missing` tells why: the recording has nothing about them
-(unseen), execution was left out (left-out), or something has changed them that
-did not tell the new contents (changed). In a machine, the recording may also not
-tell where the page is (no-page), or something else than memory answers there
-(device). Bytes are not `certain` when something that the recording does not have
-can have changed them in the meantime.
+before this event, or contents that the recorder has told before it, as for a
+checkpoint. later-read and later-contents come after the wanted event, when
+nothing has changed the memory until then. Without bytes, `missing` tells why:
+the recording has nothing about them (unseen), execution was left out (left-out),
+or something has changed them that did not tell the new contents (changed). In a
+machine, the recording may also not tell where the page is (no-page), or something
+else than memory answers there (device). Bytes are not `certain` when something
+that the recording does not have can have changed them in the meantime. One
+question can be about at most 65536 bytes.
 
 Cache:
   --cache DIR          Directory of the cache. The default is the environment

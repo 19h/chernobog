@@ -35,8 +35,13 @@ enum class Evidence : uint8_t
     write,
     // Something else has written it: the operating system, or a device.
     change,
-    // An instruction reads it later, and nothing has changed it until then.
-    later_read
+    // The recorder has looked at it, for a checkpoint or because the memory was
+    // new.
+    contents,
+    // An instruction reads it later, or the recorder looks at it later, and
+    // nothing has changed it until then.
+    later_read,
+    later_contents
 };
 
 // Why nothing tells the contents.
@@ -66,9 +71,9 @@ struct MemoryPart
     std::vector<uint8_t> bytes;
     Evidence evidence = Evidence::read;
     Absence absence = Absence::unseen;
-    // The event that has read, written or changed the memory. For something that
-    // happened outside of the instructions, this is the next one of the lane.
-    // Missing when there is none.
+    // The event that tells it, or that has changed the memory. For something
+    // outside of the instructions, this is the next one of the lane. Missing when
+    // there is none.
     std::optional<uint64_t> event;
     // Whether it follows from the recording that the memory had these contents.
     // Something that the recording does not have can otherwise have changed it.
@@ -83,8 +88,9 @@ struct MemoryState
     std::optional<MappedMemory> mapping;
 };
 
-// The most bytes of memory that can be restored at once.
-constexpr uint64_t max_memory = uint64_t(1) << 20;
+// The most bytes of memory that can be restored at once. A different event can
+// tell each of them, so that the answer is much larger.
+constexpr uint64_t max_memory = uint64_t(1) << 16;
 
 // Restores states. All functions can be called from several threads. They throw
 // UnavailableError when the recording has no registers or no memory accesses at

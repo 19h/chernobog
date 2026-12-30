@@ -7,6 +7,13 @@
 
 namespace chernobog::trace
 {
+// Addresses from `first` to `last`, both included.
+struct AddressRange
+{
+    uint64_t first = 0;
+    uint64_t last = ~uint64_t(0);
+};
+
 // Memory as instructions of the recording saw it. The same address can have
 // other contents in another address space.
 struct AddressSpace
@@ -180,6 +187,11 @@ class History
     // or when the recording does not tell.
     std::optional<rxt::Tables> tables(const Setting &setting) const;
 
+    // Whether an event of a segment tells the contents of some of this memory. The
+    // range does not wrap around. Its addresses are physical ones in a machine
+    // whose pages the recording knows, and otherwise those of any address space.
+    bool has_contents(size_t segment, uint64_t address, uint64_t size) const;
+
     // What the events of the recording and those of a segment tell about.
     KindSet kinds() const { return kinds_; }
     const ChunkKinds &chunk_kinds(size_t segment) const { return segments_[segment].kinds; }
@@ -202,6 +214,9 @@ class History
         std::optional<uint32_t> space;
         bool is_only_space = true;
         ChunkKinds kinds;
+        // Memory whose contents events tell, in ascending order. There are gaps
+        // between the ranges.
+        std::vector<AddressRange> contents;
     };
     // Positions in `spaces_`, `images_` and `mappings_`.
     struct LaneState

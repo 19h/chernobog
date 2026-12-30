@@ -1,4 +1,5 @@
 #include "transcript.hpp"
+#include "contents.hpp"
 #include "replay.hpp"
 
 namespace chernobog::trace::rxt
@@ -66,6 +67,13 @@ class Transcript
             form(entry);
         for (size_t number = 0; number < lane.chunks.size(); ++number)
             chunk(recording.chunk(lane, number), forms, recording.config().architecture);
+        walk_contents(recording, lane,
+                      [this](uint64_t offset, Bytes block)
+                      {
+                          tag('M');
+                          number(offset);
+                          data(block);
+                      });
         const std::vector<Index> groups = recording.index(lane);
         for (size_t group = 0; group < groups.size(); ++group)
             index(groups[group], recording.used_bytes(lane, group, groups[group]));

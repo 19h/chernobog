@@ -11,13 +11,6 @@ struct UnavailableError : std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
-// Addresses from `first` to `last`, both included.
-struct AddressRange
-{
-    uint64_t first = 0;
-    uint64_t last = ~uint64_t(0);
-};
-
 // Memory that an instruction reads or writes.
 struct AccessRange
 {

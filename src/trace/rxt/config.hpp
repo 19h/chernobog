@@ -95,7 +95,9 @@ enum class Capability : uint64_t
     lifecycle = 1 << 17,
     // Where the pages of a machine that its instructions use are in physical
     // memory. The changes outside the recorded instructions are physical, too.
-    translations = 1 << 18
+    translations = 1 << 18,
+    // At some points, what all memory had.
+    checkpoints = 1 << 19
 };
 
 struct Config

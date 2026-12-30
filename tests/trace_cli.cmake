@@ -620,13 +620,61 @@ expect(4 "~page" events "${FIXTURES}/memory.rxt" --type page)
 expect(2 "~memory needs one --address" memory "${FIXTURES}/x86_64.rxt" --event 1)
 expect(
     2
-    "~at most 1048576 bytes"
+    "~at most 65536 bytes"
     memory
     "${FIXTURES}/x86_64.rxt"
     --event
     1
     --address
-    0:0x100001)
+    0:0x10001)
+# Checkpoints
+expect(
+    0
+    "physical_address  size  bytes                             source    from  certain
+0x40              16    93be3bc92af6d74442681434c845914a  contents  1     yes
+"
+    memory
+    "${FIXTURES}/checkpoints.rxt"
+    --event
+    20
+    --physical-address
+    0x40)
+expect(
+    0
+    "physical_address,size,bytes,source,missing,from,certain
+0x7ff0,16,57b1043a9281f6f9f875251f8d28dc47,later-contents,,1,yes
+"
+    memory
+    "${FIXTURES}/checkpoints.rxt"
+    --event
+    0
+    --physical-address
+    0x7ff0
+    --format
+    csv)
+expect(
+    0
+    "~{\"kind\":\"system-registers\",\"context\":0,\"registers\":{\"root\":\"0x0\"}},\
+{\"kind\":\"contents\",\"physical_address\":\"0x0\",\"size\":\"0x8000\"}"
+    events
+    "${FIXTURES}/checkpoints.rxt"
+    --type
+    system-registers
+    --limit
+    1
+    --format
+    json)
+expect(
+    0
+    "~{\"kind\":\"contents\",\"address\":\"0x3003b\",\"size\":\"0x200000000\"}"
+    events
+    "${FIXTURES}/contents.rxt"
+    --type
+    contents
+    --limit
+    2
+    --format
+    json)
 expect(4 "~has no registers" registers "${FIXTURES}/contexts.rxt" --event 1)
 expect(
     4
@@ -647,6 +695,8 @@ string(
         "\"pages_read\":null,\"pages_changed\":null,\"size\":{\"file\":[0-9]+,.*}"
         ",\"bits_per_instruction\":[0-9]+[.][0-9][0-9][0-9]}\n")
 expect(0 "~^${statistics}" stats "${WORK}/user.txt" --format json)
+expect(0 "~size: file=47148 execution=8875 code=3809 index=972 checkpoints=32844 other=648\n" stats
+       "${FIXTURES}/checkpoints.rxt")
 
 # Export: the same rows as `events`, in a file or on the standard output
 execute_process(COMMAND ${TOOL} events "${WORK}/machine.txt" --format jsonl OUTPUT_VARIABLE rows)

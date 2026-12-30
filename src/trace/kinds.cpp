@@ -52,6 +52,8 @@ constexpr KindInfo infos[] = {
     {"cpu-saved", bits({Capability::lifecycle})},
     {"page", bits({Capability::translations})},
     {"stored", bits({Capability::external_writes})},
+    {"contents", bits({Capability::external_writes, Capability::checkpoints})},
+    {"system-registers", bits({Capability::checkpoints})},
     {"faulted", bits({Capability::outcomes})},
     {"partial", bits({Capability::outcomes})},
     {"emulated", bits({Capability::outcomes})},
@@ -118,6 +120,10 @@ std::optional<Kind> kind_of_system(const rxt::Event &event)
         return Kind::page;
     case rxt::system_code::stored:
         return Kind::stored;
+    case rxt::system_code::contents:
+        return Kind::contents;
+    case rxt::system_code::registers:
+        return Kind::system_registers;
     default:
         return std::nullopt;
     }
@@ -163,9 +169,10 @@ bool tells_all(const rxt::Config &config, Kind kind)
     // A machine has threads and processes, too, but only its system knows them.
     // The contexts of a program are threads, and nothing is known about CPUs.
     const bool is_machine = config.has(Capability::domains);
-    const bool fits = kind >= Kind::cpu_started && kind <= Kind::stored             ? is_machine
-                      : kind >= Kind::thread_started && kind <= Kind::process_ended ? !is_machine
-                                                                                    : true;
+    const bool is_of_machine =
+        (kind >= Kind::cpu_started && kind <= Kind::stored) || kind == Kind::system_registers;
+    const bool is_of_program = kind >= Kind::thread_started && kind <= Kind::process_ended;
+    const bool fits = is_of_machine ? is_machine : !is_of_program || !is_machine;
     return fits && (!capabilities || config.capabilities & capabilities);
 }
 } // namespace chernobog::trace

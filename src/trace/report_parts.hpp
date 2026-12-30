@@ -26,7 +26,9 @@ Value describe_register(const rxt::Register &entry, const Cells &cells);
 void set_mapping(Value &row, const rxt::MapEvent &mapping, uint8_t rights);
 // Adds how a thread or a process ended.
 void set_ending(Value &row, const std::optional<rxt::Ending> &ending);
-// An object with "kind", which is the name of the kind, and what is known about
-// it. `lane` has the event.
-Value describe_happening(const Store &store, uint32_t lane, const Happening &happening);
+// An object for each of them with "kind", which is the name of the kind, and what
+// is known about it. Those that tell the contents of memory which adjoins become
+// one. `lane` has the events.
+Value describe_happenings(const Store &store, uint32_t lane,
+                          const std::vector<Happening> &happenings);
 } // namespace chernobog::trace

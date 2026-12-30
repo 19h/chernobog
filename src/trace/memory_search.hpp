@@ -1,5 +1,6 @@
 #pragma once
 #include "query.hpp"
+#include "rxt/contents.hpp"
 #include "state.hpp"
 #include "translations.hpp"
 #include <algorithm>
@@ -103,6 +104,10 @@ class MemorySearch
     // Takes what a touch tells about the bytes of a view, and about all bytes.
     void apply(Scan &scan, const Touch &touch, const View &view) const;
     void apply_everywhere(Scan &scan, const Touch &touch) const;
+    // The same for a touch whose bytes are at a place in the contents of the
+    // recording, or are zeros when there is none.
+    void apply_contents(Scan &scan, const Touch &touch, std::optional<rxt::ContentsPlace> place,
+                        rxt::ContentsReader &contents, const View &view) const;
     // `bytes` are the contents of those from `begin` to before `end`, or null.
     void fill(Scan &scan, const Touch &touch, size_t begin, size_t end, const uint8_t *bytes) const;
     // How the chunk has to be searched, or nothing when it is not about the

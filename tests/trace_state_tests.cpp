@@ -2,6 +2,7 @@
 #include "trace/query.hpp"
 #include "trace/rxt/writer.hpp"
 #include "trace/state.hpp"
+#include "trace_contents.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -83,6 +84,8 @@ struct Fact
         read,
         write,
         change,
+        // The recorder has looked at it.
+        look,
         gap
     };
     Kind kind;
@@ -122,8 +125,10 @@ struct Moments
 class LaneModel
 {
   public:
-    LaneModel(rxt::RecordingWriter &file, bool has_changes, uint64_t seed)
-        : writer_(file, "", 1), random_{seed}, has_changes_(has_changes)
+    LaneModel(rxt::RecordingWriter &file, ContentsWriter &contents, uint32_t number,
+              bool has_changes, uint64_t seed)
+        : writer_(file, "", 1), contents_(contents), number_(number), random_{seed},
+          has_changes_(has_changes)
     {
         enter(1);
         truth_.emplace(1, random_memory());
@@ -243,11 +248,46 @@ class LaneModel
             writer_.unknown_access(is_write, address, size);
         facts.push_back(std::move(fact));
     }
+    // The recorder looks at memory that instructions need not have used.
+    void look()
+    {
+        const auto [address, size] = range(200);
+        std::vector<uint8_t> bytes;
+        for (uint64_t at = 0; at < size; ++at)
+            bytes.push_back(truth_[space_][*index_of(address + at)]);
+        const auto place = contents_.keep(number_, bytes, size_t(random_.below(300))).place;
+        ContentsWriter::tell(writer_, address, size, place);
+        facts.push_back({Fact::look, moments.size(), space_, address, size, bytes});
+    }
+    // The program gets new memory, or what was somewhere else before.
+    void renew()
+    {
+        std::optional<rxt::ContentsPlace> place;
+        // This has two of the regions.
+        uint64_t address = 0x5000, size = 0x4000;
+        std::vector<uint8_t> bytes;
+        if (random_.below(3) && !contents_.kept.empty())
+        {
+            const auto &old = contents_.kept[random_.below(contents_.kept.size())];
+            place = old.place;
+            bytes = old.bytes;
+            size = bytes.size();
+        }
+        else
+            bytes.resize(size);
+        store(address, bytes);
+        writer_.memory_unknown(address, size);
+        ContentsWriter::tell(writer_, address, size, place);
+        facts.push_back({Fact::change, moments.size(), space_, address, size});
+        facts.push_back({Fact::look, moments.size(), space_, address, size, bytes});
+    }
     // Something happens between two instructions.
     void change()
     {
-        const uint64_t kind = random_.below(20), next = moments.size();
-        if (kind < 7)
+        const uint64_t kind = random_.below(24), next = moments.size();
+        if (kind >= 20)
+            kind < 23 ? look() : renew();
+        else if (kind < 7)
         {
             const auto [address, size] = range(40);
             const std::vector<uint8_t> bytes = random_bytes(size);
@@ -312,6 +352,8 @@ class LaneModel
     }
 
     rxt::LaneWriter writer_;
+    ContentsWriter &contents_;
+    const uint32_t number_;
     Random random_;
     const bool has_changes_;
     uint64_t space_ = 0;
@@ -356,6 +398,8 @@ Expected expect(const LaneModel &lane, uint64_t instruction, Moment moment, uint
         if (fact.kind == Fact::read)
             later = known(fact,
                           fact.instruction == instruction ? Evidence::read : Evidence::later_read);
+        else if (fact.kind == Fact::look)
+            later = known(fact, Evidence::later_contents);
         break;
     }
     if (!is_reliable && later && later->evidence == Evidence::read)
@@ -369,6 +413,7 @@ Expected expect(const LaneModel &lane, uint64_t instruction, Moment moment, uint
         if (!fact.bytes.empty())
             return known(fact, fact.kind == Fact::read    ? Evidence::read
                                : fact.kind == Fact::write ? Evidence::write
+                               : fact.kind == Fact::look  ? Evidence::contents
                                                           : Evidence::change);
         expected.absence = fact.kind == Fact::gap ? Absence::left_out : Absence::changed;
         expected.instruction = fact.instruction;
@@ -501,9 +546,10 @@ void test_random(uint32_t chunk_instructions, bool has_changes, uint64_t seed)
     config.architecture.add("v", rxt::RegisterClass::vector, 128);
     rxt::RecordingWriter file([&](Bytes part)
                               { bytes->insert(bytes->end(), part.begin(), part.end()); }, config);
+    ContentsWriter contents(file);
     std::deque<LaneModel> lanes;
-    for (uint64_t lane = 0; lane < 2; ++lane)
-        lanes.emplace_back(file, has_changes, seed * 10 + lane);
+    for (uint32_t lane = 0; lane < 2; ++lane)
+        lanes.emplace_back(file, contents, lane, has_changes, seed * 10 + lane);
     Random random{seed};
     for (int count = 0; count < 900; ++count)
         lanes[random.below(3) ? 0 : 1].step();

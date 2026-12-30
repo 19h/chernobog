@@ -89,8 +89,10 @@ void write_memory(const MemoryState &memory, uint64_t event, Output &found)
     for (const MemoryPart &part : memory.parts)
     {
         // What the instruction and later ones read is not told by what precedes them.
+        const bool is_access = part.evidence == Evidence::read || part.evidence == Evidence::write;
         const bool is_earlier = part.evidence == Evidence::change ||
-                                (part.evidence != Evidence::later_read && part.event != event);
+                                part.evidence == Evidence::contents ||
+                                (is_access && part.event != event);
         const bool is_told = !part.bytes.empty() && part.is_certain && is_earlier;
         for (uint64_t at = 0; at < part.size; ++at)
         {

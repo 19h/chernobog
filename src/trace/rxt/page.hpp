@@ -28,7 +28,8 @@ enum class PageKind : uint8_t
     chunk = 4,
     index = 5,
     lane_end = 6,
-    directory = 7
+    directory = 7,
+    contents = 8
 };
 
 struct PageHeader

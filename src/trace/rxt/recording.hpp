@@ -82,11 +82,14 @@ struct Lane
     std::optional<Origin> origin;
     // Missing when the recorder was interrupted.
     std::optional<LaneEnd> end;
-    std::vector<PageRef> code, chunks, indexes;
+    std::vector<PageRef> code, chunks, indexes, contents;
 
     // The chunk that contains an instruction, counted from the start of the
     // lane. The last chunk also answers for later instructions.
     std::optional<size_t> chunk_of(uint64_t instruction) const;
+    // The page that has a byte of the contents of memory if any page does. Null
+    // when there is none. See `ContentsReader`.
+    const PageRef *contents_page(uint64_t offset) const;
 };
 
 // An opened recording. It refers to the bytes of the file, usually a mapping,
@@ -117,6 +120,8 @@ class Recording
     // The bytes that the chunks of an index of the lane have used. `group` is
     // its number.
     UsedBytes used_bytes(const Lane &lane, size_t group, const Index &index) const;
+    // Reads a page and checks its digest.
+    Page load(const PageRef &page) const;
 
     // Checks every digest and restores every instruction. `progress` gets the
     // number of restored instructions and returns whether to go on. Returns
@@ -124,7 +129,6 @@ class Recording
     bool verify(const std::function<bool(uint64_t)> &progress) const;
 
   private:
-    Page load(const PageRef &page) const;
     void add_page(const PageRef &page, std::map<uint32_t, Lane> &lanes) const;
     void append_forms(const Lane &lane, uint64_t limit, size_t depth,
                       std::vector<Form> &forms) const;

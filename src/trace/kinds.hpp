@@ -68,6 +68,9 @@ enum class Kind : uint8_t
     page,
     // Physical memory changed outside the recorded instructions.
     stored,
+    // The recorder has looked at them, and nothing changed.
+    contents,
+    system_registers,
     // The outcomes of instructions.
     faulted,
     partial,

@@ -35,6 +35,8 @@ struct MemorySearch::Touch
         write,
         // By something other than the instructions.
         change,
+        // Nothing has changed, but the recorder has looked at the memory.
+        contents,
         // Execution was left out, so that all memory may be different.
         gap
     };
@@ -43,6 +45,24 @@ struct MemorySearch::Touch
     uint64_t address = 0, size = 0;
     // Null when they were not observed.
     const uint8_t *bytes = nullptr;
+
+    // Whether it tells what was there before.
+    bool is_look() const { return kind == Kind::read || kind == Kind::contents; }
+    // The bytes of a view that it is about, counted from the start of the view.
+    struct Part
+    {
+        uint64_t begin = 0, end = 0;
+        bool empty() const { return begin == end; }
+    };
+    Part find_part(const View &view) const
+    {
+        const uint64_t offset = address - view.address, ahead = view.address - address;
+        if (offset < view.size)
+            return {offset, size > view.size - offset ? view.size : offset + size};
+        if (ahead < size)
+            return {0, std::min<uint64_t>(view.size, size - ahead)};
+        return {};
+    }
 };
 
 // Where the instructions of a chunk see the wanted bytes. This follows the
@@ -292,9 +312,10 @@ void MemorySearch::fill(Scan &scan, const Touch &touch, size_t begin, size_t end
     Found found;
     found.status = bytes ? Status::known : Status::lost;
     found.absence = touch.kind == Touch::Kind::gap ? Absence::left_out : Absence::changed;
-    found.evidence = touch.kind == Touch::Kind::read    ? Evidence::read
-                     : touch.kind == Touch::Kind::write ? Evidence::write
-                                                        : Evidence::change;
+    found.evidence = touch.kind == Touch::Kind::read       ? Evidence::read
+                     : touch.kind == Touch::Kind::write    ? Evidence::write
+                     : touch.kind == Touch::Kind::contents ? Evidence::contents
+                                                           : Evidence::change;
     const uint32_t position = touch.time / 2;
     if (position < segment.instructions)
         found.event = segment.first + position;
@@ -304,9 +325,10 @@ void MemorySearch::fill(Scan &scan, const Touch &touch, size_t begin, size_t end
         found.event = *event;
     if (scan.is_ahead)
     {
-        // Only what a read finds tells what was there before.
-        if (touch.kind != Touch::Kind::read)
+        if (!touch.is_look())
             found.status = Status::lost;
+        else if (touch.kind == Touch::Kind::contents)
+            found.evidence = Evidence::later_contents;
         else if (found.event != event_)
             found.evidence = Evidence::later_read;
     }
@@ -332,21 +354,35 @@ void MemorySearch::apply(Scan &scan, const Touch &touch, const View &view) const
 {
     if (touch.time < scan.begin || touch.time >= scan.end)
         return;
-    uint64_t first = 0, end = view.size;
-    const uint64_t offset = touch.address - view.address;
-    if (offset < end)
+    const Touch::Part part = touch.find_part(view);
+    if (part.empty() || (touch.is_look() && !touch.bytes))
+        return;
+    fill(scan, touch, view.first + size_t(part.begin), view.first + size_t(part.end),
+         touch.bytes ? touch.bytes + (view.address + part.begin - touch.address) : nullptr);
+}
+
+void MemorySearch::apply_contents(Scan &scan, const Touch &touch,
+                                  std::optional<rxt::ContentsPlace> place,
+                                  rxt::ContentsReader &contents, const View &view) const
+{
+    static constexpr uint8_t zeros[rxt::page_size] = {};
+    if (touch.time < scan.begin || touch.time >= scan.end)
+        return;
+    const Touch::Part part = touch.find_part(view);
+    if (place)
+        place->offset += view.address + part.begin - touch.address;
+    for (uint64_t at = part.begin; at < part.end;)
     {
-        first = offset;
-        end = std::min(end, touch.size > end - offset ? end : offset + touch.size);
+        const Bytes bytes = place ? contents.read(*place) : Bytes(zeros, sizeof zeros);
+        // The file can lack them.
+        if (!bytes.size)
+            return;
+        const uint64_t size = std::min<uint64_t>(part.end - at, bytes.size);
+        fill(scan, touch, view.first + size_t(at), view.first + size_t(at + size), bytes.data);
+        at += size;
+        if (place)
+            place->offset += size;
     }
-    else if (0 - offset < touch.size)
-        end = std::min(end, touch.size - (0 - offset));
-    else
-        return;
-    if (touch.kind == Touch::Kind::read && !touch.bytes)
-        return;
-    fill(scan, touch, view.first + size_t(first), view.first + size_t(end),
-         touch.bytes ? touch.bytes + (first - offset) : nullptr);
 }
 
 void MemorySearch::run_scan(Scan &scan) const
@@ -361,9 +397,33 @@ void MemorySearch::run_scan(Scan &scan) const
     const rxt::Chunk chunk = store_.chunk(scan.segment);
     const std::vector<rxt::Event> &events = chunk.events();
     Views views(*this, scan.segment);
+    rxt::ContentsReader contents(store_.recording());
     size_t next = 0;
     const auto touch_all = [&](const Touch &touch)
     { views.each(touch.address, touch.size, [&](const View &view) { apply(scan, touch, view); }); };
+    // Applies events that have physical addresses in a machine.
+    const auto pass_store = [&](const rxt::Event &event, Touch &touch)
+    {
+        const auto store = std::get<rxt::StoreEvent>(*rxt::decode_system_event(event));
+        touch.address = store.address;
+        touch.size = store.length;
+        touch.bytes = store.bytes.size ? store.bytes.data : nullptr;
+        for (const View &place : places_)
+            apply(scan, touch, place);
+    };
+    const auto pass_contents = [&](const rxt::Event &event, Touch &touch)
+    {
+        const auto told = std::get<rxt::ContentsEvent>(*rxt::decode_system_event(event));
+        touch.kind = Touch::Kind::contents;
+        touch.address = told.address;
+        touch.size = told.length;
+        const auto show = [&](const View &view)
+        { apply_contents(scan, touch, told.place, contents, view); };
+        if (translations_)
+            std::for_each(places_.begin(), places_.end(), show);
+        else
+            views.each(touch.address, touch.size, show);
+    };
     // Applies the events before an instruction.
     const auto pass = [&](uint32_t position)
     {
@@ -396,14 +456,10 @@ void MemorySearch::run_scan(Scan &scan) const
                 apply_everywhere(scan, touch);
                 break;
             default:
-                if (!translations_ || uint16_t(event.code) != rxt::system_code::stored)
-                    break;
-                const auto store = std::get<rxt::StoreEvent>(*rxt::decode_system_event(event));
-                touch.address = store.address;
-                touch.size = store.length;
-                touch.bytes = store.bytes.size ? store.bytes.data : nullptr;
-                for (const View &place : places_)
-                    apply(scan, touch, place);
+                if (translations_ && uint16_t(event.code) == rxt::system_code::stored)
+                    pass_store(event, touch);
+                else if (uint16_t(event.code) == rxt::system_code::contents)
+                    pass_contents(event, touch);
                 break;
             }
             views.pass(event, next);
@@ -507,10 +563,13 @@ std::optional<MemorySearch::Scan> MemorySearch::plan(uint32_t chunk) const
         return scan;
     }
     scan.has_accesses = false;
-    const auto has_store = [&](const View &place)
-    { return translations_->has_store(lane_, page_of(place.address), chunk); };
-    if (group.chunks[number].barrier ||
-        (translations_ && std::any_of(places_.begin(), places_.end(), has_store)))
+    const auto is_told = [&](const View &place)
+    {
+        return has_open(place, page_of(place.address), 0, offset_of(place.address) + place.size) &&
+               (history_.has_contents(scan.segment, place.address, place.size) ||
+                (translations_ && translations_->has_store(lane_, page_of(place.address), chunk)));
+    };
+    if (group.chunks[number].barrier || std::any_of(places_.begin(), places_.end(), is_told))
         return scan;
     return std::nullopt;
 }
@@ -681,7 +740,9 @@ MemoryState MemorySearch::describe() const
             next.evidence = byte.evidence;
             next.absence = byte.absence;
             const bool is_known = byte.status == Status::known;
-            const bool is_own = next.event == event_ && byte.evidence != Evidence::change;
+            const bool is_access =
+                byte.evidence == Evidence::read || byte.evidence == Evidence::write;
+            const bool is_own = next.event == event_ && is_access;
             next.is_certain = is_known && (is_own || (has_changes_ && !is_page_shared));
             add(next, is_known ? std::optional<uint8_t>(byte.value) : std::nullopt);
         }

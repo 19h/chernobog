@@ -2,6 +2,7 @@
 #include "trace/query.hpp"
 #include "trace/rxt/writer.hpp"
 #include "trace/state.hpp"
+#include "trace_contents.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -94,6 +95,8 @@ struct Fact
         read,
         write,
         change,
+        // The recorder has looked at it.
+        look,
         gap
     };
     Kind kind;
@@ -126,8 +129,10 @@ struct Moments
 class LaneModel
 {
   public:
-    LaneModel(rxt::RecordingWriter &file, bool has_changes, uint64_t seed)
-        : writer_(file, "", 1), random_{seed}, has_changes_(has_changes), truth_(random_memory())
+    LaneModel(rxt::RecordingWriter &file, ContentsWriter &contents, uint32_t number,
+              bool has_changes, uint64_t seed)
+        : writer_(file, "", 1), contents_(contents), number_(number), random_{seed},
+          has_changes_(has_changes), truth_(random_memory())
     {
     }
     void step()
@@ -292,7 +297,7 @@ class LaneModel
     {
         if (!has_changes_)
             return;
-        const uint64_t next = moments.size(), kind = random_.below(8);
+        const uint64_t kind = random_.below(8);
         Range place = range(kind ? 40 : 60);
         place.address %= device_frame * rxt::page_size;
         const std::vector<uint8_t> bytes =
@@ -303,19 +308,58 @@ class LaneModel
             scramble(place.address, place.size);
         else
             store(place.address, bytes);
+        tell_stored(place, bytes);
+    }
+    void tell_stored(const Range &place, const std::vector<uint8_t> &bytes)
+    {
         Output payload;
         payload.varint(place.address);
         payload.varint(place.size);
         payload.varint(bytes.size());
         payload.raw({bytes.data(), bytes.size()});
         writer_.system_event(rxt::system_code::stored, std::move(payload));
-        facts.push_back({Fact::change, next, place.address, place.size, bytes});
+        facts.push_back({Fact::change, moments.size(), place.address, place.size, bytes});
+    }
+    // The recorder looks at physical memory that instructions need not have used.
+    void look()
+    {
+        Range place = range(60);
+        place.address %= device_frame * rxt::page_size;
+        std::vector<uint8_t> bytes = random_bytes(place.size);
+        for (uint64_t at = 0; at < place.size; ++at)
+            if (const auto index = index_of(place.address + at))
+                bytes[size_t(at)] = truth_[*index];
+        const auto kept = contents_.keep(number_, bytes, size_t(random_.below(90))).place;
+        ContentsWriter::tell(writer_, place.address, place.size, kept);
+        facts.push_back({Fact::look, moments.size(), place.address, place.size, bytes});
+    }
+    // Memory gets zeros, or what was somewhere else before.
+    void renew()
+    {
+        std::optional<rxt::ContentsPlace> kept;
+        Range place{0x2800, 0x5000};
+        std::vector<uint8_t> bytes;
+        if (random_.below(3) && !contents_.kept.empty())
+        {
+            const auto &old = contents_.kept[random_.below(contents_.kept.size())];
+            kept = old.place;
+            bytes = old.bytes;
+            place = {rxt::page_size - random_.below(40), bytes.size()};
+        }
+        else
+            bytes.resize(place.size);
+        store(place.address, bytes);
+        tell_stored(place, {});
+        ContentsWriter::tell(writer_, place.address, place.size, kept);
+        facts.push_back({Fact::look, moments.size(), place.address, place.size, bytes});
     }
     // Something happens between two instructions.
     void change()
     {
-        const uint64_t kind = random_.below(40), next = moments.size();
-        if (kind < 12)
+        const uint64_t kind = random_.below(46), next = moments.size();
+        if (kind >= 40)
+            kind < 45 ? look() : renew();
+        else if (kind < 12)
             change_physical();
         else if (kind < 16)
         {
@@ -370,6 +414,8 @@ class LaneModel
     }
 
     rxt::LaneWriter writer_;
+    ContentsWriter &contents_;
+    const uint32_t number_;
     Random random_;
     const bool has_changes_;
     Memory truth_;
@@ -421,6 +467,8 @@ Expected expect(const LaneModel &lane, uint64_t instruction, Moment moment, uint
     if (next != lane.facts.end() && next->kind == Fact::read)
         later =
             known(*next, next->instruction == instruction ? Evidence::read : Evidence::later_read);
+    if (next != lane.facts.end() && next->kind == Fact::look)
+        later = known(*next, Evidence::later_contents);
     if (!has_changes && later && later->evidence == Evidence::read)
         return *later;
     Expected expected;
@@ -432,6 +480,7 @@ Expected expect(const LaneModel &lane, uint64_t instruction, Moment moment, uint
         if (!fact.bytes.empty())
             return known(fact, fact.kind == Fact::read    ? Evidence::read
                                : fact.kind == Fact::write ? Evidence::write
+                               : fact.kind == Fact::look  ? Evidence::contents
                                                           : Evidence::change);
         expected.absence = fact.kind == Fact::gap ? Absence::left_out : Absence::changed;
         expected.instruction = fact.instruction;
@@ -528,7 +577,8 @@ struct Machine
         else
             expected = expect(lanes[lane], instruction, moment, *physical, has_changes);
         const bool is_own =
-            expected.instruction == instruction && expected.evidence != Evidence::change;
+            expected.instruction == instruction &&
+            (expected.evidence == Evidence::read || expected.evidence == Evidence::write);
         const bool is_certain = expected.value && (has_changes || is_own);
         expected.instruction = event_of(lane, expected.instruction);
         Expected found;
@@ -565,9 +615,10 @@ void test_random(uint32_t chunk_instructions, bool has_changes, uint64_t seed)
     config.chunk_instructions = chunk_instructions;
     rxt::RecordingWriter file([&](Bytes part)
                               { bytes->insert(bytes->end(), part.begin(), part.end()); }, config);
+    ContentsWriter contents(file);
     std::deque<LaneModel> lanes;
-    for (uint64_t lane = 0; lane < 2; ++lane)
-        lanes.emplace_back(file, has_changes, seed * 10 + lane);
+    for (uint32_t lane = 0; lane < 2; ++lane)
+        lanes.emplace_back(file, contents, lane, has_changes, seed * 10 + lane);
     Random random{seed};
     for (int count = 0; count < 900; ++count)
         lanes[random.below(3) ? 0 : 1].step();

@@ -36,6 +36,7 @@ constexpr CapabilityName capability_names[] = {
     {Capability::domains, "domains"},
     {Capability::lifecycle, "lifecycle"},
     {Capability::translations, "translations"},
+    {Capability::checkpoints, "checkpoints"},
 };
 
 const char *name_of(rxt::Isa isa)
@@ -158,15 +159,6 @@ Value describe_lane(const Store &store, uint32_t number)
     }
     row.set("origin", std::move(origin));
     return row;
-}
-
-Value describe_happenings(const Store &store, uint32_t lane,
-                          const std::vector<Happening> &happenings)
-{
-    Value list = Value::list();
-    for (const Happening &happening : happenings)
-        list.push(describe_happening(store, lane, happening));
-    return list;
 }
 
 // What the rows of events need besides the store.
@@ -312,21 +304,24 @@ PageCounts count_pages(const Store &store)
 // The bytes of a recording by what they are for.
 Value describe_size(const rxt::Recording &recording)
 {
-    uint64_t execution = 0, code = 0, index = 0;
-    for (const rxt::PageRef &page : recording.directory().pages)
-        if (page.kind == uint8_t(rxt::PageKind::chunk))
-            execution += page.length;
-        else if (page.kind == uint8_t(rxt::PageKind::code))
-            code += page.length;
-        else if (page.kind == uint8_t(rxt::PageKind::index))
-            index += page.length;
-    const uint64_t file = recording.file().size;
+    constexpr std::pair<const char *, rxt::PageKind> parts[] = {
+        {"execution", rxt::PageKind::chunk},
+        {"code", rxt::PageKind::code},
+        {"index", rxt::PageKind::index},
+        {"checkpoints", rxt::PageKind::contents}};
+    uint64_t rest = recording.file().size;
     Value size = Value::object();
-    size.set("file", Value::number(file));
-    size.set("execution", Value::number(execution));
-    size.set("code", Value::number(code));
-    size.set("index", Value::number(index));
-    size.set("other", Value::number(file - execution - code - index));
+    size.set("file", Value::number(rest));
+    for (const auto &[name, kind] : parts)
+    {
+        uint64_t bytes = 0;
+        for (const rxt::PageRef &page : recording.directory().pages)
+            if (page.kind == uint8_t(kind))
+                bytes += page.length;
+        size.set(name, Value::number(bytes));
+        rest -= bytes;
+    }
+    size.set("other", Value::number(rest));
     return size;
 }
 

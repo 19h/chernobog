@@ -14,7 +14,8 @@ const char *name_of(rxt::RegisterClass kind)
 
 const char *name_of(Evidence evidence)
 {
-    constexpr const char *names[] = {"read", "write", "change", "later-read"};
+    constexpr const char *names[] = {"read",     "write",      "change",
+                                     "contents", "later-read", "later-contents"};
     return names[size_t(evidence)];
 }
 

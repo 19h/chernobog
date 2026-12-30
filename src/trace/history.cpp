@@ -55,7 +55,27 @@ struct ChunkFacts
     // Whether instructions after the first one can have another address space.
     bool changes_space = false;
     ChunkKinds kinds;
+    // Memory whose contents events tell.
+    std::vector<AddressRange> contents;
 };
+
+// Sorts ranges, and joins those that have no gap between them.
+void join(std::vector<AddressRange> &ranges)
+{
+    std::sort(ranges.begin(), ranges.end(), [](const AddressRange &left, const AddressRange &right)
+              { return left.first < right.first; });
+    size_t count = 0;
+    for (const AddressRange &range : ranges)
+    {
+        AddressRange *last = count ? &ranges[count - 1] : nullptr;
+        if (last && (range.first <= last->last || range.first - last->last == 1))
+            last->last = std::max(last->last, range.last);
+        else
+            ranges[count++] = range;
+    }
+    ranges.resize(count);
+    ranges.shrink_to_fit();
+}
 
 void add_kind(const rxt::Chunk &chunk, const rxt::Event &event, ChunkKinds &kinds)
 {
@@ -180,10 +200,20 @@ ChunkFacts History::Builder::read(const rxt::Chunk &chunk)
             facts.last_privilege =
                 std::get<rxt::PrivilegeEvent>(*rxt::decode_system_event(event)).level;
             break;
+        case rxt::system_code::contents:
+        {
+            const auto told = std::get<rxt::ContentsEvent>(*rxt::decode_system_event(event));
+            if (told.length)
+                facts.contents.push_back({told.address, told.length - 1 > ~told.address
+                                                            ? ~uint64_t(0)
+                                                            : told.address + (told.length - 1)});
+            break;
+        }
         default:
             break;
         }
     }
+    join(facts.contents);
     leave(chunk.instructions());
     return facts;
 }
@@ -307,9 +337,10 @@ void History::Builder::add_segment(size_t number)
 {
     const Store::Segment &segment = store_.segments()[number];
     const uint64_t base = store_.recording().lanes()[segment.lane].chunks[segment.chunk].base;
-    const ChunkFacts &facts = facts_[number];
+    ChunkFacts &facts = facts_[number];
     SegmentState &state = history_.segments_[number];
     state.start = setting_;
+    state.contents = std::move(facts.contents);
     uint32_t since = 0;
     std::optional<uint32_t> first;
     const auto leave = [&](uint32_t position)
@@ -570,6 +601,15 @@ std::optional<MappedMemory> History::find_memory(uint32_t lane, uint64_t instruc
             !std::holds_alternative<rxt::ProtectEvent>(mappings_[at].event))
             memory.end = mappings_[at].instruction;
     return memory;
+}
+
+bool History::has_contents(size_t segment, uint64_t address, uint64_t size) const
+{
+    const std::vector<AddressRange> &ranges = segments_[segment].contents;
+    const auto range =
+        std::partition_point(ranges.begin(), ranges.end(),
+                             [address](const AddressRange &entry) { return entry.last < address; });
+    return range != ranges.end() && range->first <= address + (size - 1);
 }
 
 KindSet History::kinds_before(size_t segment) const
