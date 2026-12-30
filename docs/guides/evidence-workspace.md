@@ -40,7 +40,7 @@ On the right are the tables, and below them all fields of the selected row.
 |---|---|---|
 | Event order | One step of a run: transfer, memory access, call | [Evidence](../specifications/emulation/evidence.md) |
 | Read streams | Bytes that successive reads returned | [Strings](../specifications/emulation/strings.md) |
-| Observed strings | A string at the call that used it | [Strings](../specifications/emulation/strings.md) |
+| Observed strings | A string at the call that used it. `recorded` in the third column: a text that this function used in the active [recording](recordings/strings.md) | [Strings](../specifications/emulation/strings.md) |
 | Allocations | A memory object, from its allocation to its release | [Evidence](../specifications/emulation/evidence.md) |
 | Run stops | A run and why it ended | [Execution model](../specifications/emulation/execution-model.md) |
 | Branch claims | A static claim "always" or "never", compared with the runs | [Evidence](../specifications/emulation/evidence.md) |

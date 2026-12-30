@@ -35,7 +35,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.warbird` | [WARBIRD](../specifications/vm/warbird.md) |
 | `chernobog.trace_format`, `chernobog.trace_query`, `chernobog.trace_history`, `chernobog.trace_state`, `chernobog.trace_machine`, `chernobog.trace_value`, `chernobog.trace_note`, `chernobog.trace_flow`, `chernobog.trace_call`, `chernobog.trace_call_report`, `chernobog.trace_text`, `chernobog.trace_text_report`, `chernobog.trace_mapping`, `chernobog.trace_overlay`, `chernobog.trace_import`, `chernobog.trace_cache`, `chernobog.trace_session`, `chernobog.trace_symbols` | [Recordings](../guides/recordings/README.md): library |
 | `chernobog.trace_cli` | `chernobog-trace` |
-| `chernobog.trace_timeline`, `chernobog.trace_coverage`, `chernobog.trace_state_windows` | Python part of the windows, without IDA |
+| `chernobog.trace_timeline`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows` | Python part of the windows, without IDA |
 | `chernobog.ida_runner`, `chernobog.vmp_corpus` | The runner below, and rules for test corpora |
 
 The recording tests can be built without the rest:

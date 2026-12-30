@@ -47,6 +47,8 @@ The *Chernobog* menu in the menu bar, from `chernobog_trace_view.py`. The
 | Execution Registers | `chernobog:registers` |
 | Execution Memory | `chernobog:memory` |
 | Observed Values | `chernobog:values` |
+| Execution Calls | `chernobog:calls` |
+| Runtime Strings | `chernobog:strings` |
 | Execution Coverage | `chernobog:coverage` |
 | Show or hide coverage colors | `chernobog:coverage_colors` |
 | Notes in the pseudocode > None | `chernobog:notes_off` |
@@ -65,6 +67,8 @@ code under the cursor:
 | Show recorded destinations | `chernobog:targets_here` |
 | Show recorded registers | `chernobog:registers_here` |
 | Show recorded memory | `chernobog:memory_here` |
+| Show recorded callers | `chernobog:callers_here` |
+| Show runtime strings | `chernobog:strings_here` |
 | Go to the first execution | `chernobog:first_here` |
 | Go to the last execution | `chernobog:last_here` |
 | Bookmark the current event… | `chernobog:bookmark` |

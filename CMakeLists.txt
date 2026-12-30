@@ -801,6 +801,9 @@ if(BUILD_TESTING)
             add_test(NAME chernobog.trace_state_windows
                      COMMAND "${Python3_EXECUTABLE}" -B
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_trace_state.py")
+            add_test(NAME chernobog.trace_call_windows
+                     COMMAND "${Python3_EXECUTABLE}" -B
+                             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_trace_calls.py")
             add_test(NAME chernobog.ida_runner
                      COMMAND "${Python3_EXECUTABLE}"
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_run_ida_smoke.py")

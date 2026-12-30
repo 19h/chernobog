@@ -91,6 +91,17 @@ class Memory:
         return self.data[at] == other.data[at] if known else None
 
 
+def mapping_text(mapped):
+    """What a program had mapped, and for how long."""
+    access = "%s%s" % (mapped["access"], ", shared" if mapped["shared"] else "")
+    parts = [mapped["name"] or "Memory without a name", access]
+    parts.append("%s, %s bytes" % (mapped["address"], mapped["size"]))
+    parts.append("mapped like this from event %s" % number_text(mapped["from"]))
+    if mapped["until"] is not None:
+        parts[-1] += " until event %s" % number_text(mapped["until"])
+    return " · ".join(parts)
+
+
 # ---- What somebody wants to see ----
 
 REGISTER_PLACE = re.compile(r"([a-z][a-z0-9_]*)\s*(?:([+-])\s*(0x[0-9a-f]+|[0-9]+))?$", re.I)

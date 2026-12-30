@@ -15,7 +15,7 @@ itself changed or used.
 |---|---|
 | Execution Registers | All registers before and after the instruction, their parts, single flags, and where they point to in the database. *Only set here* hides the rest. *Change* goes to the previous or next change of the selected register |
 | Execution Memory | Memory at an address, a name, or a register such as `rsp+0x10`, which then follows the event. Without an entry: what the instruction uses. *Uses* lists all reads and writes of the selected bytes. *Compare with this event* marks what differs at other events |
-| Observed Values | The different values of a register, of memory, of a destination or of a variable of the decompiler, with their share |
+| Observed Values | The different values of a register, of memory, of a destination or of a variable of the decompiler, with their share. *History* lists them event by event, and *By call of the function* puts those of each [invocation](calls.md#invocations) together |
 
 The *Chernobog* menu of the disassembly and the pseudocode opens them for the code under the
 cursor: *Show observed values*, *Show recorded destinations*, *Show recorded registers* and
@@ -136,6 +136,8 @@ distinct: 3
 ```python
 trace("values", 0, address=here(), of="next")["rows"]      # targets of an indirect call
 trace("values", 0, address=here(), of="eax", history=True)["rows"]       # event by event
+trace("values", 0, address=here(), of="eax", history=True,
+      invocations=True)["rows"]                            # with the call that each belongs to
 trace("values", 0, places=[{"address": 0x401200, "of": "rdi"},
                            {"address": 0x401380, "of": "rdi"}])["rows"]  # together
 ```

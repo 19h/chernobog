@@ -128,6 +128,11 @@ class StateWindow(TraceWindow):
         available = self.status["details"]["available"]
         return all(name in available for name in capabilities)
 
+    def source(self):
+        """Everything but the event on which answers about the whole recording depend."""
+        status = self.status
+        return self.number, status["scope"], status["mapping"], status["program"]
+
     def go_to(self, event):
         """Makes an event the one that all windows show."""
         self.shows_code = True

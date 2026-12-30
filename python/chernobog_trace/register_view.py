@@ -8,7 +8,7 @@ from .places import database_address, location_text, show_in_disassembly
 from .question import ask
 from .registers import LANES, entries_of, is_wanted
 from .state_window import StateWindow
-from .widgets import ROLE, add_action, copy_text, make_pair, make_row
+from .widgets import ROLE, add_action, copy_text, make_pair, make_row, show_menu
 
 TITLE = "Execution Registers"
 NAME, BEFORE, AFTER, MEANING = range(4)
@@ -178,7 +178,7 @@ class RegisterWindow(StateWindow):
     def show_menu(self, point):
         menu = self.make_menu()
         if menu:
-            menu.exec(self.table.viewport().mapToGlobal(point))
+            show_menu(menu, self.table.viewport().mapToGlobal(point))
 
     def make_menu(self):
         if not self.selected():

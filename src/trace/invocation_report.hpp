@@ -45,10 +45,12 @@ struct CallChoice
     // had several images, the one at the first of these calls counts.
     Filter sites, targets;
 };
-// The most frequent ones come first.
+// The most frequent ones come first. Calls in modules of a machine are the same ones in
+// all its address spaces, and have the space of the first of them.
 std::vector<CallEdge> count_calls(const Store &store, const CallChoice &choice,
                                   Progress *progress = nullptr);
-// One row for each from a position on. "next" is a position.
+// One row for each from a position on. "next" is a position. "space" tells rows
+// apart that have code outside of modules.
 Table describe_call_counts(const Store &store, const std::vector<CallEdge> &edges, uint64_t from,
                            size_t limit, Progress *progress = nullptr);
 

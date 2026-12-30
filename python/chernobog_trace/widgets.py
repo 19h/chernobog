@@ -28,8 +28,8 @@ def make_table(columns, is_multiple=False):
     return table
 
 
-def add_row(table, texts, data=None, numbers=()):
-    """`numbers` are the columns that are aligned as numbers."""
+def add_row(table, texts, data=None, numbers=(), parent=None):
+    """`numbers` are the columns that are aligned as numbers. `parent` is a row above it."""
     item = QtWidgets.QTreeWidgetItem([str(text) for text in texts])
     item.setData(0, ROLE, data)
     for column in numbers:
@@ -37,7 +37,10 @@ def add_row(table, texts, data=None, numbers=()):
             column,
             QtCore.Qt.AlignmentFlag.AlignRight | QtCore.Qt.AlignmentFlag.AlignVCenter,
         )
-    table.addTopLevelItem(item)
+    if parent:
+        parent.addChild(item)
+    else:
+        table.addTopLevelItem(item)
     return item
 
 
@@ -57,6 +60,16 @@ def make_button(text, callback, tip=""):
     button.clicked.connect(lambda _checked=False: callback())
     button.setToolTip(tip)
     return button
+
+
+def make_choice(entries, tip, callback):
+    """A list of values with their titles."""
+    box = QtWidgets.QComboBox()
+    for value, title in entries:
+        box.addItem(title, value)
+    box.setToolTip(tip)
+    box.activated.connect(lambda _index: callback())
+    return box
 
 
 def make_label(text=""):
@@ -105,6 +118,12 @@ def add_action(menu, text, callback, key="", is_enabled=True):
     action.triggered.connect(lambda _checked=False: callback())
     action.setEnabled(is_enabled)
     return action
+
+
+def show_menu(menu, point):
+    """Shows a menu once. Its parent would keep it, and whatever its entries refer to."""
+    menu.exec(point)
+    menu.deleteLater()
 
 
 def copy_text(text):
@@ -297,3 +316,13 @@ class TraceWindow(ida_kernwin.PluginForm):
             if self.is_late:
                 self.is_late = False
                 QtCore.QTimer.singleShot(0, self.on_change)
+
+    def attempt_inside(self, work):
+        """Like `attempt`, but also for work that is a part of something that is attempted."""
+        if not self.is_asking:
+            self.attempt(work)
+            return
+        try:
+            work()
+        except TraceError as error:
+            self.message.setText(sentence(str(error)))

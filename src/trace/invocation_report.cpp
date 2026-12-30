@@ -284,6 +284,54 @@ CallRows describe_calls_of(const Store &store, const Filter &filter, uint64_t fr
     return rows;
 }
 
+namespace
+{
+// Whether all places of a call belong to modules.
+bool is_in_modules(const CallEdge &edge, const CallPlaces &places)
+{
+    for (const std::optional<uint64_t> &address :
+         {std::optional<uint64_t>(edge.site), edge.origin, edge.target, edge.reached})
+        if (address && !places.image(edge.first, edge.space, *address))
+            return false;
+    return true;
+}
+
+// All address spaces of a machine have the same modules, so that their calls are the
+// same ones in each. Other code at an address belongs to its own space.
+void join_spaces(std::vector<CallEdge> &edges, const CallPlaces &places)
+{
+    const std::vector<AddressSpace> &spaces = places.history().spaces();
+    using Key = std::tuple<std::optional<uint64_t>, uint64_t, std::optional<uint64_t>,
+                           std::optional<uint64_t>>;
+    std::map<Key, size_t> known;
+    size_t size = 0;
+    for (const CallEdge &edge : edges)
+    {
+        const bool is_machine = !edge.space || spaces[*edge.space].translation();
+        if (is_machine && is_in_modules(edge, places))
+        {
+            const auto [entry, is_new] =
+                known.try_emplace({edge.origin, edge.site, edge.target, edge.reached}, size);
+            if (!is_new)
+            {
+                CallEdge &joined = edges[entry->second];
+                if (edge.first < joined.first)
+                {
+                    joined.first = edge.first;
+                    joined.space = edge.space;
+                }
+                joined.last = std::max(joined.last, edge.last);
+                joined.count += edge.count;
+                joined.is_indirect |= edge.is_indirect;
+                continue;
+            }
+        }
+        edges[size++] = edge;
+    }
+    edges.resize(size);
+}
+} // namespace
+
 std::vector<CallEdge> count_calls(const Store &store, const CallChoice &choice, Progress *progress)
 {
     std::vector<CallEdge> edges = store.invocations(progress).edges(choice.filter, progress);
@@ -296,6 +344,7 @@ std::vector<CallEdge> count_calls(const Store &store, const CallChoice &choice, 
                 !targets.has(edge, edge.reached));
     };
     edges.erase(std::remove_if(edges.begin(), edges.end(), is_unwanted), edges.end());
+    join_spaces(edges, places);
     std::stable_sort(edges.begin(), edges.end(), [](const CallEdge &one, const CallEdge &other)
                      { return one.count > other.count; });
     return edges;
@@ -306,10 +355,10 @@ Table describe_call_counts(const Store &store, const std::vector<CallEdge> &edge
 {
     const CallPlaces places(store, progress);
     Table table;
-    table.columns = {"count",          "first",         "last",          "indirect", "process",
-                     "origin",         "origin_module", "origin_offset", "site",     "site_module",
-                     "site_offset",    "address",       "module",        "offset",   "reached",
-                     "reached_module", "reached_offset"};
+    table.columns = {"count",       "first",          "last",          "indirect",      "process",
+                     "space",       "origin",         "origin_module", "origin_offset", "site",
+                     "site_module", "site_offset",    "address",       "module",        "offset",
+                     "reached",     "reached_module", "reached_offset"};
     for (uint64_t at = from; at < edges.size() && table.rows.size() < limit; ++at)
     {
         Progress::check(progress);
@@ -320,6 +369,7 @@ Table describe_call_counts(const Store &store, const std::vector<CallEdge> &edge
         row.set("last", Value::number(edge.last));
         row.set("indirect", Value::boolean(edge.is_indirect));
         row.set("process", describe_process(places.history(), edge.space));
+        row.set("space", is_in_modules(edge, places) ? Value() : describe_number(edge.space));
         places.set(row, "origin", edge.first, edge.space, edge.origin);
         places.set(row, "site", edge.first, edge.space, edge.site);
         places.set(row, "address", edge.first, edge.space, edge.target);

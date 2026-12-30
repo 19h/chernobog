@@ -4,10 +4,27 @@
 
 The texts that a program had in memory while it was recorded: decrypted strings, paths,
 messages. A text can be on the stack, on the heap or in the image, and it can be gone long
-before the end. There is no window for these questions; use a shell or a script.
+before the end.
 
 Only memory that instructions used is searched. The recording needs memory accesses, as the
 [profiles](README.md#record) `standard` and `full` have them.
+
+## The window
+
+*Chernobog > Runtime Strings* lists the texts of the active recording. A text in italics
+with `…` at its end is incomplete, and its tip says why.
+
+| Part | Does |
+|---|---|
+| The lists above the texts | Only texts with a word, in one encoding, or of one thread, function or call. The last two are those of the current event |
+| Compare | Adds what the other attached recordings have at the same places |
+| The table below | All texts that began at the address of the selected one, and what became of each |
+| Context menu | Goes to the first event or the last use, to the memory, to the callers, or to the disassembly |
+
+*Show runtime strings* in the *Chernobog* menu of the disassembly and the pseudocode lists
+the texts of the function at the cursor. On data, it lists the texts that were there. The
+tab *Observed strings* of the [evidence workspace](../evidence-workspace.md) has the
+recorded texts of its function, too.
 
 ## Questions
 
@@ -49,7 +66,7 @@ function, or of its caller.
 
 | Field | Meaning |
 |---|---|
-| `first`, `last` | The first event that shows all of the text, and the last one that used a part of it |
+| `first`, `last` | The first event at which the text was there with its end, and the last one that used a part of it |
 | `event`, `site`, `invocation` | The instruction that the row is about: the first one, or the first of those that you [selected](../../reference/chernobog-trace.md#filters) |
 | `complete` | It ends with a zero, and the recording shows it |
 | `cut` | Only the first 4096 bytes are shown |

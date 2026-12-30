@@ -17,7 +17,7 @@ from .recording_tabs import Recording
 from .texts import context_name, count_text, number_text, sentence, space_name
 from .timeline import Timeline
 from .timeline_table import TimelineTable
-from .widgets import TraceWindow, add_action, make_button, make_label, make_pair
+from .widgets import TraceWindow, add_action, make_button, make_label, make_pair, show_menu
 
 TITLE = "Execution Timeline"
 Key = QtCore.Qt.Key
@@ -523,7 +523,7 @@ class TimelineWindow(TraceWindow):
     def show_menu(self, point):
         menu = self.make_menu()
         if menu:
-            menu.exec(point)
+            show_menu(menu, point)
 
     def make_menu(self):
         event = self.event()

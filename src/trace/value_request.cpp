@@ -1,4 +1,5 @@
 #include "value_request.hpp"
+#include "invocations.hpp"
 #include "state_request.hpp"
 #include "value_mapper.hpp"
 #include "value_report.hpp"
@@ -64,9 +65,12 @@ Value ask_values(const Context &context, Options &options)
     const bool is_history = options.flag("history");
     const std::optional<uint64_t> from = options.number("from"), before = options.number("before");
     const size_t limit = read_limit(options, is_history ? default_events : default_values);
+    const bool has_invocations = options.flag("invocations");
     options.finish();
     if (before && (from || !is_history))
         throw std::invalid_argument("\"before\" needs \"history\" and does not fit \"from\"");
+    if (has_invocations && !is_history)
+        throw std::invalid_argument("\"invocations\" needs \"history\"");
     const bool is_program = places.front().is_database;
     if (is_program && (!order.filter.images.empty() || !order.filter.spaces.empty()))
         throw std::invalid_argument("\"address\" does not fit \"module\" and \"space\"");
@@ -116,6 +120,11 @@ Value ask_values(const Context &context, Options &options)
                                          entry.state == ValueState::known
                                              ? mapper.find(entry.value, entry.event)
                                              : std::nullopt);
+                    if (!has_invocations)
+                        continue;
+                    const uint64_t number = store.invocations(progress).at(entry.event);
+                    report.table.rows[row].set("invocation",
+                                               number ? Value::number(number) : Value());
                 }
                 return;
             }

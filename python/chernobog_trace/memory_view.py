@@ -16,6 +16,7 @@ from .memory import (
     REGISTER_PLACE,
     Memory,
     PlaceError,
+    mapping_text,
     read_place,
 )
 from .memory_table import MemoryTable
@@ -26,7 +27,15 @@ from .state_window import StateWindow
 from .texts import count_text, number_text
 from .units import KINDS, number_of, signed, text_at_start
 from .uses_panel import UsesPanel
-from .widgets import add_action, copy_text, make_label, make_pair, make_row
+from .widgets import (
+    add_action,
+    copy_text,
+    make_choice,
+    make_label,
+    make_pair,
+    make_row,
+    show_menu,
+)
 
 TITLE = "Execution Memory"
 SIZES = (64, 256, 1024, 4096)
@@ -37,27 +46,6 @@ SPACES = (
     (PHYSICAL, "Physical"),
 )
 MOMENTS = (("before", "Before the event"), ("after", "After the event"))
-
-
-def make_choice(entries, tip, callback):
-    """A list of values with their titles."""
-    box = QtWidgets.QComboBox()
-    for value, title in entries:
-        box.addItem(title, value)
-    box.setToolTip(tip)
-    box.activated.connect(lambda _index: callback())
-    return box
-
-
-def mapping_text(mapped):
-    """What a program had mapped, and for how long."""
-    access = "%s%s" % (mapped["access"], ", shared" if mapped["shared"] else "")
-    parts = [mapped["name"] or "Memory without a name", access]
-    parts.append("%s, %s bytes" % (mapped["address"], mapped["size"]))
-    parts.append("mapped like this from event %s" % number_text(mapped["from"]))
-    if mapped["until"] is not None:
-        parts[-1] += " until event %s" % number_text(mapped["until"])
-    return " · ".join(parts)
 
 
 class MemoryWindow(StateWindow):
@@ -380,7 +368,7 @@ class MemoryWindow(StateWindow):
     def show_menu(self, point):
         menu = self.make_menu()
         if menu:
-            menu.exec(point)
+            show_menu(menu, point)
 
     def make_menu(self):
         if not self.memory:

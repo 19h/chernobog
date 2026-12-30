@@ -378,7 +378,7 @@ def check_values(module, events):
     require(rows == answer["rows"], "the values: " + window.message.text())
     require("Observed" in window.summary.text(), window.summary.text())
     require(f"at event {event['event']:,}" in window.current.text(), window.current.text())
-    window.tabs.setCurrentWidget(window.history)
+    window.tabs.setCurrentWidget(window.history_page)
     history = ask("values", 0, address=address, of=name + ":after", history=True, limit=200)
     shown = [item.data(0, ROLE)["event"] for item in items_of(window.history)]
     require(event["event"] in shown, "the history")

@@ -4,6 +4,8 @@ import json
 
 from PySide6 import QtCore, QtWidgets
 
+from .call_functions import function_at
+from .calls import scope_of
 from .history import Around
 from .places import (
     database_address,
@@ -15,7 +17,7 @@ from .places import (
 from .question import TraceError, ask
 from .registers import values_by_name
 from .state_window import StateWindow
-from .texts import number_text, sentence
+from .texts import count_text, number_text, sentence
 from .values import (
     FORMATS,
     SCOPES,
@@ -23,6 +25,7 @@ from .values import (
     Source,
     filter_options,
     format_value,
+    group_by_call,
     missing_text,
     summary_text,
     variable_source,
@@ -38,6 +41,7 @@ from .widgets import (
     make_pair,
     make_row,
     make_table,
+    show_menu,
 )
 
 TITLE = "Observed Values"
@@ -105,13 +109,21 @@ class ValuesWindow(StateWindow):
         self.values.itemActivated.connect(self.open_item)
         self.values.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.CustomContextMenu)
         self.values.customContextMenuRequested.connect(self.show_menu)
+        self.by_call = QtWidgets.QCheckBox("By call of the function")
+        self.by_call.setToolTip("Put the observations of each call together")
+        self.by_call.toggled.connect(lambda _checked: self.load_history())
         self.history = make_table(["Event", "Value", "Instruction", "In the database"])
         self.history.itemActivated.connect(self.open_item)
+        self.history_page = QtWidgets.QWidget()
+        column = QtWidgets.QVBoxLayout(self.history_page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.by_call)
+        column.addWidget(self.history, 1)
         self.places = make_table(["Line", "Instruction", "Value", "Why it cannot be observed"])
         self.places.itemActivated.connect(self.open_place)
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self.values, "Values")
-        self.tabs.addTab(self.history, "History")
+        self.tabs.addTab(self.history_page, "History")
         self.tabs.addTab(self.places, "Instructions")
         self.tabs.currentChanged.connect(lambda _index: self.load_history())
         layout.addLayout(make_row(self.address, self.what, self.shows))
@@ -231,7 +243,10 @@ class ValuesWindow(StateWindow):
             self.show_nothing(HINT)
             return
         source = self.source
-        self.options = filter_options(self.scopes.currentData(), self.event)
+        scope = self.scopes.currentData()
+        is_call = scope == "invocation"
+        self.options = self.call_options() if is_call else filter_options(scope, self.event)
+        self.by_call.setEnabled(self.has("transitions"))
         wanted = (self.number, source, self.options)
         if self.reloads or wanted != self.loaded:
             answer = None
@@ -248,6 +263,17 @@ class ValuesWindow(StateWindow):
             self.answer, self.loaded = answer, wanted
             self.observations.setEnabled(True)
         self.show_all()
+
+    def call_options(self):
+        """Options for the call of the source's function that contains the current event."""
+        chain = ask("calls", self.number, at=self.event["event"])["rows"]
+        places = [place["address"] for place in self.source.places if "address" in place]
+        function = function_at(int(places[0], 16)) if places else None
+        for row in chain:
+            reached = row["database_address"], row["database_reached"]
+            if function is None or "%#x" % function in reached:
+                return scope_of(row) or {}
+        raise TraceError("absent", "the current event is in no call of this function")
 
     def source_text(self):
         source, variable = self.source, self.source.variable
@@ -293,16 +319,6 @@ class ValuesWindow(StateWindow):
             return "+%s in its image" % row["offset"] if row["offset"] is not None else "?"
         return format_value(row["value"], size, look)
 
-    def attempt_inside(self, work):
-        """Like `attempt`, but also for work that is a part of something that is attempted."""
-        if not self.is_asking:
-            self.attempt(work)
-            return
-        try:
-            work()
-        except TraceError as error:
-            self.message.setText(sentence(str(error)))
-
     def ask_history(self, **options):
         return ask("values", self.number, history=True, **self.source.options(), **options)
 
@@ -327,30 +343,49 @@ class ValuesWindow(StateWindow):
         return self.value_text(row, self.answer["size"], self.look())
 
     def load_history(self):
-        if self.answer and self.tabs.currentWidget() is self.history:
+        if self.answer and self.tabs.currentWidget() is self.history_page:
             self.attempt_inside(self.show_history)
 
     def show_history(self):
         self.history.clear()
         event = self.event["event"]
         count = self.status["details"]["instructions"]
-        found = Around(
-            lambda **options: self.ask_history(**options, **self.options), event, count, LIMIT
+        has_calls = self.by_call.isEnabled() and self.by_call.isChecked()
+        options = dict(self.options, invocations=True) if has_calls else self.options
+        found = Around(lambda **part: self.ask_history(**part, **options), event, count, LIMIT)
+        self.history.setRootIsDecorated(has_calls)
+        items = []
+        for number, rows in group_by_call(found.rows()) if has_calls else [(None, found.rows())]:
+            parent = self.add_call(number, rows) if has_calls else None
+            items += [self.add_observation(row, parent) for row in rows]
+            if parent:
+                parent.setExpanded(True)
+        current = max(
+            (item for item in items if item.data(0, ROLE)["event"] <= event),
+            key=lambda item: item.data(0, ROLE)["event"],
+            default=None,
         )
-        current = None
-        for row in found.rows():
-            place = self.source.places[row["place"]]
-            address = place.get("address")
-            where = location_text(int(address, 16)) if address else place["recorded_address"]
-            texts = [number_text(row["event"]), self.observed_text(row), where, place_text(row)]
-            item = add_row(self.history, texts, {"event": row["event"], "row": row}, numbers=(0,))
-            if row["event"] <= event:
-                current = item
         fit_columns(self.history)
         if current:
             self.history.setCurrentItem(current)
             hint = QtWidgets.QAbstractItemView.ScrollHint.PositionAtCenter
             self.history.scrollToItem(current, hint)
+
+    def add_observation(self, row, parent):
+        place = self.source.places[row["place"]]
+        address = place.get("address")
+        where = location_text(int(address, 16)) if address else place["recorded_address"]
+        texts = [number_text(row["event"]), self.observed_text(row), where, place_text(row)]
+        data = {"event": row["event"], "row": row}
+        return add_row(self.history, texts, data, numbers=(0,), parent=parent)
+
+    def add_call(self, number, rows):
+        """A row for all listed observations of one invocation."""
+        name = "Unknown call" if number is None else "Call %s" % number_text(number)
+        values = [self.observed_text(row) for row in rows]
+        text = values[0] if len(set(values)) == 1 else "%s … %s" % (values[0], values[-1])
+        texts = [name, text, count_text(len(rows), "observation"), ""]
+        return add_row(self.history, texts, {"event": rows[0]["event"], "row": rows[0]})
 
     def show_places(self):
         """Where the values come from, and why some of them cannot be told."""
@@ -394,7 +429,7 @@ class ValuesWindow(StateWindow):
     def show_menu(self, point):
         menu = self.make_menu()
         if menu:
-            menu.exec(self.values.viewport().mapToGlobal(point))
+            show_menu(menu, self.values.viewport().mapToGlobal(point))
 
     def make_menu(self):
         items = self.values.selectedItems()

@@ -2,8 +2,28 @@
 
 # Calls
 
-Who called whom, how each call ended, and with which arguments. There is no window for these
-questions; use a shell or a script.
+Who called whom, how each call ended, and with which arguments.
+
+## The window
+
+*Chernobog > Execution Calls* shows the calls around the event that it shares with the
+[timeline](timeline.md).
+
+| Tab | Shows |
+|---|---|
+| Callers | The invocations that were running at this event, the innermost one first, with arguments and results |
+| Tree | What each invocation called, in the order of execution. The invocations that were running at the event are bold. *Show the current event* opens the tree down to it |
+| Function | Which code called a function and what the function called, with the number of calls. Opened, a row lists the single places. *Graph* draws the calls around it, up to 150 functions |
+
+*Show recorded callers* in the *Chernobog* menu of the disassembly and the pseudocode opens
+the last tab for the function at the cursor.
+
+The column *End* is in italics for everything that is not a call with a certain return. The
+line below the tables says [why](#how-far-to-trust-it).
+
+*Use only this* limits all windows, and all questions about this recording, to the events of
+the selected invocation. The colors of the coverage, the notes in the pseudocode and the
+lists of values then belong to this one call. *Use everything* removes the limit.
 
 ## Questions
 
@@ -31,6 +51,9 @@ trace("calls", 0, address=here())["rows"]                       # callers of thi
 trace("calls", 0, at=1200, values=True)["rows"]                 # call stack with arguments
 trace("calls", 0, count=True, functions=True)["rows"]           # call graph with counts
 ```
+
+Counts join the calls of a kernel, or of another module of a machine, from all address spaces.
+Code outside of modules is counted for each address space, and `space` tells which one it is.
 
 `values` adds `arguments` and `result`, as far as the function has a type, a value is in one
 register or on the stack, and the recording has it.

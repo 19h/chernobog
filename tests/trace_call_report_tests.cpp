@@ -41,7 +41,9 @@ using Changes = std::vector<std::pair<Cell, uint64_t>>;
 class CallProgram
 {
   public:
-    explicit CallProgram(rxt::RecordingWriter &file) : lane_(file, "", 7)
+    explicit CallProgram(rxt::RecordingWriter &file) : lane_(file, "", 7) {}
+
+    void run()
     {
         Output process;
         process.varint(7);
@@ -49,10 +51,7 @@ class CallProgram
         lane_.system_event(rxt::system_code::process, std::move(process));
         load(0, program, 0x4000, true, 0x11, "/bin/first");
         load(1, library, 0x2000, false, 0x22, "/lib/second.so");
-    }
 
-    void run()
-    {
         // main
         step(program + 0x1000, {0x90}, {{rdi, 2}, {rsi, 3}, {rsp, stack}});
         call(program + 0x1001, {0xe8, 0xfa, 0, 0, 0});
@@ -84,6 +83,28 @@ class CallProgram
         step(program + 0x100f, {0x90});
         call(program + 0x1010, {0xe8, 0xeb, 4, 0, 0});
         step(program + 0x1500, {0xe9, 0xfb, 0xfb, 0xff, 0xff});
+        lane_.finish(rxt::EndReason::completed, "");
+    }
+
+    // A machine whose kernel starts two programs that are at the same address.
+    void run_machine()
+    {
+        constexpr uint64_t kernel = 0xffffffff81000000, user = 0x401000;
+        load(0, kernel, 0x4000, true, 0x11, "/bin/first");
+        for (const uint64_t root : {0x1000, 0x2000, 0x1000})
+        {
+            Output tables;
+            for (const uint64_t field : {uint64_t(1), root, uint64_t(0), uint64_t(0)})
+                tables.varint(field);
+            lane_.system_event(rxt::system_code::translation, std::move(tables));
+            step(kernel + 0x1000, {0x90}, {{rsp, stack}});
+            call(kernel + 0x1001, {0xe8, 0xfa, 0, 0, 0});
+            back(kernel + 0x1100);
+            step(kernel + 0x1006, {0xff, 0xe0}, {{rax, user}});
+            call(user, {0xe8, 0xfb, 0, 0, 0});
+            back(user + 0x100);
+            step(user + 5, {0xff, 0xe0}, {{rax, kernel + 0x1000}});
+        }
         lane_.finish(rxt::EndReason::completed, "");
     }
 
@@ -158,7 +179,7 @@ class CallProgram
     std::vector<uint64_t> returns_;
 };
 
-void write_recording(const fs::path &path)
+void write_recording(const fs::path &path, void (CallProgram::*run)() = &CallProgram::run)
 {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     rxt::Config config;
@@ -177,7 +198,8 @@ void write_recording(const fs::path &path)
         { out.write(reinterpret_cast<const char *>(bytes.data), std::streamsize(bytes.size)); },
         config);
     file.add_lane();
-    CallProgram(file).run();
+    CallProgram lane(file);
+    (lane.*run)();
     file.finish();
 }
 
@@ -375,6 +397,15 @@ void test_values(Desk &desk)
                R"("database_value":"0x12000"})",
                "a pointer");
     check_text(row.find("variadic")->json(), "true", "more arguments are possible");
+    const Value observed =
+        desk.ask("values", R"({"address":"0x11100","of":"rdi","history":true,"invocations":true})");
+    check_text(Desk::rows_of(observed, {"event", "invocation", "value"}),
+               "2 2 0x2, 6 3 0xa, 19 8 0x1", "the invocations in which something had a value");
+    check_text(desk.ask("values", R"({"address":"0x11100","of":"rdi","invocations":true})")
+                   .find("error")
+                   ->find("code")
+                   ->plain(),
+               "invalid", "invocations without a history");
 }
 
 void test_counts(Desk &desk)
@@ -409,6 +440,23 @@ void test_counts(Desk &desk)
                "calls in a part of the recording");
     check_text(desk.ask("calls", R"({"count":true,"limit":0})").find("count")->plain(), "8",
                "all calls");
+}
+
+// The kernel is the same one in both address spaces, and the programs are not.
+void test_machine(Desk &desk)
+{
+    const std::vector<const char *> places = {"count", "first",         "last",
+                                              "space", "database_site", "site"};
+    check_text(desk.rows(R"({"count":true})", places),
+               "3 1 15 - 0x11001 0xffffffff81001001, 2 4 18 0 - 0x401000, 1 11 11 1 - 0x401000",
+               "calls of a machine");
+    check_text(desk.rows(R"({"count":true,"space":1})", places),
+               "1 11 11 1 - 0x401000, 1 8 8 - 0x11001 0xffffffff81001001",
+               "calls in one address space");
+    check_text(desk.rows(R"({"count":true,"functions":true})",
+                         {"count", "sites", "space", "database_caller", "address"}),
+               "3 1 - 0x11000 0xffffffff81001100, 2 1 0 - 0x401100, 1 1 1 - 0x401100",
+               "functions of a machine");
 }
 
 void test_wrong_questions(Desk &desk)
@@ -450,6 +498,15 @@ int main(int argc, char **argv)
         test_values(desk);
         test_counts(desk);
         test_wrong_questions(desk);
+    }
+    {
+        const fs::path machine = root / "machine.rxt";
+        write_recording(machine, &CallProgram::run_machine);
+        Desk desk(root / "machine");
+        desk.ask("import", "", machine.u8string());
+        check_text(desk.ask("status", R"({"wait":60000})").find("mapping")->plain(), "verified",
+                   "the kernel is known");
+        test_machine(desk);
     }
     fs::remove_all(root);
     if (!failures)

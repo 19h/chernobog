@@ -18,6 +18,8 @@ SCOPES = (
     ("thread", "Only this thread"),
     ("before", "Until the current event"),
     ("after", "From the current event on"),
+    # `calls.scope_of` has the options for it.
+    ("invocation", "Only this call of its function"),
 )
 STATES = {
     "unknown": "Not recorded",
@@ -71,6 +73,17 @@ def filter_options(scope, event):
     if scope == "after":
         return {"events": "%d:" % event["event"]}
     return {}
+
+
+def group_by_call(rows):
+    """Observations of the same invocation together: pairs of its number and the rows.
+
+    The invocation with the earliest one comes first. The number can be missing.
+    """
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["invocation"], []).append(row)
+    return list(groups.items())
 
 
 def format_value(value, size, look):

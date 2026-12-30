@@ -253,6 +253,37 @@ def current_solver_sources(snapshot, state):
     }
 
 
+def recording_state():
+    """What tells whether texts still belong to the active recording, and why there are none."""
+    try:
+        from chernobog_trace.question import TraceError, ask
+    except ImportError:
+        return None, "the windows for recordings are not installed"
+    try:
+        status = ask("status", 0)
+    except TraceError as error:
+        return None, str(error)
+    names = ("recording", "key", "mapping", "program", "scope")
+    return {name: status[name] for name in names}, None
+
+
+def load_recorded_strings(ea):
+    """Texts that a function used in the active recording, beside those of emulated runs."""
+    state, problem = recording_state()
+    result = {"state": state, "problem": problem, "count": 0, "rows": []}
+    if state is None:
+        return result
+    from chernobog_trace.question import TraceError, ask
+    from chernobog_trace.strings import evidence_rows
+
+    try:
+        answer = ask("strings", state["recording"], function="%#x" % ea, limit=256)
+        result.update(count=answer["count"], rows=evidence_rows(answer))
+    except TraceError as error:
+        result["problem"] = str(error)
+    return result
+
+
 def load_inspection(ea):
     snapshot = api("chernobog_evidence_view", ea)
     native = api("chernobog_native_evidence", ea)
@@ -277,6 +308,7 @@ def load_inspection(ea):
     snapshot["vm"] = api("chernobog_vm_summaries", ea)
     snapshot["vm_states"] = api("chernobog_vm_transitions", ea)
     snapshot["solver"] = api("chernobog_solver_evidence", ea)
+    snapshot["recorded"] = load_recorded_strings(ea)
     return snapshot
 
 
@@ -372,6 +404,8 @@ if ida_kernwin.is_idaq():
             self.vm_state_candidates = set()
             self.vm_states_current = False
             self.queries = snapshot.get("solver") or api("chernobog_solver_evidence", ea)
+            self.recorded = snapshot.get("recorded") or load_recorded_strings(ea)
+            self.recorded_current = False
             self.site = self.run = self.allocation = None
             self.selected = {}
             self.current = False
@@ -531,8 +565,11 @@ if ida_kernwin.is_idaq():
                 self.run_filter.addItem(row["run"] + " / " + row["seed"], (row["run"], row["seed"]))
             self.run_filter.blockSignals(False)
             self.clear_filters()
-            for key in ("lifetimes", "runs", "claims", "read_streams", "use_strings"):
+            for key in ("lifetimes", "runs", "claims", "read_streams"):
                 self.populate(key, self.snapshot.get(key, []))
+            self.populate(
+                "use_strings", self.snapshot.get("use_strings", []) + self.recorded["rows"]
+            )
             self.populate("native", self.native.get("records", []))
             self.populate("conditions", self.conditions.get("records", []))
             self.populate("solver", self.queries.get("records", []))
@@ -685,6 +722,8 @@ if ida_kernwin.is_idaq():
             )
 
         def record_current(self, row):
+            if row.get("kind") == "recorded-string":
+                return self.recorded_current
             if "decision" in row and "site_bytes" in row:
                 return row["site"] in self.condition_sources
             if "vm_state" in row:
@@ -990,6 +1029,8 @@ if ida_kernwin.is_idaq():
                 )
             except (RuntimeError, ValueError):
                 self.native_current = set()
+            state = recording_state()[0]
+            self.recorded_current = state is not None and state == self.recorded["state"]
             self.condition_sources = matching_condition_sources(self.conditions)
             try:
                 self.solver_sources_current = current_solver_sources(
@@ -1106,6 +1147,15 @@ if ida_kernwin.is_idaq():
                 + ")"
                 + " | transition queries "
                 + str(self.vm_states.get("transition_queries", 0))
+                + " | recorded strings "
+                + (
+                    "unavailable: " + self.recorded["problem"]
+                    if self.recorded["problem"]
+                    else str(len(self.recorded["rows"]))
+                    + "/"
+                    + str(self.recorded["count"])
+                    + ("" if self.recorded_current else " (historical)")
+                )
                 + " | omitted "
                 + json.dumps(self.snapshot.get("omitted", {}))
                 + " | static capture truncated: "
@@ -1143,6 +1193,7 @@ if ida_kernwin.is_idaq():
                 self.queries = snapshot["solver"]
                 self.vm = snapshot["vm"]
                 self.vm_states = snapshot["vm_states"]
+                self.recorded = snapshot["recorded"]
                 self.rebuild()
                 self.poll()
             except (RuntimeError, ValueError):
@@ -2137,6 +2188,7 @@ class EvidenceAction(ida_kernwin.action_handler_t):
                 and not snapshot["conditions"].get("records")
                 and not snapshot["solver"].get("records")
                 and not snapshot["vm"].get("records")
+                and not snapshot["recorded"]["rows"]
             ):
                 ida_kernwin.msg("[chernobog] No captured evidence for this function.\n")
                 return 0

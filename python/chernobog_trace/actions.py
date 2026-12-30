@@ -4,6 +4,7 @@ import json
 import os
 
 import ida_bytes
+import ida_funcs
 import ida_hexrays
 import ida_idaapi
 import ida_kernwin
@@ -19,6 +20,7 @@ CAPABILITIES = {
     "registers": "registers",
     "reads": "reads of memory",
     "writes": "writes to memory",
+    "transitions": "order of the instructions of a thread",
 }
 
 
@@ -154,6 +156,27 @@ class CodeActions:
             return
         self.choose_nearest(spot.address)
         self.windows.show_memory(spot.register or "")
+
+    def show_callers(self, spot):
+        self.require("transitions")
+        function = ida_funcs.get_func(spot.address)
+        self.windows.show_callers(function.start_ea if function else spot.address)
+
+    def show_strings(self, spot):
+        """The texts that data had, or those that a function used."""
+        self.require("reads", "writes")
+        if spot.data is not None:
+            size = ida_bytes.get_item_size(spot.data)
+            place = "%#x:%#x" % (spot.data, spot.data + max(size, 1))
+            title = location_text(spot.data) or "%#x" % spot.data
+            self.windows.show_strings(title, {"memory": place})
+            return
+        self.require("transitions")
+        function = ida_funcs.get_func(spot.address)
+        if not function:
+            raise TraceError("unmapped", "there is no function here")
+        start = function.start_ea
+        self.windows.show_strings(location_text(start), {"function": "%#x" % start})
 
     def go_to_first(self, spot):
         self.go_to_end(spot, {"from": 0})

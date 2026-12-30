@@ -21,6 +21,7 @@ from .widgets import (
     make_button,
     make_label,
     make_table,
+    show_menu,
 )
 
 TITLE = "Execution Coverage"
@@ -321,7 +322,7 @@ class CoverageWindow(TraceWindow):
         action = menu.addAction("Show recorded executions")
         action.setEnabled(bool(row["addresses"] or row["different"]))
         action.triggered.connect(lambda _checked=False: self.show_events(row))
-        menu.exec(point)
+        show_menu(menu, point)
 
     def show_events(self, row):
         """Opens the timeline with a recording that has the function."""

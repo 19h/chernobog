@@ -16,6 +16,8 @@ TIMELINE_ACTION = "chernobog:timeline"
 REGISTERS_ACTION = "chernobog:registers"
 MEMORY_ACTION = "chernobog:memory"
 VALUES_ACTION = "chernobog:values"
+CALLS_ACTION = "chernobog:calls"
+STRINGS_ACTION = "chernobog:strings"
 COVERAGE_ACTION = "chernobog:coverage"
 COLORS_ACTION = "chernobog:coverage_colors"
 # Windows, and what is done for all of them, with their titles and hints.
@@ -51,6 +53,18 @@ WINDOWS = (
         "Which values registers, memory and variables had",
     ),
     (
+        CALLS_ACTION,
+        "open_calls",
+        "Execution Calls",
+        "What called what in the recording, with arguments and results",
+    ),
+    (
+        STRINGS_ACTION,
+        "open_strings",
+        "Runtime Strings",
+        "The texts in memory that the recorded program used",
+    ),
+    (
         COVERAGE_ACTION,
         "open_coverage",
         "Execution Coverage",
@@ -68,6 +82,8 @@ VALUES_HERE_ACTION = "chernobog:values_here"
 TARGETS_HERE_ACTION = "chernobog:targets_here"
 REGISTERS_HERE_ACTION = "chernobog:registers_here"
 MEMORY_HERE_ACTION = "chernobog:memory_here"
+CALLERS_HERE_ACTION = "chernobog:callers_here"
+STRINGS_HERE_ACTION = "chernobog:strings_here"
 FIRST_ACTION = "chernobog:first_here"
 LAST_ACTION = "chernobog:last_here"
 BOOKMARK_ACTION = "chernobog:bookmark"
@@ -103,6 +119,18 @@ HERE = (
         "show_memory",
         "Show recorded memory",
         "What this data had, or what this instruction uses when it runs next",
+    ),
+    (
+        CALLERS_HERE_ACTION,
+        "show_callers",
+        "Show recorded callers",
+        "Who called this function, what it called, and how often",
+    ),
+    (
+        STRINGS_HERE_ACTION,
+        "show_strings",
+        "Show runtime strings",
+        "The texts that this function used, or those that this data had",
     ),
     (FIRST_ACTION, "go_to_first", "Go to the first execution", "The first event at this address"),
     (LAST_ACTION, "go_to_last", "Go to the last execution", "The last event at this address"),
@@ -184,6 +212,9 @@ class TraceModule(ida_idaapi.plugmod_t):
         self.registers = None
         self.memory = None
         self.values = None
+        self.calls = None
+        self.strings = None
+        self.graph = None
         self.coverage = None
         self.notes = None
         self.actions = []
@@ -264,10 +295,16 @@ class TraceModule(ida_idaapi.plugmod_t):
 
     def open_state(self, window):
         """Shows a window about the current event beside the code."""
-        from chernobog_trace import memory_view, register_view, values_view
+        from chernobog_trace import (
+            calls_view,
+            memory_view,
+            register_view,
+            strings_view,
+            values_view,
+        )
 
-        titles = [module.TITLE for module in (register_view, memory_view, values_view)]
-        window.open_near_code(window.title, titles, is_below=False)
+        modules = (register_view, memory_view, values_view, calls_view, strings_view)
+        window.open_near_code(window.title, [module.TITLE for module in modules], is_below=False)
         return window
 
     def open_registers(self):
@@ -307,6 +344,38 @@ class TraceModule(ida_idaapi.plugmod_t):
     def show_variable(self, address, name):
         """Shows the values of a variable of the function with this address."""
         self.open_values().show_variable(address, name)
+
+    def open_calls(self):
+        from chernobog_trace.calls_view import CallsWindow
+
+        if self.calls is None or self.calls.is_closed:
+            self.calls = CallsWindow(self.find_hub(), weakref.proxy(self))
+        return self.open_state(self.calls)
+
+    def show_callers(self, address):
+        """Shows who called the function with this address, and what it called."""
+        self.open_calls().show_function(address)
+
+    def show_call_graph(self, address):
+        """Shows the recorded calls around a function as a graph."""
+        from chernobog_trace.call_graph import CallGraphWindow
+
+        window = self.open_calls()
+        graph = window.attempt(lambda: CallGraphWindow(window.number, address))
+        if graph and graph.show():
+            # IDA does not keep it.
+            self.graph = graph
+
+    def open_strings(self):
+        from chernobog_trace.strings_view import StringsWindow
+
+        if self.strings is None or self.strings.is_closed:
+            self.strings = StringsWindow(self.find_hub(), weakref.proxy(self))
+        return self.open_state(self.strings)
+
+    def show_strings(self, title, options):
+        """Shows only the texts that some options let through."""
+        self.open_strings().show_only(title, options)
 
     def switch_colors(self):
         from chernobog_trace import TraceError, coverage_look
@@ -360,9 +429,11 @@ class TraceModule(ida_idaapi.plugmod_t):
     def __del__(self):
         self.menus.unhook()
         windows = (self.coverage, self.timeline, self.registers, self.memory, self.values)
-        for window in (*windows, self.manager):
+        for window in (*windows, self.calls, self.strings, self.manager):
             if window is not None and not window.is_closed:
                 window.Close(ida_kernwin.PluginForm.WCLS_SAVE)
+        if self.graph is not None:
+            self.graph.Close()
         for name in self.actions:
             ida_kernwin.unregister_action(name)
         if self.actions:

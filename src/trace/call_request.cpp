@@ -214,11 +214,12 @@ struct CallNode
 {
     // Where the function starts, or the address itself when it is in none.
     std::optional<uint64_t> database;
-    // Otherwise the file, or nothing with a plain address.
+    // Otherwise the file, or nothing with an address in one address space.
     std::string path;
     std::optional<uint64_t> address;
+    std::optional<uint32_t> space;
 
-    auto key() const { return std::tie(database, path, address); }
+    auto key() const { return std::tie(database, path, address, space); }
     bool operator<(const CallNode &other) const { return key() < other.key(); }
 };
 
@@ -280,7 +281,7 @@ class CallGrouper
     Table describe(const std::vector<FunctionCalls> &groups, uint64_t from, size_t limit) const
     {
         Table table;
-        table.columns = {"count", "sites", "indirect", "first", "last"};
+        table.columns = {"count", "sites", "indirect", "first", "last", "space"};
         for (const std::string name : {"caller", "address", "reached"})
         {
             const std::string prefix = name == "address" ? "" : name + "_";
@@ -299,6 +300,11 @@ class CallGrouper
             row.set("indirect", Value::number(calls.indirect));
             row.set("first", Value::number(calls.first));
             row.set("last", Value::number(calls.last));
+            std::optional<uint32_t> space;
+            for (const CallNode *node : {&calls.caller, &calls.target, &calls.reached})
+                if (node->space)
+                    space = node->space;
+            row.set("space", describe_number(space));
             if (edge.origin)
                 places_.set(row, "caller", edge.first, edge.space, edge.origin);
             else
@@ -344,6 +350,8 @@ class CallGrouper
             node.path = module.path;
             *node.address -= module.base;
         }
+        else
+            node.space = edge.space;
         return node;
     }
 

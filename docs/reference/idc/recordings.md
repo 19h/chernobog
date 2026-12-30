@@ -79,7 +79,7 @@ have changed.
 | `chernobog_trace_coverage(recording, options)` | Filters, `from`, `limit`, `count`. `ranges`; `first`; `recorded`; `functions`, with `unobserved`. Several recordings: `recordings` or `all_recordings`, `without`, `shared`, and `0` as the recording |
 | `chernobog_trace_registers(recording, options)` | `event`, `parts` |
 | `chernobog_trace_memory(recording, options)` | `event`, and `address`, `recorded_address` or `physical_address`. `size`, `moment` (`"before"` or `"after"`), `pointers` (4 or 8). Or `uses` with `from` or `before`, and `limit` |
-| `chernobog_trace_values(recording, options)` | `address` or `recorded_address`, and `of`; or `places`, a list of such pairs. Filters, `from`, `limit`. `history` |
+| `chernobog_trace_values(recording, options)` | `address` or `recorded_address`, and `of`; or `places`, a list of such pairs. Filters, `from`, `limit`. `history`, with `invocations` |
 | `chernobog_trace_calls(recording, options)` | `at`, `by`, `address`, `recorded_address`, `program` or `module`; or `count`, with `functions`, `site`, `recorded_site`, `site_program`, `site_module`. `values`, `from`, `limit` |
 | `chernobog_trace_strings(recording, options)` | Filters, or `within` (an invocation) or `function`. `text`, `memory` or `recorded_memory`, `encoding`, `least`, `complete`, `lifetime`, `compare`. `from`, `limit` |
 

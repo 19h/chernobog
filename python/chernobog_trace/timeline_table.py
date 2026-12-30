@@ -10,6 +10,7 @@ from .places import (
     location_text,
 )
 from .texts import file_name, happening_text, number_text, observation_text
+from .widgets import show_menu
 
 Qt = QtCore.Qt
 EVENT, PROCESS, CONTEXT, WINDOW, ADDRESS, LOCATION, INSTRUCTION, OBSERVATION = range(8)
@@ -239,7 +240,7 @@ class TimelineTable(QtWidgets.QAbstractScrollArea):
             action.toggled.connect(
                 lambda is_shown, column=column: self.show_column(column, is_shown)
             )
-        menu.exec(self.header.mapToGlobal(point))
+        show_menu(menu, self.header.mapToGlobal(point))
 
     def show_column(self, column, is_shown):
         self.header.setSectionHidden(column, not is_shown)
