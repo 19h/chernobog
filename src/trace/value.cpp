@@ -1,5 +1,6 @@
 #include "value.hpp"
 #include "sha256.hpp"
+#include <optional>
 
 namespace chernobog::trace
 {
@@ -9,10 +10,20 @@ constexpr char digits[] = "0123456789abcdef";
 
 void append_quoted(const std::string &text, std::string &out)
 {
+    // Messages of the system can have another encoding, which JSON does not
+    // allow.
+    std::optional<bool> is_valid;
     out += '"';
     for (const char character : text)
     {
         const uint8_t code = uint8_t(character);
+        if (code >= 0x80)
+        {
+            if (!is_valid)
+                is_valid = is_utf8({text.data(), text.size()});
+            out += *is_valid ? character : '?';
+            continue;
+        }
         if (character == '"' || character == '\\')
             out += '\\';
         if (code < 0x20)

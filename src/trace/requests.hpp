@@ -59,4 +59,6 @@ using Runner = std::function<void(const std::function<void(Progress *)> &work)>;
 // session, except for the work of `run`. Meanwhile others can ask.
 std::string answer(Session &session, DatabaseReader &database, const Question &question,
                    const Runner &run);
+// An answer with only an error.
+std::string refuse(const std::string &code, const std::string &message);
 } // namespace chernobog::trace

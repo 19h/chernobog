@@ -1,0 +1,211 @@
+"""Check a recording against the program that it was made from, through IDC.
+
+The input of IDA is a program that ran in the recording that CHERNOBOG_TRACE_PROBE
+names, either as the main program or as a library:
+
+    rax-user --record run.rxt PROGRAM ARGUMENTS
+    tests/run_ida_smoke.py --set CHERNOBOG_TRACE_PROBE=run.rxt PROGRAM tests/ida_trace_probe.py
+"""
+
+import hashlib
+import json
+import os
+import sys
+import traceback
+
+import ida_auto
+import ida_bytes
+import ida_expr
+import ida_ida
+import ida_idaapi
+import ida_loader
+import ida_nalt
+import ida_pro
+import ida_segment
+
+sys.dont_write_bytecode = True
+
+
+def require(condition, message):
+    if not condition:
+        raise AssertionError(message)
+
+
+def evaluate(expression):
+    result = ida_expr.idc_value_t()
+    error = ida_expr.eval_idc_expr(result, ida_idaapi.BADADDR, expression)
+    require(not error, "%s: %s" % (expression, error))
+    return result.c_str() if result.vtype == ida_expr.VT_STR else result.num
+
+
+def ask(name, /, *arguments, **options):
+    """The answer to a question, with its options as keywords."""
+    texts = [json.dumps(argument) for argument in arguments]
+    if options:
+        texts.append(json.dumps(json.dumps(options)))
+    return json.loads(evaluate("chernobog_trace_%s(%s)" % (name, ", ".join(texts))))
+
+
+def answer(name, /, *arguments, **options):
+    result = ask(name, *arguments, **options)
+    require("error" not in result, "%s: %s" % (name, result.get("error")))
+    require(result["schema"] == 1, "unknown schema")
+    return result
+
+
+def error_of(name, /, *arguments, **options):
+    return ask(name, *arguments, **options).get("error", {}).get("code")
+
+
+def all_rows(name, recording, start, **options):
+    """The rows of all pages."""
+    rows = []
+    while start is not None:
+        page = answer(name, recording, **{"from": start}, **options)
+        rows += page["rows"]
+        start = page["next"]
+    return rows
+
+
+def database_digest():
+    digest = hashlib.sha256()
+    for number in range(ida_segment.get_segm_qty()):
+        segment = ida_segment.getnseg(number)
+        contents = ida_bytes.get_bytes_and_mask(segment.start_ea, segment.size())
+        digest.update(contents[0] + contents[1] if contents else b"?")
+    return digest.hexdigest()
+
+
+def check_coverage(recording):
+    """Compare the coverage with the bytes of the database, without the plugin."""
+    base = ida_nalt.get_imagebase()
+    rows = all_rows("coverage", recording, 0, limit=1000)
+    require(rows, "the program did not run")
+    codes = {}
+    for row in rows:
+        codes[row["code"]] = codes.get(row["code"], 0) + 1
+        require(int(row["address"], 16) >= base, "an address before the program")
+        require(row["matching"] <= row["executions"], "more matches than executions")
+    counts = answer("coverage", recording, count=True)["coverage"]
+    require(counts["addresses"] == len(rows), "the number of addresses")
+    require(counts["executions"] == sum(row["executions"] for row in rows), "executions")
+    require(
+        {name: count for name, count in counts["code"].items() if count} == codes,
+        "the counts of the code",
+    )
+    # A few of them with their events.
+    for row in rows[:: max(1, len(rows) // 40)]:
+        event = answer("events", recording, address=row["address"], limit=1)["rows"][0]
+        require(event["database_address"] == row["address"], "the address of an event")
+        count = answer("events", recording, address=row["address"], count=True)["count"]
+        require(count == row["executions"], "the executions of %s" % row["address"])
+        recorded = bytes.fromhex(event["bytes"])
+        is_same = ida_bytes.get_bytes(int(row["address"], 16), len(recorded)) == recorded
+        require(is_same == (event["code"] == "same"), "the code at %s" % row["address"])
+    return rows, counts
+
+
+def choose_everything(recording):
+    """When several processes ran the program, each of them can be chosen alone."""
+    status = answer("status", recording)
+    if status["mapping"] != "ambiguous":
+        return 1
+    require(error_of("coverage", recording) == "ambiguous", "a question without a choice")
+    require(error_of("events", recording, program=True) == "ambiguous", "events without a choice")
+    spaces = [row["space"] for row in status["program"]["spaces"]]
+    total = 0
+    for space in spaces:
+        chosen = answer("select", recording, spaces=[space])
+        require(chosen["mapping"] == "verified", "one process was chosen")
+        total += answer("coverage", recording, count=True)["coverage"]["executions"]
+    answer("select", recording, all_spaces=True)
+    everything = answer("coverage", recording, count=True)["coverage"]["executions"]
+    require(total == everything, "the processes together")
+    return len(spaces)
+
+
+def main():
+    path = os.environ["CHERNOBOG_TRACE_PROBE"]
+    place = os.path.join(os.path.dirname(os.environ["IDAUSR"].rstrip("/\\")), "trace-probe")
+    os.environ["CHERNOBOG_TRACE_CACHE"] = os.path.join(place, "cache")
+    os.environ["CHERNOBOG_TRACE_WORKSPACE"] = os.path.join(place, "traces.sqlite")
+    ida_auto.auto_wait()
+    require(ida_loader.load_plugin(os.environ["CHERNOBOG_PLUGIN_PATH"]), "no plugin")
+    before = database_digest()
+
+    require(answer("list")["rows"] == [], "a new database has recordings")
+    require(error_of("events", 0) == "no-recording", "events of nothing")
+    require(error_of("status", 7) == "no-recording", "status of nothing")
+    require(error_of("import", os.path.join(place, "missing.rxt"), nonsense=1) == "invalid", "options")
+    missing = answer("import", os.path.join(place, "missing.rxt"), temporary=True)["recording"]
+    require(answer("status", missing, wait=60000)["status"] == "failed", "a missing file")
+    answer("detach", missing)
+
+    recording = answer("import", path)["recording"]
+    status = answer("status", recording, wait=60000)
+    require(status["status"] in ("ready", "partial"), "not loaded: %s" % status["failure"])
+    require(not status["warnings"], "warnings: %s" % status["warnings"])
+    require(status["program"]["match"] in ("digest", "identity"), "the program was not recognized")
+    processes = choose_everything(recording)
+    require(answer("status", recording)["mapping"] == "verified", "the mapping")
+    rows, counts = check_coverage(recording)
+
+    # The program moves.
+    delta = 0x20000000
+    require(not ida_segment.rebase_program(delta, ida_segment.MSF_FIXONCE), "cannot rebase")
+    moved = answer("status", recording, wait=60000)
+    require(moved["mapping"] == "verified", "the mapping of the moved program")
+    moved_rows, moved_counts = check_coverage(recording)
+    require(
+        [int(row["address"], 16) - delta for row in moved_rows]
+        == [int(row["address"], 16) for row in rows],
+        "the addresses of the moved program",
+    )
+    require(moved_counts == counts, "the coverage of the moved program")
+    require(not ida_segment.rebase_program(-delta, ida_segment.MSF_FIXONCE), "cannot move back")
+    answer("status", recording, wait=60000)
+
+    # Somebody patches the database.
+    same = next(row for row in rows if row["code"] == "same")
+    address = int(same["address"], 16)
+    original = ida_bytes.get_byte(address)
+    ida_bytes.patch_byte(address, original ^ 0xFF)
+    patched = answer("coverage", recording, limit=1, **{"from": same["address"]})["rows"][0]
+    require(patched["code"] == "different" and not patched["matching"], "patched code")
+    event = answer("events", recording, address=address, limit=1)["rows"][0]
+    require(
+        event["code"] == "different" and event["database_bytes"][:2] == "%02x" % (original ^ 0xFF),
+        "both versions of patched code",
+    )
+    ida_bytes.revert_byte(address)
+
+    answer("describe", recording, name="Probe", tags=["a", "b"], notes='"quoted"\nand more')
+    listed = answer("list")["rows"]
+    require(
+        len(listed) == 1 and listed[0]["name"] == "Probe" and listed[0]["active"],
+        "the list: %s" % listed,
+    )
+    require(answer("list")["problem"] is None, "the workspace")
+    answer("detach", recording)
+    require(answer("list")["rows"] == [], "a detached recording")
+    require(database_digest() == before, "the database was changed")
+    print(
+        "[chernobog][trace] PASS %s: %d processes, %d addresses, %d executions, code %s"
+        % (
+            ida_nalt.get_root_filename(),
+            processes,
+            counts["addresses"],
+            counts["executions"],
+            counts["code"],
+        )
+    )
+
+
+code = 1
+try:
+    main()
+    code = 0
+except BaseException:  # noqa: BLE001 - the log must show every failure
+    traceback.print_exc()
+    print("[chernobog][trace] FAIL")
+ida_pro.qexit(code)

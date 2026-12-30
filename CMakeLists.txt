@@ -437,7 +437,10 @@ ida_add_plugin(
     src/plugin/deobf_plugin.cpp
     src/plugin/component_registry.cpp
     src/plugin/idc_api.cpp
+    src/plugin/idc_trace_api.cpp
     src/plugin/runtime_settings.cpp
+    src/trace/ida/database.cpp
+    src/trace/ida/desk.cpp
     src/ida_analysis/forwarder_inline.cpp
     src/ida_analysis/analysis_config.cpp
     src/ida_analysis/native_classifier.cpp
@@ -582,8 +585,13 @@ target_link_libraries(
     PUBLIC chernobog_mba_smt_core)
 target_compile_features(chernobog_mba_sdk PRIVATE cxx_std_17)
 
-target_link_libraries(chernobog PRIVATE chernobog_mba_sdk libz3 chernobog::rax
-                                        ${_chernobog_thread_libraries} chernobog_mba_smt_core)
+# The reader of execution recordings, with its command line. It needs neither IDA nor rax.
+include(CTest)
+add_subdirectory(src/trace)
+
+target_link_libraries(
+    chernobog PRIVATE chernobog_mba_sdk libz3 chernobog::rax ${_chernobog_thread_libraries}
+                      chernobog_mba_smt_core chernobog::trace)
 
 # IDA's Python companion provides the linked evidence inspection workspace.
 set_property(
@@ -630,11 +638,6 @@ endif()
 
 # Portable core regression tests do not require an IDA runtime. They exercise bitvector semantics
 # and the alignment-sensitive hashing utilities used by the AST matcher.
-include(CTest)
-
-# The reader of execution recordings. It needs neither IDA nor rax.
-add_subdirectory(src/trace)
-
 if(BUILD_TESTING)
     add_executable(chernobog_arm64e_tests tests/arm64e_tests.cpp)
     target_include_directories(chernobog_arm64e_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

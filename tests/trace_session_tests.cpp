@@ -57,6 +57,7 @@ void test_json()
     same(R"("a\"\\\/\b\f\n\r\t")", R"("a\"\\/\u0008\u000c\u000a\u000d\u0009")");
     same(R"("\u0041\u00e9\u20AC\uD83D\ude00")", "\"A\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\"");
     same("\"\xc3\xa9\"", "\"\xc3\xa9\"");
+    check_text(Value::text("a\xe9\\").json(), R"("a?\\")", "text in another encoding");
 
     for (const std::string &wrong : {std::string(),
                                      std::string(" "),
@@ -447,7 +448,7 @@ void test_answers(const std::string &folder, const Place &place)
     desk.wait(second);
     const Value failed = desk.wait(third);
     check_text(get(failed, {"status"}), "\"failed\"", "a file that is not a recording");
-    check(get(failed, {"error"}).size() > 6, "why it failed");
+    check(get(failed, {"failure"}).size() > 6, "why it failed");
     check_text(error_of(desk.ask("events", third)), "\"failed\"", "events of a failure");
     check_text(rows(desk.ask("list"), {"recording", "name", "mode", "architecture", "instructions",
                                        "status", "mapping", "active"}),
@@ -503,6 +504,13 @@ void test_restoring(const std::string &folder, const Place &place)
                    "a choice belongs to one database");
         check_text(get(another.ask("status"), {"labels", "name"}), "\"Kept\"",
                    "a name belongs to the recording");
+        // It is saved under another name, and what was attached goes along.
+        another.session.set_database("/renamed.i64");
+        another.ask("select", same, R"({"spaces":[2]})");
+        check_text(get(Desk(place, "/renamed.i64").wait(1), {"choice"}), R"({"spaces":[2]})",
+                   "a database with a new name");
+        check_text(get(Desk(place, "/another.i64").wait(1), {"choice"}), "{}",
+                   "the database with the old name");
         another.ask("detach", same);
         check_text(get(desk.ask("status", kept), {"mapping"}), "\"verified\"",
                    "nothing changes for the first one");
@@ -565,7 +573,7 @@ void test_restoring(const std::string &folder, const Place &place)
         fs::copy_file(place.root / "moved.rxt", place.root / "copy.rxt");
         const uint64_t copy = desk.attach(place.root / "copy.rxt");
         const Value twin = desk.wait(copy);
-        check_text(get(twin, {"status"}) + get(twin, {"error"}),
+        check_text(get(twin, {"status"}) + get(twin, {"failure"}),
                    "\"failed\"\"this recording is attached already, as number " +
                        std::to_string(moved) + "\"",
                    "a second copy");

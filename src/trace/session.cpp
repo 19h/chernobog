@@ -263,7 +263,7 @@ const char *name_of(Attachment::State state)
 Session::Session(std::string database, DatabaseImage program, Places places)
     : database_(std::move(database)), program_(std::move(program)), places_(std::move(places))
 {
-    if (places_.workspace && !database_.empty())
+    if (places_.workspace)
         workspace_.emplace(*places_.workspace);
     restore();
 }
@@ -278,7 +278,7 @@ Session::~Session()
 
 void Session::restore()
 {
-    if (!workspace_)
+    if (!workspace_ || database_.empty())
         return;
     std::vector<Workspace::Attachment> known;
     try
@@ -315,7 +315,7 @@ void Session::restore()
 
 void Session::save()
 {
-    if (!workspace_)
+    if (!workspace_ || database_.empty())
         return;
     std::vector<Workspace::Attachment> entries;
     for (const std::unique_ptr<Attachment> &attachment : attachments_)
@@ -377,6 +377,14 @@ void Session::abandon(std::shared_ptr<LoadJob> job)
 {
     job->cancel();
     abandoned_.push_back(std::move(job));
+}
+
+void Session::set_database(const std::string &database)
+{
+    if (database == database_)
+        return;
+    database_ = database;
+    save();
 }
 
 void Session::set_program(DatabaseImage program)

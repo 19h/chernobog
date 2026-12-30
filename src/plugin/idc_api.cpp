@@ -24,6 +24,7 @@
 #include "../common/warn_on.h"
 
 #include "component_registry.h"
+#include "idc_entry.h"
 #include "runtime_settings.h"
 #include "../deobf/deobf_main.h"
 #include "../deobf/analysis/arch_utils.h"
@@ -43,6 +44,7 @@
 #include "../hybrid/session.hpp"
 #include "../hybrid/z3_bridge.hpp"
 #include "../hybrid/solver_inspection.hpp"
+#include "../trace/ida/desk.hpp"
 #include "../vm/ida_regions.hpp"
 #include "../vm/warbird/ida.hpp"
 #include "../vm/ida_native_trace.hpp"
@@ -2078,15 +2080,6 @@ const char args_ea_long_str_str[] = {VT_LONG, VT_LONG, VT_STR, VT_STR, 0};
 const char args_ea_str_str[] = {VT_LONG, VT_STR, VT_STR, 0};
 const char args_ea_ea_long[] = {VT_LONG, VT_LONG, VT_LONG, 0};
 
-struct idc_entry_t
-{
-    const char *name;
-    idc_func_t *handler;
-    const char *args;
-    const char *signature;
-    const char *summary;
-};
-
 const idc_entry_t idc_entries[] = {
     // Introspection and lifecycle
     {"chernobog_help", idc_help, args_none, "chernobog_help()", "This table as text"},
@@ -2313,14 +2306,24 @@ const idc_entry_t idc_entries[] = {
      "Reset per-rule hit counters"},
 };
 
+template <typename Visit> void for_each_entry(Visit visit)
+{
+    for (const idc_entry_t &entry : idc_entries)
+        visit(entry);
+    for (size_t at = 0; at < trace_entry_count; ++at)
+        visit(trace_entries[at]);
+}
+
 error_t idaapi idc_help(idc_value_t *, idc_value_t *r)
 {
     qstring text("Chernobog IDC functions:\n");
-    for (const idc_entry_t &entry : idc_entries)
-        text.cat_sprnt("  %-50s %s\n", entry.signature, entry.summary);
+    for_each_entry([&](const idc_entry_t &entry)
+                   { text.cat_sprnt("  %-50s %s\n", entry.signature, entry.summary); });
     text.append("\nAddress arguments accept any address inside a function. Numeric\n"
                 "entry points return 0 or -1 on failure and string entry points\n"
-                "return \"\"; object results carry an 'ok' or 'available' attribute.\n");
+                "return \"\"; object results carry an 'ok' or 'available' attribute.\n"
+                "Functions for traces return JSON, with an 'error' on failure, and\n"
+                "their options are JSON objects that can be left out.\n");
     r->set_string(text);
     return eOk;
 }
@@ -2333,28 +2336,29 @@ void register_functions()
 {
     if (registered_functions != 0)
         return;
-    for (const idc_entry_t &entry : idc_entries)
-    {
-        ext_idcfunc_t descriptor;
-        descriptor.name = entry.name;
-        descriptor.fptr = entry.handler;
-        descriptor.args = entry.args;
-        descriptor.defvals = nullptr;
-        descriptor.ndefvals = 0;
-        descriptor.flags = EXTFUN_BASE;
-        if (add_idc_func(descriptor))
-            ++registered_functions;
-        else
-            msg("[chernobog][idc] Could not register %s\n", entry.name);
-    }
+    static const idc_value_t no_text("");
+    for_each_entry(
+        [](const idc_entry_t &entry)
+        {
+            ext_idcfunc_t descriptor;
+            descriptor.name = entry.name;
+            descriptor.fptr = entry.handler;
+            descriptor.args = entry.args;
+            descriptor.defvals = entry.has_optional_text ? &no_text : nullptr;
+            descriptor.ndefvals = entry.has_optional_text ? 1 : 0;
+            descriptor.flags = EXTFUN_BASE;
+            if (add_idc_func(descriptor))
+                ++registered_functions;
+            else
+                msg("[chernobog][idc] Could not register %s\n", entry.name);
+        });
 }
 
 void unregister_functions()
 {
     if (registered_functions == 0)
         return;
-    for (const idc_entry_t &entry : idc_entries)
-        del_idc_func(entry.name);
+    for_each_entry([](const idc_entry_t &entry) { del_idc_func(entry.name); });
     registered_functions = 0;
 }
 
@@ -2427,7 +2431,7 @@ bool install(Host *host)
     register_functions();
     // A partial table would leave scripts calling undefined functions, so
     // report failure and keep whatever did register for diagnosis.
-    if (registered_functions != qnumber(idc_entries))
+    if (registered_functions != qnumber(idc_entries) + trace_entry_count)
         return false;
     const auto previous = hosts().find(host->database_context());
     if (previous == hosts().end() || previous->second != host)
@@ -2449,6 +2453,7 @@ void uninstall(Host *host)
     {
         hybrid::solver_inspection_remove(host->database_context());
         warbird::uninstall(host->database_context());
+        trace::ida::close(host->database_context());
         hosts().erase(found);
     }
     if (hosts().empty())

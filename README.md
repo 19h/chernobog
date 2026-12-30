@@ -206,12 +206,12 @@ Applied after microcode optimization for additional cleanup:
 - **String Decryption** - Decrypts strings visible only at Ctree maturity
 
 ### Scripting
-- **IDC Orchestration** - 85 `chernobog_*` functions registered in IDA's IDC
+- **IDC Orchestration** - 100 `chernobog_*` functions registered in IDA's IDC
   interpreter cover the whole plugin: introspection, runtime options,
   analysis-only detection, per-function and database-wide deobfuscation,
   pseudocode extraction, the native pre-lifting passes, bounded rax
   exploration with its evidence accessors, WARBIRD diagnostics, semantic MBA
-  analysis, and the MBA rule registry. See
+  analysis, the MBA rule registry, and execution recordings. See
   [IDC Orchestration](#idc-orchestration).
 
 ## Requirements
@@ -436,7 +436,8 @@ without applying any deobfuscation.
 
 `chernobog-trace` reads what rax has recorded while it ran a program or a whole
 machine (`rax-user --record run.rxt program`, `rax --record boot.rxt ...`). It
-needs neither IDA nor rax. The plugin does not use recordings yet.
+needs neither IDA nor rax. The plugin answers
+[the same questions for a database](#attach-recordings-to-a-database).
 
 ```bash
 cmake -S src/trace -B build-trace && cmake --build build-trace --config Release
@@ -513,6 +514,73 @@ No older trace says that one line directly follows the one before it, or whether
 its end is the end of the program. Converted recordings therefore never claim
 either. The flags in `rax --trace` can be older than their instruction. Lines and
 records that are not understood are counted, reported and marked as gaps.
+
+### Attach Recordings to a Database
+
+The plugin finds the program of the current database in a recording, and then
+speaks of it with the addresses of the database, wherever the program was loaded
+and wherever the database has been moved to:
+
+```python
+import ida_expr, ida_idaapi, json
+
+def trace(name, *arguments, **options):
+    texts = [json.dumps(argument) for argument in arguments]
+    if options:
+        texts.append(json.dumps(json.dumps(options)))
+    value = ida_expr.idc_value_t()
+    error = ida_expr.eval_idc_expr(
+        value, ida_idaapi.BADADDR, "chernobog_trace_%s(%s)" % (name, ", ".join(texts)))
+    if error:
+        raise RuntimeError(error)
+    return json.loads(value.c_str())
+
+number = trace("import", "/path/to/run.rxt")["recording"]   # loads in the background
+print(trace("status", number, wait=60000)["mapping"])       # verified
+trace("events", 0, address=here(), limit=10)["rows"]        # 0 is the active recording
+trace("events", 0, address=here(), count=True)["count"]
+trace("coverage", 0)["rows"]                                # executed addresses
+trace("coverage", 0, ranges=True)["rows"]
+```
+
+All functions return JSON. An answer has either `error`, with a `code` and a
+`message`, or `status` and `mapping` before its other members. Numbers in options
+can also be text such as `"0x401200"`. Unknown options are errors.
+
+| `mapping` | Meaning | Questions about the program |
+|---|---|---|
+| `verified` | A module has the digest of the input file, or its build ID, UUID or PDB ID | Answered |
+| `manual` | You chose the module or its address with `chernobog_trace_select()` | Answered |
+| `ambiguous` | Several processes or address spaces ran the program | Choose `spaces`, or `all_spaces` |
+| `unmapped` | No module is the program. A module that only has its name is a suggestion. | Choose `modules` or `base` |
+| `stale` | The recording was changed after it was attached | Import it again |
+
+Questions about everything else in the recording are always answered. The bytes
+that ran are compared with the database: `code` is `same`, `relocated` (only
+fixups differ), `different` or `unknown`, and rows of events then have both
+versions. An address space of a machine is never presented as a process.
+
+| Function | Options |
+|---|---|
+| `chernobog_trace_import(path, options)` | `temporary`: forget it with the session |
+| `chernobog_trace_status(recording, options)` | `wait`: milliseconds until it should be loaded |
+| `chernobog_trace_select(recording, options)` | `modules`, `base`, `spaces`, `all_spaces`, or `automatic` to drop them. `window`, `lane`, `context` and `events` (`"100:200"`) limit later questions, `everything` ends that. |
+| `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
+| `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count` |
+| `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `recorded`: addresses of the recording instead of the database |
+
+The filters are `address` (`"0x401200"`, or `"0x401200:0x401300"` without the last
+one, or a list) and `program` for the program of the database, or
+`recorded_address`, `module` and `space` for anything in the recording; `reads`,
+`writes`, `accesses` and `changes` as in `chernobog-trace`; and `window`, `lane`,
+`context` and `events`. With `everything`, the limits from
+`chernobog_trace_select()` do not apply.
+
+Attached recordings, their names and choices are remembered for the file of the
+database, outside of it: in the user's directory for data, or in the file that
+`CHERNOBOG_TRACE_WORKSPACE` names. The database itself is not changed. Each open
+database has recordings of its own. A recording that was moved or deleted can
+still be used while its copy is in the cache.
 
 ### Environment Variables
 
@@ -759,6 +827,18 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_rule_name(index)` | Name of a registered rule by index |
 | `chernobog_rule_hits(name)` | Hit count for one rule; `-1` when the name is unknown |
 | `chernobog_rule_reset_stats()` | Reset per-rule hit counters |
+| `chernobog_trace_import(path, options)` | Attach a recording and load it in the background; all results are JSON, and `options` can be left out ([details](#attach-recordings-to-a-database)) |
+| `chernobog_trace_status(recording, options)` | State, contents and mapping of a recording |
+| `chernobog_trace_list()` | Attached recordings |
+| `chernobog_trace_select(recording, options)` | Make a recording the active one; choose its program and scope |
+| `chernobog_trace_describe(recording, options)` | Name, tags and notes of a recording |
+| `chernobog_trace_detach(recording)` | Remove a recording from this database; its file stays |
+| `chernobog_trace_cancel(recording)` | Stop loading a recording |
+| `chernobog_trace_modules(recording)` | Loaded modules, and which of them is the program |
+| `chernobog_trace_contexts(recording)` | Threads or CPUs, and address spaces |
+| `chernobog_trace_windows(recording)` | Recording windows |
+| `chernobog_trace_events(recording, options)` | Executed instructions in their order |
+| `chernobog_trace_coverage(recording, options)` | Executed addresses with counts |
 
 Conventions:
 
@@ -960,7 +1040,8 @@ Its tests compare what it restores from the
 [published test vectors](tests/fixtures/trace/vectors.txt) of the format,
 including truncated and damaged files. They also compare every query with a walk
 over all instructions, and written recordings with what was put into them. Builds
-of the cache are cancelled at many points, damaged, and run at the same time. The
+of the cache are cancelled at many points, damaged, and run at the same time.
+Sessions of two databases are used side by side. The
 first configuration downloads zstd and SQLite;
 `CHERNOBOG_ZSTD_SOURCE_DIR` and `CHERNOBOG_SQLITE_SOURCE_DIR` name local copies
 instead. `chernobog_trace_benchmark --check FILE...` measures queries at random
@@ -1010,6 +1091,10 @@ tracking, bounded rax exploration and its evidence accessors, the rule
 registry, transformation with text extraction, and the sweep and cache-clearing
 entry points. It also asserts that object results keep their full attribute set
 on failure paths, since a missing attribute is a runtime error in IDC.
+`tests/ida_trace_probe.py` attaches a recording to the program or library that ran
+in it (`CHERNOBOG_TRACE_PROBE`). It compares the coverage with single events and
+with the bytes of the database, also after the program was rebased and patched,
+and checks that nothing in the database has changed.
 
 The program-model test target is independent of both the IDA SDK and rax;
 it also provides optional reproducible [hashing benchmarks](tests/PROGRAM_MODEL_BENCHMARK.md).

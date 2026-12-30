@@ -276,6 +276,30 @@ first.
 | `chernobog_rule_hits(name)` | hit count, `-1` for an unknown name |
 | `chernobog_rule_reset_stats()` | `1` |
 
+### Execution recordings
+
+These return JSON text, so pass the result to `json.loads()`. A failed question
+has only `schema` and `error` (`code`, `message`). Options are a JSON object in a
+string and can be left out. `recording` is a number from an answer, or `0` for the
+active one. [README](README.md#attach-recordings-to-a-database) lists the options
+and has a helper that encodes them.
+
+| Call | Members of the result |
+|---|---|
+| `chernobog_trace_import(path, options)` | as `status`; it loads in the background |
+| `chernobog_trace_status(recording, options)` | `recording`, `status` (`loading`, `ready`, `partial`, `failed`, `cancelled`), `mapping`, `failure`, `warnings`, `details`, `program`, … Use the option `wait` instead of polling. |
+| `chernobog_trace_list()` | `rows` |
+| `chernobog_trace_select(recording, options)`, `chernobog_trace_describe(recording, options)` | as `status` |
+| `chernobog_trace_cancel(recording)` | `was_loading` |
+| `chernobog_trace_detach(recording)` | `recording` |
+| `chernobog_trace_modules(recording)`, `chernobog_trace_contexts(recording)`, `chernobog_trace_windows(recording)` | `rows` |
+| `chernobog_trace_events(recording, options)` | `rows`, and `next` for the option `from` or `before`; with `count` only `count` |
+| `chernobog_trace_coverage(recording, options)` | `rows` and `next`; with `count` only `coverage` |
+
+What ran once is an observation, not a proof: that an address is not in the
+coverage does not make it dead code. A `null` was not recorded, which differs from
+zero.
+
 ## Recipes
 
 ### Survey a database without changing it
@@ -366,6 +390,8 @@ Classify before you call. This is the part an agent most often gets wrong.
 | `deobfuscate`, `deobfuscate_text` | one uncached decompilation plus the pass pipeline | yes — may patch bytes and rewrite the ctree |
 | `deobfuscate_range`, `deobfuscate_all` | the above, per function | yes |
 | `hikari_cfg`, `native_opaque`, `native_analysis` | whole-database scan | yes — xrefs, comments, reversible patches |
+| `trace_import` | reads the recording once, in the background | no |
+| other `trace_*` | milliseconds for recordings; older text traces take longer until they are converted | no |
 
 `deobfuscate_all` on a large database is the most expensive call available.
 Survey with `detect` first and transform only the candidates. Both sweeps

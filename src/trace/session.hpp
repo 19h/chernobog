@@ -157,6 +157,9 @@ class Session
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;
 
+    // The database was saved as another file. What belongs to the old one stays
+    // with it.
+    void set_database(const std::string &database);
     // When the program was moved, everything is mapped again.
     void set_program(DatabaseImage program);
     const DatabaseImage &program() const { return program_; }
@@ -204,7 +207,7 @@ class Session
     void restore();
     void save();
 
-    const std::string database_;
+    std::string database_;
     DatabaseImage program_;
     const Places places_;
     std::optional<Workspace> workspace_;

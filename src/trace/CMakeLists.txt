@@ -134,6 +134,9 @@ target_include_directories(chernobog_trace_core PUBLIC "${_trace_root}/src")
 target_include_directories(chernobog_trace_core SYSTEM PRIVATE "${_trace_sqlite}")
 target_compile_features(chernobog_trace_core PUBLIC cxx_std_17)
 target_link_libraries(chernobog_trace_core PUBLIC ${_trace_threads})
+# It becomes a part of the plugin, too.
+set_target_properties(chernobog_trace_core PROPERTIES CXX_VISIBILITY_PRESET hidden
+                                                      VISIBILITY_INLINES_HIDDEN ON)
 if(MSVC)
     target_compile_options(chernobog_trace_core PRIVATE /W4 /fp:precise)
 else()

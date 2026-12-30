@@ -404,7 +404,8 @@ Value describe_attachment(const Context &context, const Attachment &attachment)
     result.set("key", describe_text(attachment.key));
     result.set("labels", describe_labels(attachment));
     result.set("progress", describe_progress(attachment));
-    result.set("error", describe_text(attachment.error));
+    // Only answers to questions that failed have an "error".
+    result.set("failure", describe_text(attachment.error));
     result.set("warnings", list_texts(attachment.warnings));
     result.set("scope", describe_scope(attachment.scope));
     result.set("choice", describe_choice(attachment.choice));
@@ -471,7 +472,7 @@ Value ask_list(const Context &context, Options &options)
              {"status", "mapping", "file", "active", "temporary", "path", "key", "progress"})
             row.set(name, *all.find(name));
         row.set("tags", *labels->find("tags"));
-        row.set("error", *all.find("error"));
+        row.set("failure", *all.find("failure"));
         table.rows.push_back(std::move(row));
     }
     Value result = table.value();
@@ -696,7 +697,9 @@ const std::map<std::string, Handler> handlers = {
     {"windows", ask_windows}, {"events", ask_events},     {"coverage", ask_coverage},
 };
 
-std::string describe_error(const std::string &code, const std::string &message)
+} // namespace
+
+std::string refuse(const std::string &code, const std::string &message)
 {
     Value error = Value::object();
     error.set("code", Value::text(code));
@@ -706,7 +709,6 @@ std::string describe_error(const std::string &code, const std::string &message)
     result.set("error", std::move(error));
     return result.json();
 }
-} // namespace
 
 std::string answer(Session &session, DatabaseReader &database, const Question &question,
                    const Runner &run)
@@ -722,35 +724,35 @@ std::string answer(Session &session, DatabaseReader &database, const Question &q
     }
     catch (const RequestError &error)
     {
-        return describe_error(error.code, error.what());
+        return refuse(error.code, error.what());
     }
     catch (const Cancelled &)
     {
-        return describe_error("cancelled", "the question was cancelled");
+        return refuse("cancelled", "the question was cancelled");
     }
     catch (const std::invalid_argument &error)
     {
-        return describe_error("invalid", error.what());
+        return refuse("invalid", error.what());
     }
     catch (const UnavailableError &error)
     {
-        return describe_error("unavailable", error.what());
+        return refuse("unavailable", error.what());
     }
     catch (const FormatError &error)
     {
-        return describe_error("damaged", error.what());
+        return refuse("damaged", error.what());
     }
     catch (const StorageError &error)
     {
-        return describe_error("storage", error.what());
+        return refuse("storage", error.what());
     }
     catch (const std::system_error &error)
     {
-        return describe_error("storage", error.what());
+        return refuse("storage", error.what());
     }
     catch (const std::exception &error)
     {
-        return describe_error("internal", error.what());
+        return refuse("internal", error.what());
     }
 }
 } // namespace chernobog::trace
