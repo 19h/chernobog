@@ -165,6 +165,9 @@ if(BUILD_TESTING)
             "-DFIXTURES=${_trace_root}/tests/fixtures/trace"
             "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/trace-cli-test" -P
             "${_trace_root}/tests/trace_cli.cmake")
+    # Not a test, because it needs long recordings and an idle machine.
+    add_executable(chernobog_trace_benchmark "${_trace_root}/tests/trace_benchmark.cpp")
+    target_link_libraries(chernobog_trace_benchmark PRIVATE chernobog::trace)
     if(CMAKE_NM AND NOT WIN32)
         add_test(
             NAME chernobog.trace_symbols

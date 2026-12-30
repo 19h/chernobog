@@ -951,7 +951,8 @@ over all instructions, and written recordings with what was put into them. Build
 of the cache are cancelled at many points, damaged, and run at the same time. The
 first configuration downloads zstd and SQLite;
 `CHERNOBOG_ZSTD_SOURCE_DIR` and `CHERNOBOG_SQLITE_SOURCE_DIR` name local copies
-instead.
+instead. `chernobog_trace_benchmark --check FILE...` measures queries at random
+places of long recordings, and fails when one of them is too slow.
 
 Disposable live-IDB scripts under `tests/ida_early_*_smoke.py` cover x86
 call/pop CFG recovery at native, flowchart, and codegen stages plus ARM64
