@@ -258,7 +258,7 @@ void test_known()
                program.wait();
                program.read(data, "hello\0"s, 6);
            },
-           {"0 utf-8 'hello' ?0 rw 4..46"});
+           {"0 utf-8 'hello' ?0 rw 5..46"});
     expect("a copy in any order",
            [](Program &program)
            {
@@ -279,7 +279,7 @@ void test_known()
                program.wait();
                program.read(data, "second\0"s);
            },
-           {"0 utf-8 'first text' ?0 -w 9..9", "0 utf-8 'second' ?0 rw 56..103"});
+           {"0 utf-8 'first text' ?0 -w 10..10", "0 utf-8 'second' ?0 rw 57..103"});
     expect("a text that goes on",
            [](Program &program)
            {
@@ -287,7 +287,19 @@ void test_known()
                program.wait();
                program.write(data + 5, "two\0"s);
            },
-           {"0 utf-8 'one, ' ?0 -w 4..4", "0 utf-8 'one, two' ?0 -w 48..48"});
+           {"0 utf-8 'one, ' ?0 -w 5..5", "0 utf-8 'one, two' ?0 -w 49..49"});
+    // The shorter one is there when the longer one ends, and not before.
+    expect("a text that is divided",
+           [](Program &program)
+           {
+               program.write(data, "first:second\0"s, 13);
+               program.wait();
+               program.read(data, "first:"s);
+               program.use(true, data + 5, "\0"s);
+               program.wait();
+               program.read(data, "first\0"s);
+           },
+           {"0 utf-8 'first:second' ?0 -w 0..46", "0 utf-8 'first' ?0 rw 47..92"});
     expect("a text that is decrypted where it is",
            [](Program &program)
            {
@@ -377,7 +389,7 @@ void test_known()
                program.lane().memory_unknown(data + 3, 2);
                program.read(data, "one fwo\0"s);
            },
-           {"0 utf-8 'one two' ?0 -w 6..6", "0 utf-8 'one fwo' ?0 r- 52..54"});
+           {"0 utf-8 'one two' ?0 -w 7..7", "0 utf-8 'one fwo' ?0 r- 52..54"});
 }
 
 void test_uses()
@@ -414,24 +426,24 @@ void test_uses()
                                        " instead of " + wanted);
         };
         TextChoice choice;
-        // Its last character differs from what was there.
-        expect_uses("some text 8, same 101", choice);
+        // Texts are there when their zeros are.
+        expect_uses("some text 9, same 104", choice);
         choice.filter.addresses = {{code + 0x10, code + 0x10}};
-        expect_uses("some text 8, same 101", choice);
+        expect_uses("some text 9, same 104", choice);
         choice.filter.end = 5;
         expect_uses("some text 4, same -", choice);
         choice.filter = {};
         choice.filter.addresses = {{code + 0x20, code + 0x20}};
         expect_uses("some text 50, same 145", choice);
         choice.filter = {};
-        choice.parts.emplace().add(0, 1, {9, 50});
+        choice.parts.emplace().add(0, 1, {10, 50});
         expect_uses("some text -, same -", choice);
         choice.parts->add(0, 1, {55, 57});
         choice.parts->add(0, 1, {80, 103});
-        expect_uses("some text 55, same 101", choice);
+        // The last one before the zero, and the first character stays the same.
+        expect_uses("some text 55, same 102", choice);
         choice.filter.addresses = {{code + 0x10, code + 0x10}};
-        // The first character stays the same.
-        expect_uses("some text 100, same 101", choice);
+        expect_uses("some text 100, same 102", choice);
         choice.parts.emplace();
         expect_uses("some text -, same -", choice);
     }
@@ -634,8 +646,9 @@ class RandomProgram
     std::vector<Planted> planted_;
 };
 
-// Whether memory had the characters at the first event, and ended them like the
-// text at that time or later.
+// Whether the first event used memory that had the characters then, and ended them like
+// the text at that time or later. If the text claims to end, no other character followed
+// them at that event.
 bool was_there(const std::vector<Use> &uses, const Text &text, const std::string &bytes,
                uint64_t first)
 {
@@ -649,15 +662,15 @@ bool was_there(const std::vector<Use> &uses, const Text &text, const std::string
         return true;
     };
     bool was_first = false;
-    for (size_t number = 0; number < uses.size(); ++number)
+    for (const Use &use : uses)
     {
-        const Use &use = uses[number];
         for (size_t at = 0; at < use.bytes.size(); ++at)
             if (use.address + at - text.address < memory.size())
                 memory[size_t(use.address + at - text.address)] = uint8_t(use.bytes[at]);
-        const uint64_t until =
-            number + 1 < uses.size() ? uses[number + 1].instruction : ~uint64_t(0);
-        was_first |= use.instruction <= first && first < until && fits();
+        const bool goes_on =
+            text.end != Edge::unknown && memory.back() >= 0x20 && memory.back() < 0x7f;
+        was_first |= use.instruction == first && use.address <= text.address + bytes.size() &&
+                     use.address + use.bytes.size() > text.address && fits() && !goes_on;
         if (was_first && fits() && (text.end != Edge::zero || !memory.back()))
             return true;
     }
@@ -676,32 +689,41 @@ std::string describe(const Key &key)
 }
 
 // Chunks that are read on their own can know less about the memory around a text,
-// so that they have more parts of texts, and more uses that can belong to a text.
+// so that they have more parts of texts, and more uses that can belong to a text. When
+// they do not know that its zero was there before it was written again, the text begins
+// later, and never earlier.
 void check_same(const std::vector<Key> &keys, const std::vector<Key> &wanted,
                 const std::string &what)
 {
-    const auto until_last = [](const Key &one, const Key &other)
+    using Place = std::pair<uint64_t, std::string>;
+    const auto place_of = [](const Key &key) { return Place{std::get<0>(key), std::get<1>(key)}; };
+    const auto is_whole = [](const Key &key)
+    { return std::get<5>(key) != Edge::unknown && std::get<6>(key) != Edge::unknown; };
+    std::map<Place, Key> missing;
+    for (const Key &key : wanted)
+        missing.emplace(place_of(key), key);
+    for (const Key &key : keys)
     {
-        const auto facts_of = [](const Key &key)
+        const auto known = missing.find(place_of(key));
+        if (known == missing.end())
         {
-            const auto &[address, bytes, is_read, is_written, is_outside, begin, end, first, last] =
-                key;
-            return std::tie(address, bytes, is_written, is_outside, begin, end, first);
+            check(!is_whole(key), what + " has" + describe(key));
+            continue;
+        }
+        const Key other = known->second;
+        missing.erase(known);
+        const auto facts_of = [](const Key &one)
+        {
+            return std::make_tuple(std::get<3>(one), std::get<4>(one), std::get<5>(one),
+                                   std::get<6>(one));
         };
-        return facts_of(one) < facts_of(other);
-    };
-    const auto check_all =
-        [&](const std::vector<Key> &some, const std::vector<Key> &others, const std::string &words)
-    {
-        std::vector<Key> more;
-        std::set_difference(some.begin(), some.end(), others.begin(), others.end(),
-                            std::back_inserter(more), until_last);
-        for (const Key &key : more)
-            check(std::get<5>(key) == Edge::unknown || std::get<6>(key) == Edge::unknown,
-                  what + words + describe(key));
-    };
-    check_all(keys, wanted, " has");
-    check_all(wanted, keys, " does not have");
+        check(!is_whole(key) || facts_of(key) == facts_of(other),
+              what + " has" + describe(key) + " instead of" + describe(other));
+        check(std::get<6>(key) == Edge::unknown || std::get<7>(key) >= std::get<7>(other),
+              what + " has" + describe(key) + " too early for" + describe(other));
+    }
+    for (const auto &[place, key] : missing)
+        check(!is_whole(key), what + " does not have" + describe(key));
 }
 
 void test_random(uint64_t seed)

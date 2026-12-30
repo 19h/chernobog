@@ -86,6 +86,8 @@ struct TextFinder::Border
     // Since when it is known, and when it replaced a character of the text or
     // something that nobody knows.
     Time seen = ~Time(0), cut = 0, unsure = 0;
+    // Since when it is none, if that is known.
+    Time ended = 0;
 };
 
 TextFinder::TextFinder(Options options, Found found)
@@ -223,9 +225,9 @@ void TextFinder::store(Line &line, Use use, size_t offset, const uint8_t *bytes,
         line.unsure &= ~appeared;
         if (use != Use::read)
             line.unsure |= appeared & ~line.known;
-        each_bit(
-            changes, [&](size_t at)
-            { line.cut |= uint64_t(is_ascii(line.bytes[at]) || line.bytes[at] >= 0x80) << at; });
+        const auto is_part = [&line](size_t at)
+        { return is_ascii(line.bytes[at]) || line.bytes[at] >= 0x80; };
+        each_bit(changes, [&](size_t at) { line.cut |= uint64_t(is_part(at)) << at; });
         std::memcpy(line.bytes + offset, bytes, size);
         line.written &= ~appeared;
         line.outside &= ~appeared;
@@ -239,6 +241,12 @@ void TextFinder::store(Line &line, Use use, size_t offset, const uint8_t *bytes,
                  {
                      line.since[at] = time;
                      line.read[at] = line.write[at] = 0;
+                     // It stays when something else follows the zero.
+                     if (!(line.known >> at & 1))
+                         line.ended[at] = 0;
+                     if ((line.cut | line.unsure) >> at & 1 &&
+                         !(is_part(at) && line.bytes[at] < 0xf5))
+                         line.ended[at] = time;
                  });
     }
     line.known |= used;
@@ -672,7 +680,10 @@ TextFinder::Time TextFinder::report_text(uint32_t space, TextEncoding encoding, 
     text.begun = facts.seen;
     text.seen = std::min({facts.seen, before.seen, behind.seen});
     text.first = facts.complete;
-    text.last = facts.last;
+    // Until its end was written, it was the begin of something longer, or could be.
+    if (text.end != FoundText::Edge::unknown || is_sure(behind))
+        text.first = std::max(text.first, behind.ended);
+    text.last = std::max(facts.last, text.first);
     text.size = size;
     text.bytes.assign(bytes, bytes + std::min(size, max_text));
     found_(std::move(text));
@@ -719,6 +730,7 @@ TextFinder::Border TextFinder::look_around(uint32_t space, TextEncoding encoding
         border.seen = std::min(border.seen, line->since[at]);
         if (line->cut >> at & 1)
             border.cut = std::max(border.cut, line->since[at]);
+        border.ended = std::max(border.ended, line->ended[at]);
         if (line->unsure >> at & 1 && line->since[at] > written)
             border.unsure = std::max(border.unsure, line->since[at]);
         // The rest of a text that was used without it.

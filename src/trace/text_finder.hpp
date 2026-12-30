@@ -28,8 +28,9 @@ struct FoundText
     // Whether all of it was written, and whether that was by something other than
     // the instructions.
     bool is_written = false, is_from_outside = false;
-    // Since when all characters were known, which can have been a part of a longer
-    // text at first. And when any of them was used last.
+    // Since when the characters and their end were known. A byte that was read there
+    // later was there before, but one that was written was not. And when any of the
+    // characters was used last.
     uint32_t first = 0, last = 0;
     // When the first of its characters was there, and when any of them or what is
     // around them was seen for the first time.
@@ -88,7 +89,7 @@ class TextFinder
 
   private:
     static constexpr size_t line_size = 64;
-    // About 15 MB.
+    // About 19 MB.
     static constexpr size_t max_lines = 16384;
 
     // What is known about consecutive bytes. Sets have one bit for each.
@@ -115,6 +116,9 @@ class TextFinder
         // Since when the byte has this value, and when it was read and written
         // last. Zero when that did not happen since.
         Time since[line_size], read[line_size], write[line_size];
+        // When something that is no character of a text replaced one, or was written over
+        // a value that nobody knew. Zero when that did not happen.
+        Time ended[line_size];
     };
     struct Range
     {
