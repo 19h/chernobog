@@ -2,8 +2,8 @@
 
 ## Transfer and scope
 
-The garbage inventory in `docs/ATHENA_MAPPING.md` includes `bt`, `btc`,
-`btr`, and `bts`. Previously these instructions reached the unsupported
+Native mutation can insert `bt`, `btc`, `btr`, and `bts` as garbage between
+meaningful instructions. Previously these instructions reached the unsupported
 instruction fallback and erased all native abstract state. `State::step` now
 computes carry from the selected old bit, preserves ZF, and forgets the four
 undefined status flags. `BTC`, `BTR`, and `BTS` also update the selected bit.

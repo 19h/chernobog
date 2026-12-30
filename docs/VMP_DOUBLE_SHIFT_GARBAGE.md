@@ -2,7 +2,7 @@
 
 ## Scope and result
 
-The garbage-insertion inventory in `docs/ATHENA_MAPPING.md` includes `SHLD` and `SHRD`.
+Native mutation can insert `SHLD` and `SHRD` as garbage between meaningful instructions.
 Previously, both reached the unsupported-instruction fallback in `State::step`, which erased
 all register, memory, and flag facts. The new transfer models 16-, 32-, and 64-bit operand
 forms in 32- or 64-bit x86 modes, for register and memory destinations. It retains facts

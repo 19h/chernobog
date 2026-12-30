@@ -2,8 +2,8 @@
 
 ## Transfer and scope
 
-The non-virtualizing garbage inventory in `docs/ATHENA_MAPPING.md` includes
-`rdtsc`. Previously it reached the unsupported-instruction fallback and
+Native mutation can insert `rdtsc` as garbage between meaningful
+instructions. Previously it reached the unsupported-instruction fallback and
 erased the native abstract state. `State::step` now admits only the exact
 two-byte `0F 31` encoding in 32- or 64-bit mode. It marks the low 32 bits
 of EAX and EDX unknown, clears their high halves in long mode, and preserves

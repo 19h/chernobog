@@ -94,7 +94,7 @@ protected prior/new/decode-off controls and installation are covered. QG4:
 counts, limits and complexity bounds are explicit. QG5: node exhaustion and
 frontiers retain uncertainty. QG6: original protected bytes, independently
 executed native fixtures, actual IDA state and hashed reports are recorded.
-QG7: impact and remaining boundaries are explicit. Full `VMP_REVIEW.md`
+QG7: impact and remaining boundaries are explicit. Full `VMP_IMPLEMENTATION.md`
 completion remains open.
 
 Reproduce with hash-matched local IDA and plugin artifacts, using fresh output

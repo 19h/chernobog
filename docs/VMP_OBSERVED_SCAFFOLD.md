@@ -87,4 +87,4 @@ explicit; QG6 uses the Intel manual and independently decoded capture; QG7 is
 the bounded risk inventory above. All 23 CTest suites pass. The exact protected
 fixture probe, independent verifier, formatter checks, and full paired temporal
 matrix are reported by their generated evidence and runner outputs. Full VM
-recovery and the remaining `VMP_REVIEW.md` requirements remain in progress.
+recovery and the remaining `VMP_IMPLEMENTATION.md` requirements remain in progress.

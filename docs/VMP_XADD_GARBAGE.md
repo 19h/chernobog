@@ -2,7 +2,7 @@
 
 ## Transfer and scope
 
-The garbage inventory in `docs/ATHENA_MAPPING.md` includes `xadd`. Previously,
+Native mutation can insert `xadd` as garbage between meaningful instructions. Previously,
 `NN_xadd` reached the unsupported-instruction fallback and erased all native
 abstract state. `State::step` now captures both operands and the destination
 address before either write, adds the old values with the existing typed

@@ -2,8 +2,8 @@
 
 ## Transfer and scope
 
-The non-virtualizing garbage inventory in `docs/ATHENA_MAPPING.md` includes
-`bsf` and `bsr`. Previously these instructions reached the unsupported
+Native mutation can insert `bsf` and `bsr` as garbage between meaningful
+instructions. Previously these instructions reached the unsupported
 instruction fallback and erased the native abstract state. `State::step` now
 captures the source before writing the destination, scans for the first set
 bit in the specified direction, defines ZF from the source, and forgets the
