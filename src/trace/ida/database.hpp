@@ -1,8 +1,12 @@
 #pragma once
 #include "../requests.hpp"
 
+class func_t;
+
 namespace chernobog::trace::ida
 {
+DatabaseFunction describe_function(func_t *function);
+
 // The current database of IDA. Everything runs in the main thread.
 class CurrentDatabase : public DatabaseReader
 {
@@ -10,6 +14,7 @@ class CurrentDatabase : public DatabaseReader
     // Looks at the program as it is now. What cannot change is read only once.
     const DatabaseImage &describe();
     DatabaseCode read(uint64_t address, size_t size) override;
+    std::vector<DatabaseFunction> functions() override;
 
     // The file of the database.
     static std::string path();

@@ -15,6 +15,14 @@ struct RequestError : std::runtime_error
     std::string code;
 };
 
+// The same as text, with an empty code when there is none.
+struct Problem
+{
+    std::string code, message;
+};
+// About the exception that is being handled.
+Problem describe_failure();
+
 // A question and what can be used for its answer.
 struct Context
 {

@@ -21,8 +21,10 @@ struct idc_entry_t
     const char *args;
     const char *signature;
     const char *summary;
-    // Whether the last argument is text that a script can leave out.
-    bool has_optional_text = false;
+    // Whether a script can leave out arguments, which are zero or empty text
+    // then. This is for all of them: IDA can crash when a function with a default
+    // argument is called without another one that has none.
+    bool has_defaults = false;
 };
 
 // Execution recordings.

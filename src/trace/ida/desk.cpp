@@ -1,5 +1,6 @@
 #include "desk.hpp"
 #include "database.hpp"
+#include "painter.hpp"
 #include "../../common/warn_off.h"
 #include <pro.h>
 #include <ida.hpp>
@@ -19,6 +20,7 @@ struct Desk
 {
     CurrentDatabase database;
     std::unique_ptr<Session> session;
+    std::unique_ptr<Painter> painter;
 };
 
 std::map<int64_t, std::unique_ptr<Desk>> &desks()
@@ -48,9 +50,13 @@ Desk &current_desk(int64_t database)
     const DatabaseImage &program = desk->database.describe();
     const std::string path = CurrentDatabase::path();
     if (!desk->session)
+    {
         desk->session = std::make_unique<Session>(
             path, program,
             Session::Places{find_place(Cache::default_root), find_place(Workspace::default_file)});
+        desk->painter =
+            std::make_unique<Painter>(database, desk->session->overlay(), desk->database);
+    }
     desk->session->set_program(program);
     desk->session->set_database(path);
     return *desk;
@@ -107,7 +113,9 @@ std::string ask(const Question &question)
     try
     {
         Desk &desk = current_desk(database);
-        return answer(*desk.session, desk.database, question, run_beside);
+        const std::string text = answer(*desk.session, desk.database, question, run_beside);
+        desk.painter->update();
+        return text;
     }
     catch (const std::exception &error)
     {

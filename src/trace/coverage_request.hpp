@@ -52,6 +52,10 @@ struct ProgramCoverage
 };
 // Can run in another thread.
 ProgramCoverage find_program_coverage(const CoverageOrder &order, Progress *progress = nullptr);
+// Adds "recordings" with what each of them had, and "unusable" with those that
+// were left out.
+void describe_parts(Value &result, const Session &session, const CoverageOrder &order,
+                    const ProgramCoverage &coverage);
 
 Value ask_coverage(const Context &context, Options &options);
 } // namespace chernobog::trace

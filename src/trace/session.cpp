@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "overlay.hpp"
 #include <algorithm>
 #include <stdexcept>
 #include <system_error>
@@ -261,7 +262,8 @@ const char *name_of(Attachment::State state)
 }
 
 Session::Session(std::string database, DatabaseImage program, Places places)
-    : database_(std::move(database)), program_(std::move(program)), places_(std::move(places))
+    : database_(std::move(database)), program_(std::move(program)), places_(std::move(places)),
+      overlay_(std::make_unique<Overlay>())
 {
     if (places_.workspace)
         workspace_.emplace(*places_.workspace);
@@ -362,7 +364,7 @@ Attachment &Session::add(const fs::path &path)
 
 void Session::start(Attachment &attachment, std::shared_ptr<const LoadedRecording> known)
 {
-    ++revision_;
+    ++selection_;
     if (attachment.job)
         abandon(std::move(attachment.job));
     attachment.state = Attachment::State::loading;
@@ -422,7 +424,7 @@ void Session::update()
 
 void Session::collect(Attachment &attachment)
 {
-    ++revision_;
+    ++selection_;
     const std::shared_ptr<LoadJob> job = std::move(attachment.job);
     attachment.job.reset();
     const LoadJob::Result &result = job->result();
@@ -499,7 +501,8 @@ bool Session::is_twin(Attachment &attachment)
 
 void Session::set_file(Attachment &attachment, Cache::SourceState state)
 {
-    revision_ += attachment.file != state;
+    if (attachment.file != state)
+        touch();
     attachment.file = state;
 }
 
@@ -525,11 +528,12 @@ void Session::check_file(Attachment &attachment)
     LoadedRecording stale = loaded;
     stale.mapping.set_stale();
     attachment.loaded = std::make_shared<const LoadedRecording>(std::move(stale));
+    ++selection_;
 }
 
 uint32_t Session::attach(const fs::path &path, bool is_temporary)
 {
-    ++revision_;
+    ++selection_;
     const fs::path full = fs::u8path(full_name(path));
     for (const std::unique_ptr<Attachment> &attachment : attachments_)
         if (attachment->path == full)
@@ -571,14 +575,14 @@ bool Session::cancel(uint32_t number)
     abandon(std::move(attachment.job));
     attachment.job.reset();
     attachment.state = Attachment::State::cancelled;
-    ++revision_;
+    ++selection_;
     return true;
 }
 
 void Session::activate(uint32_t number)
 {
     active_ = get(number).number;
-    ++revision_;
+    ++selection_;
     save();
 }
 
@@ -595,7 +599,7 @@ void Session::detach(uint32_t number)
 
 void Session::erase(uint32_t number)
 {
-    ++revision_;
+    ++selection_;
     attachments_.erase(std::remove_if(attachments_.begin(), attachments_.end(),
                                       [&](const std::unique_ptr<Attachment> &attachment)
                                       { return attachment->number == number; }),
@@ -605,7 +609,7 @@ void Session::erase(uint32_t number)
 void Session::set_scope(uint32_t number, const Scope &scope)
 {
     get(number).scope = scope;
-    ++revision_;
+    ++selection_;
     save();
 }
 
@@ -617,7 +621,7 @@ void Session::set_labels(uint32_t number, const Workspace::Labels &labels)
     if (workspace_ && !attachment.is_temporary)
         workspace_->set_labels(attachment.key, labels);
     attachment.labels = labels;
-    ++revision_;
+    touch();
 }
 
 // Another process can have changed them, so that they are always read again.
@@ -642,7 +646,7 @@ void Session::change_bookmarks(uint32_t number,
         change(changed);
         attachment.bookmarks = std::move(changed);
     }
-    ++revision_;
+    touch();
 }
 
 bool Session::set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording> mapped)
@@ -653,7 +657,7 @@ bool Session::set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording
         return false;
     attachment.choice = mapped->mapping.choice();
     attachment.loaded = std::move(mapped);
-    ++revision_;
+    ++selection_;
     save();
     return true;
 }

@@ -125,6 +125,11 @@ error_t idaapi idc_trace_bookmarks(idc_value_t *arguments, idc_value_t *result)
     return ask_about("bookmarks", arguments, true, result);
 }
 
+error_t idaapi idc_trace_overlay(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("overlay", arguments, true, result);
+}
+
 const char args_none[] = {0};
 const char args_options[] = {VT_STR, 0};
 const char args_recording[] = {VT_LONG, 0};
@@ -148,16 +153,17 @@ const idc_entry_t trace_entries[] = {
      "chernobog_trace_describe(recording, options)",
      "Name, tags and notes of a recording, which can be changed", true},
     {"chernobog_trace_detach", idc_trace_detach, args_recording,
-     "chernobog_trace_detach(recording)", "Remove a recording from this database; its file stays"},
+     "chernobog_trace_detach(recording)", "Remove a recording from this database; its file stays",
+     true},
     {"chernobog_trace_cancel", idc_trace_cancel, args_recording,
-     "chernobog_trace_cancel(recording)", "Stop loading a recording"},
+     "chernobog_trace_cancel(recording)", "Stop loading a recording", true},
     {"chernobog_trace_modules", idc_trace_modules, args_recording,
      "chernobog_trace_modules(recording)",
-     "Loaded modules, and which of them is the program of this database"},
+     "Loaded modules, and which of them is the program of this database", true},
     {"chernobog_trace_contexts", idc_trace_contexts, args_recording,
-     "chernobog_trace_contexts(recording)", "Threads or CPUs, and address spaces"},
+     "chernobog_trace_contexts(recording)", "Threads or CPUs, and address spaces", true},
     {"chernobog_trace_windows", idc_trace_windows, args_recording,
-     "chernobog_trace_windows(recording)", "Recording windows"},
+     "chernobog_trace_windows(recording)", "Recording windows", true},
     {"chernobog_trace_events", idc_trace_events, args_recording_options,
      "chernobog_trace_events(recording, options)",
      "Executed instructions in their order, compared with this database", true},
@@ -167,6 +173,9 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_bookmarks", idc_trace_bookmarks, args_recording_options,
      "chernobog_trace_bookmarks(recording, options)",
      "Marked events of a recording, which can be changed, exported and imported", true},
+    {"chernobog_trace_overlay", idc_trace_overlay, args_recording_options,
+     "chernobog_trace_overlay(recording, options)",
+     "Show coverage as colors in the windows of this database, which keeps its own ones", true},
     {"chernobog_trace_known", idc_trace_known, args_none, "chernobog_trace_known()",
      "Recordings that this or other databases have used"},
     {"chernobog_trace_cache", idc_trace_cache, args_options, "chernobog_trace_cache(options)",

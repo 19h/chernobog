@@ -1,4 +1,5 @@
 #include "request_parts.hpp"
+#include <system_error>
 
 namespace chernobog::trace
 {
@@ -12,6 +13,46 @@ const char *name_of(CodeMatch match)
 {
     constexpr const char *names[] = {"same", "relocated", "different", "unknown"};
     return names[size_t(match)];
+}
+
+Problem describe_failure()
+{
+    try
+    {
+        throw;
+    }
+    catch (const RequestError &error)
+    {
+        return {error.code, error.what()};
+    }
+    catch (const Cancelled &)
+    {
+        return {"cancelled", "the question was cancelled"};
+    }
+    catch (const std::invalid_argument &error)
+    {
+        return {"invalid", error.what()};
+    }
+    catch (const UnavailableError &error)
+    {
+        return {"unavailable", error.what()};
+    }
+    catch (const FormatError &error)
+    {
+        return {"damaged", error.what()};
+    }
+    catch (const StorageError &error)
+    {
+        return {"storage", error.what()};
+    }
+    catch (const std::system_error &error)
+    {
+        return {"storage", error.what()};
+    }
+    catch (const std::exception &error)
+    {
+        return {"internal", error.what()};
+    }
 }
 
 Value describe_text(const std::string &text) { return text.empty() ? Value() : Value::text(text); }

@@ -1,6 +1,7 @@
 // The recordings of a database: loading them in the background, what is kept
 // between sessions, and the answers for scripts.
 #include "trace/json.hpp"
+#include "trace/overlay.hpp"
 #include "trace/requests.hpp"
 
 #include <cstdio>
@@ -246,7 +247,21 @@ class Program : public DatabaseReader
     DatabaseImage image;
     std::map<uint64_t, uint8_t> memory;
     std::map<uint64_t, bool> fixed;
+    // Offsets of their areas, with the start as the first one.
+    std::vector<std::vector<AddressRange>> areas;
 
+    std::vector<DatabaseFunction> functions() override
+    {
+        std::vector<DatabaseFunction> result;
+        for (const std::vector<AddressRange> &ranges : areas)
+        {
+            DatabaseFunction &function = result.emplace_back();
+            function.address = image.base + ranges.front().first;
+            for (const AddressRange &range : ranges)
+                function.areas.push_back({image.base + range.first, image.base + range.last});
+        }
+        return result;
+    }
     explicit Program(uint64_t base)
     {
         image.format = rxt::ImageFormat::elf;
@@ -568,6 +583,13 @@ void write_offsets(const fs::path &path, const std::string &offsets)
         file << "INS 0x000000000040100" << offset << "  x86_64   90\n";
 }
 
+void write_trace(const fs::path &path, size_t lines)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    for (size_t line = 0; line < lines; ++line)
+        file << "INS 0x0000000000401" << char('0' + line % 10) << "00  x86_64   90\n";
+}
+
 void test_bookmarks(const std::string &folder, const Place &place)
 {
     const auto show = [](const Value &answer)
@@ -749,11 +771,222 @@ void test_several(const std::string &folder, const Place &place)
                "no recording has the program");
 }
 
-void write_trace(const fs::path &path, size_t lines)
+// What was observed of the functions of a database.
+void test_functions(const std::string &folder, const Place &place)
 {
-    std::ofstream file(path, std::ios::binary | std::ios::trunc);
-    for (size_t line = 0; line < lines; ++line)
-        file << "INS 0x0000000000401" << char('0' + line % 10) << "00  x86_64   90\n";
+    Desk desk(place, "/functions.i64");
+    desk.wait(desk.attach(folder + "/programs.rxt"));
+    desk.ask("select", 1, R"({"all_spaces":true})");
+    // Instructions were executed from 0x1000 to 0x1007. One function has a part
+    // elsewhere, and the first one does not begin where it was entered.
+    desk.program.areas = {
+        {{0xff0, 0x1002}}, {{0x1003, 0x1005}, {0x1006, 0x100f}}, {{0x1100, 0x110f}}};
+    const auto functions = [&](const std::string &options)
+    {
+        Value answer = desk.ask("coverage", 0, options);
+        const std::string rest = " / " + get(answer, {"functions"}) + get(answer, {"next"});
+        std::vector<const char *> names = {"address",   "size",    "covered",    "addresses",
+                                           "different", "entries", "executions", "retired"};
+        if (options.find("first") != std::string::npos)
+            names.push_back("first");
+        return rows(answer, names) + rest;
+    };
+    check_text(functions(R"({"functions":true,"first":true})"),
+               "0x10ff0 19 3 2 0 0 9 9 0, 0x11003 13 5 3 0 6 9 7 5 / 3null",
+               "functions that were observed");
+    check_text(functions(R"({"functions":true,"unobserved":true,"limit":2,"from":"0x11003"})"),
+               "0x11003 13 5 3 0 6 9 7, 0x11100 16 0 0 0 0 0 0 / 3null", "all functions");
+    check_text(functions(R"({"functions":true,"limit":1})"),
+               "0x10ff0 19 3 2 0 0 9 9 / 3\"0x11003\"", "a part of the functions");
+    // The database shows something else than what ran.
+    desk.program.memory[0x1003] = 0xcc;
+    check_text(functions(R"({"functions":true})"),
+               "0x10ff0 19 3 2 0 0 9 9, 0x11003 13 4 2 1 0 3 1 / 3null",
+               "a function with other code");
+    for (const char *options :
+         {R"({"functions":true,"count":true})", R"({"functions":true,"ranges":true})",
+          R"({"functions":true,"recorded":true})", R"({"unobserved":true})"})
+        check_text(error_of(desk.ask("coverage", 1, options)), "\"invalid\"",
+                   std::string("options that do not fit: ") + options);
+
+    const fs::path path = place.root / "a.txt";
+    write_offsets(path, "0033");
+    desk.wait(desk.attach(path));
+    desk.ask("select", 2, R"({"base":"0x400000"})");
+    desk.program.memory[0x1003] = 0x90;
+    check_text(functions(R"({"functions":true,"recordings":[1,2]})"),
+               "0x10ff0 19 3 2 0 0 11 -, 0x11003 13 5 3 0 8 11 - / 3null",
+               "functions of two recordings");
+}
+
+// The coverage that the windows of a database show.
+void test_overlay(const std::string &folder, const Place &place)
+{
+    Desk desk(place, "/overlay.i64");
+    const Overlay &overlay = desk.session.overlay();
+    const auto show = [&](const Value &answer)
+    {
+        const Value *problem = answer.find("problem");
+        std::string text = get(answer, {"wanted"}) + ' ' + get(answer, {"shown"}) + ' ' +
+                           (problem->json() == "null" ? "-" : problem->find("code")->plain());
+        if (answer.find("coverage")->json() != "null")
+            text += ' ' + get(answer, {"coverage", "addresses"}) + ' ' +
+                    get(answer, {"coverage", "executions"});
+        return text;
+    };
+    const auto scale = [](const Value &answer)
+    {
+        std::string text;
+        for (const Value &row : *answer.find("scale")->items())
+            text += row.find("value")->plain() + ' ';
+        return text;
+    };
+    // What the overlay tells about an address.
+    const auto find = [&](uint64_t offset)
+    {
+        CodeComparer comparer(desk.program);
+        const uint64_t base = desk.program.image.base;
+        const std::optional<Color> color =
+            overlay.content
+                ? find_color(overlay.look, *overlay.content,
+                             overlay.content->find({base + offset, base + offset}, base, comparer))
+                : std::nullopt;
+        return color ? color->text() : "-";
+    };
+
+    const Value nothing = desk.ask("overlay");
+    check_text(show(nothing), "false false -", "nothing is shown at first");
+    const std::string viridis = R"(["#440154","#482878","#3e4989","#31688e","#26828e","#1f9e89",)"
+                                R"("#35b779","#6ece58","#b5de2b","#fde725"])";
+    const std::string usual = R"({"colors":"frequency","palette":"viridis","stops":)" + viridis +
+                              R"(,"opacity":40,"unobserved":true,"views":["disassembly",)"
+                              R"("pseudocode","functions"],"palettes":{"viridis":)";
+    check_text(get(nothing, {"look"}).substr(0, usual.size()), usual, "the usual look");
+    check_text(get(nothing, {"look", "palettes", "viridis"}) +
+                   get(nothing, {"look", "palettes", "grays"}),
+               viridis + R"(["#404040","#f0f0f0"])", "the colors of all palettes");
+    check_text(error_of(desk.ask("overlay", 0, R"({"coverage":{}})")), "\"no-recording\"",
+               "nothing can be shown yet");
+
+    desk.wait(desk.attach(folder + "/programs.rxt"));
+    check_text(error_of(desk.ask("overlay", 1, R"({"coverage":{}})")), "\"ambiguous\"",
+               "nobody knows which program is meant");
+    desk.ask("select", 1, R"({"all_spaces":true})");
+    check(overlay.version == 0, "nothing was drawn");
+    const Value shown = desk.ask("overlay", 1, R"({"coverage":{}})");
+    check_text(show(shown) + '/' + get(shown, {"coverage", "retired"}), "true true - 5 18/16",
+               "the coverage of a recording");
+    check_text(scale(shown), "1 8 ", "the numbers of its colors");
+    check_text(find(0x1000) + find(0x1001) + find(0x1002) + find(0x1004),
+               "#440154#fde725-" + attempted_color.text(), "colors of addresses");
+    const uint64_t version = overlay.version, revision = desk.session.revision();
+    check(version == 1, "it is drawn once");
+    desk.ask("events", 0, R"({"count":true})");
+    desk.ask("describe", 0, R"({"name":"Other"})");
+    desk.ask("bookmarks", 0, R"({"set":2})");
+    check(overlay.version == version && desk.session.revision() > revision,
+          "most questions change nothing about it");
+    check_text(show(desk.ask("overlay")), "true true - 5 18", "asking changes nothing");
+    check(overlay.version == version, "nor does it draw anything");
+
+    // The part of a recording that the user looks at.
+    desk.ask("select", 0, R"({"events":"0:9"})");
+    check(overlay.version == version + 1, "another part is drawn");
+    check_text(show(desk.ask("overlay")), "true true - 3 5", "a part of the recording");
+    desk.ask("select", 0, R"({"everything":true})");
+    const Value timed = desk.ask("overlay", 0, R"({"coverage":{"events":"9:"},"colors":"first"})");
+    check_text(show(timed) + ' ' + scale(timed), "true true - 4 13 9 10 15 17 ",
+               "the order of a part");
+    check_text(find(0x1000) + find(0x1001), "-#440154", "the first address of that part");
+
+    // The look alone.
+    const Value look = desk.ask("overlay", 0, R"({"colors":"observed","palette":["#000000",
+        "#FFffff"],"opacity":60,"unobserved":false,"views":["functions"],
+        "background":"#202020"})");
+    check_text(show(look) + get(look, {"look", "colors"}) + get(look, {"look", "palette"}) +
+                   get(look, {"look", "stops"}) + get(look, {"look", "opacity"}) +
+                   get(look, {"look", "unobserved"}) + get(look, {"look", "views"}) +
+                   get(look, {"scale"}),
+               R"(true true - 4 13"observed"null["#000000","#ffffff"]60false["functions"][])",
+               "another look");
+    check_text(find(0x1001) + find(0x1002), observed_color.text() + '-', "only what was observed");
+    check_text(get(desk.ask("overlay", 0, R"({"opacity":0})"), {"look", "opacity"}), "25",
+               "an opacity for a dark background");
+
+    // Mistakes change nothing.
+    const std::string before = desk.ask("overlay").json();
+    for (const char *options :
+         {R"({"colors":"red"})", R"({"palette":"red"})", R"({"palette":["#000000"]})",
+          R"({"palette":[]})", R"({"opacity":3})", R"({"opacity":96})", R"({"views":["graph"]})",
+          R"({"background":"dark"})", R"({"off":true,"coverage":{}})", R"({"coverage":3})",
+          R"({"coverage":{"recorded":true}})", R"({"coverage":{"count":true}})", R"({"other":1})",
+          R"({"coverage":{"from":1}})", R"({"coverage":{"module":0}})"})
+        check_text(error_of(desk.ask("overlay", 0, options)), "\"invalid\"",
+                   std::string("options that are wrong: ") + options);
+    check_text(error_of(desk.ask("overlay", 1, R"({"colors":"first"})")), "\"invalid\"",
+               "a recording without coverage");
+    check_text(error_of(desk.ask("overlay", 7, R"({"coverage":{}})")), "\"no-recording\"",
+               "a recording that does not exist");
+    check_text(desk.ask("overlay").json(), before, "mistakes change nothing");
+
+    // Several recordings, of which some can be gone later.
+    const auto attach = [&](const char *name, const std::string &offsets)
+    {
+        write_offsets(place.root / name, offsets);
+        desk.wait(desk.attach(place.root / name));
+    };
+    attach("a.txt", "0133");
+    desk.ask("select", 2, R"({"base":"0x400000"})");
+    attach("b.txt", "02");
+    desk.ask("select", 3, R"({"base":"0x400000"})");
+    const Value several =
+        desk.ask("overlay", 0, R"({"coverage":{"recordings":[2,3]},"colors":"frequency"})");
+    check_text(show(several) + get(several, {"coverage", "retired"}), "true true - 4 6null",
+               "two recordings");
+    const std::string first = R"({"coverage":{"recordings":[2,3]},"colors":"first"})";
+    check_text(error_of(desk.ask("overlay", 0, first)), "\"invalid\"",
+               "events of two recordings have no order");
+    check_text(error_of(desk.ask("overlay", 0, R"({"colors":"first"})")), "\"invalid\"",
+               "nor does what is shown");
+    check_text(show(desk.ask("overlay", 2, R"({"coverage":{"without":3},"colors":"first"})")),
+               "true true - 2 3", "what only one of them has");
+    desk.ask("overlay", 0, R"({"coverage":{"all_recordings":true},"colors":"frequency"})");
+    check_text(show(desk.ask("overlay")), "true true - 6 24", "all recordings");
+    desk.ask("detach", 3);
+    check_text(show(desk.ask("overlay")), "true true - 5 22", "without one of them");
+    desk.ask("overlay", 2, R"({"coverage":{}})");
+    check_text(show(desk.ask("overlay")), "true true - 3 4", "one recording again");
+    desk.ask("detach", 2);
+    check_text(show(desk.ask("overlay")), "true false no-recording", "it is gone");
+    check(!overlay.content && find(0x1000) == "-", "it has no colors");
+
+    // What the active recording has, even while another one is loaded.
+    desk.ask("overlay", 0, R"({"coverage":{}})");
+    write_trace(place.root / "long.txt", 300000);
+    const uint64_t number = desk.attach(place.root / "long.txt");
+    check_text(show(desk.ask("overlay")), "true true - 5 18", "the active recording is another");
+    desk.ask("select", number, "{}");
+    desk.wait(number);
+    check_text(show(desk.ask("overlay")), "true false unmapped", "nothing about the program");
+    desk.ask("select", 1, "{}");
+    check_text(show(desk.ask("overlay")), "true true - 5 18", "the first one is active again");
+    desk.program.image.base = 0x7000000;
+    desk.session.set_program(desk.program.image);
+    check_text(show(desk.ask("overlay")), "true false loading", "while it is mapped again");
+    desk.wait(1);
+    check_text(show(desk.ask("overlay")) + find(0x1001), "true true - 5 18#ffffff",
+               "the program has moved");
+    // It is drawn before the session knows about it.
+    desk.program.image.base = 0x8000000;
+    check_text(find(0x1001), "#ffffff", "a program that has just moved");
+
+    const uint64_t last = overlay.version;
+    const Value off = desk.ask("overlay", 0, R"({"off":true})");
+    check_text(show(off) + get(off, {"look", "colors"}), "false false -\"frequency\"",
+               "it is off, but the look stays");
+    check(overlay.version == last + 1 && !overlay.content, "the colors are gone");
+    desk.ask("select", 1, R"({"events":"0:9"})");
+    check(overlay.version == last + 1, "nothing is left to draw");
 }
 
 // The cache trusts the time of a file only when it is not new.
@@ -1044,6 +1277,8 @@ int main(int argc, char **argv)
     test_workspace(root / "workspace");
     test_answers(folder, Place(root / "answers"));
     test_several(folder, Place(root / "several"));
+    test_functions(folder, Place(root / "functions"));
+    test_overlay(folder, Place(root / "overlay"));
     test_bookmarks(folder, Place(root / "bookmarks"));
     test_restoring(folder, Place(root / "restoring"));
     test_management(folder, Place(root / "management"));

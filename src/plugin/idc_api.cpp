@@ -2331,21 +2331,26 @@ error_t idaapi idc_help(idc_value_t *, idc_value_t *r)
 // Functions actually accepted by the interpreter, which is what the status
 // object and the startup banner report.
 size_t registered_functions = 0;
+// What the interpreter uses for arguments that a script leaves out.
+std::vector<std::vector<idc_value_t>> default_arguments;
 
 void register_functions()
 {
     if (registered_functions != 0)
         return;
-    static const idc_value_t no_text("");
     for_each_entry(
         [](const idc_entry_t &entry)
         {
+            std::vector<idc_value_t> &defaults = default_arguments.emplace_back();
+            if (entry.has_defaults)
+                for (const char *type = entry.args; *type; ++type)
+                    defaults.push_back(*type == VT_STR ? idc_value_t("") : idc_value_t());
             ext_idcfunc_t descriptor;
             descriptor.name = entry.name;
             descriptor.fptr = entry.handler;
             descriptor.args = entry.args;
-            descriptor.defvals = entry.has_optional_text ? &no_text : nullptr;
-            descriptor.ndefvals = entry.has_optional_text ? 1 : 0;
+            descriptor.defvals = defaults.empty() ? nullptr : defaults.data();
+            descriptor.ndefvals = int(defaults.size());
             descriptor.flags = EXTFUN_BASE;
             if (add_idc_func(descriptor))
                 ++registered_functions;
@@ -2359,6 +2364,7 @@ void unregister_functions()
     if (registered_functions == 0)
         return;
     for_each_entry([](const idc_entry_t &entry) { del_idc_func(entry.name); });
+    default_arguments.clear();
     registered_functions = 0;
 }
 

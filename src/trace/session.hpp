@@ -9,6 +9,8 @@
 
 namespace chernobog::trace
 {
+struct Overlay;
+
 // The part of a recording that the user looks at. Everything that is set must
 // apply.
 struct Scope
@@ -197,7 +199,15 @@ class Session
     bool set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording> mapped);
 
     // Grows with every change here, except for the progress of jobs.
-    uint64_t revision() const { return revision_; }
+    uint64_t revision() const { return selection_ + touches_; }
+    // The same for changes after which questions about executions can have other
+    // answers.
+    uint64_t selection() const { return selection_; }
+    // Something else was changed that windows show.
+    void touch() { ++touches_; }
+    // Which coverage the windows of the database show.
+    Overlay &overlay() { return *overlay_; }
+    const Overlay &overlay() const { return *overlay_; }
     // Why the workspace does not keep this session, or empty.
     const std::string &problem() const { return problem_; }
 
@@ -224,7 +234,8 @@ class Session
     std::vector<std::unique_ptr<Attachment>> attachments_;
     std::vector<std::shared_ptr<LoadJob>> abandoned_;
     uint32_t active_ = 0, last_number_ = 0;
-    uint64_t revision_ = 0;
+    uint64_t selection_ = 0, touches_ = 0;
+    std::unique_ptr<Overlay> overlay_;
     std::string problem_;
 };
 } // namespace chernobog::trace

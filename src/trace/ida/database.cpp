@@ -4,6 +4,7 @@
 #include <pro.h>
 #include <bytes.hpp>
 #include <fixup.hpp>
+#include <funcs.hpp>
 #include <ida.hpp>
 #include <idp.hpp>
 #include <loader.hpp>
@@ -149,6 +150,31 @@ DatabaseCode CurrentDatabase::read(uint64_t address, size_t size)
             code.is_fixed[size_t(at - address)] = true;
     }
     return code;
+}
+
+DatabaseFunction describe_function(func_t *function)
+{
+    DatabaseFunction result;
+    result.address = uint64_t(function->start_ea);
+    func_tail_iterator_t areas(function);
+    for (bool has_area = areas.main(); has_area; has_area = areas.next())
+    {
+        const range_t &area = areas.chunk();
+        if (!area.empty())
+            result.areas.push_back({uint64_t(area.start_ea), uint64_t(area.end_ea) - 1});
+    }
+    return result;
+}
+
+std::vector<DatabaseFunction> CurrentDatabase::functions()
+{
+    std::vector<DatabaseFunction> functions;
+    const size_t count = get_func_qty();
+    functions.reserve(count);
+    for (size_t number = 0; number < count; ++number)
+        if (func_t *function = getn_func(number))
+            functions.push_back(describe_function(function));
+    return functions;
 }
 
 std::string CurrentDatabase::path()

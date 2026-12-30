@@ -1,10 +1,10 @@
 #include "requests.hpp"
 #include "bookmark_request.hpp"
 #include "coverage_request.hpp"
+#include "overlay_request.hpp"
 #include <algorithm>
 #include <map>
 #include <stdexcept>
-#include <system_error>
 
 namespace chernobog::trace
 {
@@ -500,6 +500,7 @@ const std::map<std::string, Handler> handlers = {
     {"cancel", ask_cancel},   {"modules", ask_modules},   {"contexts", ask_contexts},
     {"windows", ask_windows}, {"events", ask_events},     {"coverage", ask_coverage},
     {"known", ask_known},     {"cache", ask_cache},       {"bookmarks", ask_bookmarks},
+    {"overlay", ask_overlay},
 };
 
 } // namespace
@@ -518,6 +519,8 @@ std::string refuse(const std::string &code, const std::string &message)
 std::string answer(Session &session, DatabaseReader &database, const Question &question,
                    const Runner &run)
 {
+    const Context context{session, database, question, run};
+    std::string text;
     try
     {
         const auto handler = handlers.find(question.name);
@@ -525,39 +528,15 @@ std::string answer(Session &session, DatabaseReader &database, const Question &q
             throw std::invalid_argument("there is no question \"" + question.name + "\"");
         Options options(question.options);
         session.update();
-        return handler->second({session, database, question, run}, options).json();
+        text = handler->second(context, options).json();
     }
-    catch (const RequestError &error)
+    catch (...)
     {
-        return refuse(error.code, error.what());
+        const Problem problem = describe_failure();
+        text = refuse(problem.code, problem.message);
     }
-    catch (const Cancelled &)
-    {
-        return refuse("cancelled", "the question was cancelled");
-    }
-    catch (const std::invalid_argument &error)
-    {
-        return refuse("invalid", error.what());
-    }
-    catch (const UnavailableError &error)
-    {
-        return refuse("unavailable", error.what());
-    }
-    catch (const FormatError &error)
-    {
-        return refuse("damaged", error.what());
-    }
-    catch (const StorageError &error)
-    {
-        return refuse("storage", error.what());
-    }
-    catch (const std::system_error &error)
-    {
-        return refuse("storage", error.what());
-    }
-    catch (const std::exception &error)
-    {
-        return refuse("internal", error.what());
-    }
+    // The question, or a job that has ended, can have changed what was observed.
+    update_overlay(context);
+    return text;
 }
 } // namespace chernobog::trace

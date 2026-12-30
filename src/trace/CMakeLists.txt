@@ -94,6 +94,7 @@ add_library(
     bytes.cpp
     cache.cpp
     calls.cpp
+    colors.cpp
     coverage.cpp
     coverage_request.cpp
     database.cpp
@@ -105,7 +106,10 @@ add_library(
     json.cpp
     kinds.cpp
     mapping.cpp
+    observation.cpp
     options.cpp
+    overlay.cpp
+    overlay_request.cpp
     program_code.cpp
     progress.cpp
     query.cpp
@@ -115,6 +119,7 @@ add_library(
     requests.cpp
     session.cpp
     sha256.cpp
+    statements.cpp
     store.cpp
     summary.cpp
     value.cpp
@@ -183,6 +188,9 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_mapping COMMAND chernobog_trace_mapping_tests
                                                   "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_overlay_tests "${_trace_root}/tests/trace_overlay_tests.cpp")
+    target_link_libraries(chernobog_trace_overlay_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_overlay COMMAND chernobog_trace_overlay_tests)
     add_executable(chernobog_trace_import_tests "${_trace_root}/tests/trace_import_tests.cpp")
     target_link_libraries(chernobog_trace_import_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_import COMMAND chernobog_trace_import_tests

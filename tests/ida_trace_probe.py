@@ -7,6 +7,7 @@ names, either as the main program or as a library:
     tests/run_ida_smoke.py --set CHERNOBOG_TRACE_PROBE=run.rxt PROGRAM tests/ida_trace_probe.py
 """
 
+import bisect
 import hashlib
 import json
 import os
@@ -16,6 +17,7 @@ import traceback
 import ida_auto
 import ida_bytes
 import ida_expr
+import ida_funcs
 import ida_idaapi
 import ida_idp
 import ida_loader
@@ -23,6 +25,7 @@ import ida_nalt
 import ida_pro
 import ida_segment
 import ida_ua
+import idautils
 
 sys.dont_write_bytecode = True
 
@@ -114,6 +117,52 @@ def check_coverage(recording):
         is_same = ida_bytes.get_bytes(int(row["address"], 16), len(recorded)) == recorded
         require(is_same == (event["code"] == "same"), "the code at %s" % row["address"])
     return rows, counts
+
+
+def check_functions(recording, rows):
+    """Compare the functions with the addresses that ran in them."""
+    options = {"functions": True, "first": True, "limit": 1000}
+    functions = all_rows("coverage", recording, 0, unobserved=True, **options)
+    count = answer("coverage", recording, functions=True, limit=1)["functions"]
+    require(len(functions) == count == ida_funcs.get_func_qty(), "the number of functions")
+    executed = [int(row["address"], 16) for row in rows]
+    observed = []
+    for function in functions:
+        start = int(function["address"], 16)
+        areas = list(idautils.Chunks(start))
+        inside = [
+            row
+            for first, end in areas
+            for row in rows[bisect.bisect_left(executed, first) : bisect.bisect_left(executed, end)]
+        ]
+        same = [row for row in inside if row["matching"]]
+        size = sum(end - first for first, end in areas)
+        name = "%s of %s" % ("%s", function["address"])
+        require(function["size"] == size, name % "the size")
+        require(function["addresses"] == len(same), name % "addresses")
+        require(function["different"] == len(inside) - len(same), name % "other code")
+        require(function["executions"] == sum(row["matching"] for row in same), name % "executions")
+        entry = next((row["matching"] for row in same if int(row["address"], 16) == start), 0)
+        require(function["entries"] == entry, name % "entries")
+        require(len(same) <= function["covered"] <= size, name % "covered bytes")
+        if all(row["matching"] == row["executions"] for row in same):
+            first = min((row["first"] for row in same), default=None)
+            require(function["first"] == first, name % "the first event")
+        if inside:
+            observed.append(function)
+    require(all_rows("coverage", recording, 0, **options) == observed, "functions that ran")
+    return len(observed)
+
+
+def check_overlay(recording, counts):
+    """What the windows would show, which do not exist here."""
+    shown = answer("overlay", recording, coverage={}, colors="first")
+    require(shown["shown"] and shown["wanted"] and not shown["problem"], "the overlay is there")
+    require(shown["coverage"]["addresses"] == counts["addresses"], "addresses of the overlay")
+    require(shown["coverage"]["executions"] == counts["executions"], "its executions")
+    require(answer("overlay") == shown, "it stays")
+    require(error_of("overlay", 0, colors="red") == "invalid", "colors that do not exist")
+    require(not answer("overlay", 0, off=True)["wanted"], "it is off")
 
 
 def check_calls(recording):
@@ -227,6 +276,8 @@ def main():
     require(answer("status", recording)["mapping"] == "verified", "the mapping")
     rows, counts = check_coverage(recording)
     returned = check_calls(recording)
+    functions = check_functions(recording, rows)
+    check_overlay(recording, counts)
 
     # The program moves.
     delta = 0x20000000
@@ -255,6 +306,8 @@ def main():
         event["code"] == "different" and event["database_bytes"][:2] == "%02x" % (original ^ 0xFF),
         "both versions of patched code",
     )
+    patched_rows = all_rows("coverage", recording, 0, limit=1000, first=True)
+    require(check_functions(recording, patched_rows) == functions, "functions with patched code")
     ida_bytes.revert_byte(address)
 
     answer("describe", recording, name="Probe", tags=["a", "b"], notes='"quoted"\nand more')
@@ -269,11 +322,12 @@ def main():
     require(answer("list")["rows"] == [], "a detached recording")
     require(database_digest() == before, "the database was changed")
     print(
-        "[chernobog][trace] PASS %s: %d processes, %d addresses, %d executions, "
+        "[chernobog][trace] PASS %s: %d processes, %d functions, %d addresses, %d executions, "
         "%d calls that returned, code %s"
         % (
             ida_nalt.get_root_filename(),
             processes,
+            functions,
             counts["addresses"],
             counts["executions"],
             returned,

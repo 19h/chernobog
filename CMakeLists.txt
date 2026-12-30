@@ -441,6 +441,7 @@ ida_add_plugin(
     src/plugin/runtime_settings.cpp
     src/trace/ida/database.cpp
     src/trace/ida/desk.cpp
+    src/trace/ida/painter.cpp
     src/ida_analysis/forwarder_inline.cpp
     src/ida_analysis/analysis_config.cpp
     src/ida_analysis/native_classifier.cpp

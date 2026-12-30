@@ -14,13 +14,23 @@ struct DatabaseCode
     std::vector<bool> is_fixed;
 };
 
-// The database that a session belongs to.
+// A function of a database.
+struct DatabaseFunction
+{
+    // Where it starts.
+    uint64_t address = 0;
+    // They do not overlap, and need not be next to each other.
+    std::vector<AddressRange> areas;
+};
+
+// The database that a session belongs to. Only the thread that asks calls it.
 class DatabaseReader
 {
   public:
     virtual ~DatabaseReader() = default;
-    // Is called in the thread that asks.
     virtual DatabaseCode read(uint64_t address, size_t size) = 0;
+    // In the order of their addresses.
+    virtual std::vector<DatabaseFunction> functions() = 0;
 };
 
 // Compares code with the database, which is read in larger pieces and must not

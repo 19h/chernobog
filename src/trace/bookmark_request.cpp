@@ -1,4 +1,5 @@
 #include "bookmark_request.hpp"
+#include "colors.hpp"
 #include "report_parts.hpp"
 #include <algorithm>
 
@@ -19,17 +20,13 @@ bool is_same(const Bookmark &first, const Bookmark &second)
 }
 
 // "#rrggbb", or empty text for no colour.
-std::string check_color(std::string color)
+std::string check_color(const std::string &text)
 {
-    const auto is_digit = [](char character)
-    { return (character >= '0' && character <= '9') || (character >= 'a' && character <= 'f'); };
-    for (char &character : color)
-        if (character >= 'A' && character <= 'F')
-            character = char(character - 'A' + 'a');
-    if (!color.empty() && (color.size() != 7 || color[0] != '#' ||
-                           !std::all_of(color.begin() + 1, color.end(), is_digit)))
-        throw std::invalid_argument("\"color\" must be like \"#80c0ff\"");
-    return color;
+    if (text.empty())
+        return text;
+    if (const std::optional<Color> color = parse_color(text))
+        return color->text();
+    throw std::invalid_argument("\"color\" must be like \"#80c0ff\"");
 }
 
 // Texts that are not there leave the bookmark as it is.

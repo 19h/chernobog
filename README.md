@@ -619,7 +619,8 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_select(recording, options)` | `modules`, `base`, `spaces`, `all_spaces`, or `automatic` to drop them. `window`, `lane`, `context` and `events` (`"100:200"`, `"100:"`) limit later questions, `everything` ends that. `keep_active`: change it without making it the active one. |
 | `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
-| `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. Several recordings can be [put together](#coverage-of-several-recordings) |
+| `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. `functions`: the [functions of the database](#coverage-of-functions) instead of addresses, with `unobserved` also those that did not run. Several recordings can be [put together](#coverage-of-several-recordings) |
+| `chernobog_trace_overlay(recording, options)` | Shows coverage as [colors in the windows](#show-coverage-in-the-windows-of-ida) of this database. `coverage`: an object with the options of `chernobog_trace_coverage` for the choice of recordings and executions. `colors`, `palette`, `opacity`, `unobserved`, `views`, `background`; `off` |
 | `chernobog_trace_bookmarks(recording, options)` | `set`: an event or a list, with `name`, `note`, `color` (`"#80c0ff"`) and `group`; `remove`: events; `remove_group`. `export` adds an object that `import` takes for the same recording, also on another computer. An event that has another bookmark already keeps it, unless there is `replace` |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
 
@@ -659,6 +660,74 @@ or `manual`, and `unusable` tells why others were left out. The limits that were
 set with `chernobog_trace_select()` apply to each recording. Other limits by
 windows, events, threads, processes or modules mean something else in every
 recording, and are refused.
+
+#### Coverage of functions
+
+```python
+trace("coverage", 0, functions=True)["rows"]                # functions that ran
+trace("coverage", 0, functions=True, unobserved=True)       # and all others
+```
+
+A row has the `address` and `size` of a function with all of its parts; `covered`,
+the bytes of instructions that ran; `addresses`, their number; `entries`, how
+often the first instruction ran; `executions`, `retired` and, with `first`, the
+first event of all instructions together. `different` counts addresses at which
+something else ran than the database shows. These say nothing about the function
+and are in none of the other numbers. `functions` in the answer is the number of
+all functions of the database.
+
+#### Show coverage in the windows of IDA
+
+`chernobog_trace_overlay` colors the disassembly, the graph, the pseudocode and
+the list of functions.
+
+```python
+trace("overlay", 0, coverage={}, colors="observed")         # what ran at all
+trace("overlay", 0, coverage={}, colors="frequency")        # how often
+trace("overlay", 0, coverage={"events": "5000:9000"})       # in a part of it
+trace("overlay", 0, coverage={"process": 102})              # in one process
+trace("overlay", 0, coverage={"recordings": [1, 2, 3]})     # in any recording
+trace("overlay", 0, coverage={"recordings": [1, 2, 3], "shared": True})     # in all
+trace("overlay", 1, coverage={"without": [2, 3]})           # only in the first one
+trace("overlay", 0, coverage={}, colors="first")            # in which order
+trace("overlay", 0, palette="cividis", opacity=30)          # only another look
+trace("overlay", 0, off=True)
+```
+
+The colors are only drawn. Nothing is stored in the database, and an instruction,
+a node, a function or a line of pseudocode that has a color of its own keeps it:
+a small mark at the start of the line, or bold text in the list of functions,
+tells about the coverage instead.
+
+| `colors` | |
+|---|---|
+| `observed` | One color for what ran, and another one for code that was not observed, unless `unobserved` is false. Not observed does not mean that it never runs. |
+| `frequency` | A color between those of `palette` for the number of executions that completed, on a logarithmic scale up to the greatest number |
+| `first` | A color for the place of the first event among the first events of all addresses. It needs a single wanted recording, because the events of several ones have no order. |
+
+Two more colors have a fixed meaning: `attempted` when no execution completed, and
+`different` when something else ran than the database shows. An answer lists them
+in `meaning`, and in `scale` some numbers with their colors. The palettes
+`viridis`, `cividis`, `plasma` and `grays` get brighter from the first color to
+the last one, so that people who do not see all colors can use them; `palettes`
+under `look` in the answer has their colors. A list of
+2 to 16 colors such as `["#202060", "#ffe060"]` is possible, too. `opacity` is a
+number from 5 to 95, or 0 for one that keeps text legible. `background` is the
+color behind the text, such as `"#202020"`: with it, all colors differ from the
+background, and the list of functions can have them, because its colors cannot be
+transparent. `views` limits the windows to some of `disassembly`, `pseudocode`
+and `functions`.
+
+A line of pseudocode has the color of the instructions that its statement was
+made from, and the highest number of them. When two statements were made from the
+same instructions, a recording cannot tell which of them ran, and both only have
+the small mark. Statements without instructions of their own, such as `break`,
+have no color.
+
+The colors follow the recordings: another scope, an address space or a file that
+was read again changes them after the next question. When they cannot be shown any
+longer, `shown` is false and `problem` tells why. Without options, the function
+only answers what is shown.
 
 ### Browse the Execution Timeline
 
@@ -966,7 +1035,8 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_contexts(recording)` | Threads or CPUs, and address spaces |
 | `chernobog_trace_windows(recording)` | Recording windows |
 | `chernobog_trace_events(recording, options)` | Executed instructions in their order |
-| `chernobog_trace_coverage(recording, options)` | Executed addresses with counts |
+| `chernobog_trace_coverage(recording, options)` | Executed addresses or functions with counts |
+| `chernobog_trace_overlay(recording, options)` | Show coverage as colors in the windows of the database |
 | `chernobog_trace_known()` | Recordings that this or other databases have used |
 | `chernobog_trace_bookmarks(recording, options)` | Marked events of a recording, with names, notes, colors and groups |
 | `chernobog_trace_cache(options)` | Data that was derived from recordings; can be removed |
@@ -1229,6 +1299,9 @@ and checks that nothing in the database has changed. `tests/ida_trace_view_probe
 uses the window for recordings in the graphical IDA, where `xvfb-run` can take the
 place of a display. `tests/ida_trace_timeline_probe.py` does the same with the
 timeline, and compares where its keys lead with a list of all events.
+`tests/ida_trace_overlay_probe.py` finds the pixels of every visible line in the
+disassembly, the graph, the pseudocode and the list of functions, and compares
+their colors with the coverage, also where the user has chosen a color.
 
 The program-model test target is independent of both the IDA SDK and rax;
 it also provides optional reproducible [hashing benchmarks](tests/PROGRAM_MODEL_BENCHMARK.md).

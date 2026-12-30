@@ -1,4 +1,5 @@
 #include "coverage_request.hpp"
+#include "observation.hpp"
 #include <algorithm>
 
 namespace chernobog::trace
@@ -168,9 +169,10 @@ Value count_coverage(const ProgramCoverage &coverage, DatabaseReader *database)
     return result;
 }
 
-// The recordings of a question about several ones.
-Value start_combined(const Session &session, const CoverageOrder &order,
-                     const ProgramCoverage &coverage)
+} // namespace
+
+void describe_parts(Value &result, const Session &session, const CoverageOrder &order,
+                    const ProgramCoverage &coverage)
 {
     Value recordings = Value::list(), omissions = Value::list();
     for (size_t part = 0; part < order.parts.size(); ++part)
@@ -197,14 +199,10 @@ Value start_combined(const Session &session, const CoverageOrder &order,
         row.set("message", Value::text(omission.message));
         omissions.push(std::move(row));
     }
-    Value result = Value::object();
-    result.set("schema", Value::number(report_schema));
     result.set("recordings", std::move(recordings));
     // Of all recordings, those that could not be used.
     result.set("unusable", std::move(omissions));
-    return result;
 }
-} // namespace
 
 CoverageOrder read_coverage(const Context &context, Options &options)
 {
@@ -275,10 +273,20 @@ Value ask_coverage(const Context &context, Options &options)
     view.from = options.number("from").value_or(0);
     view.ranges = options.flag("ranges");
     view.limit = read_limit(options, usual_limit);
-    const bool counts = options.flag("count");
+    const bool counts = options.flag("count"), has_functions = options.flag("functions"),
+               shows_unobserved = options.flag("unobserved");
     options.finish();
     const FilterOrder &filter = order.parts.front().filter;
     const bool is_program = filter.is_program;
+    if (counts + view.ranges + has_functions > 1)
+        throw std::invalid_argument(
+            "only one of \"count\", \"ranges\" and \"functions\" is possible");
+    if (has_functions && !is_program)
+        throw std::invalid_argument("\"functions\" are those of the database, which is only "
+                                    "about the program");
+    if (shows_unobserved && !has_functions)
+        throw std::invalid_argument("\"unobserved\" needs \"functions\"");
+    const uint64_t base = context.session.program().base;
     Value start = order.is_combined ? Value() : start_answer(find_loaded(context));
     ProgramCoverage coverage;
     Table table;
@@ -286,7 +294,7 @@ Value ask_coverage(const Context &context, Options &options)
         [&](Progress *progress)
         {
             coverage = find_program_coverage(order, progress);
-            if (counts)
+            if (counts || has_functions)
                 return;
             view.is_relative = !is_program && !filter.filter.images.empty();
             view.has_failures = coverage.has_failures;
@@ -295,12 +303,31 @@ Value ask_coverage(const Context &context, Options &options)
             table = describe_coverage(join_code(coverage.code), view);
         });
     if (order.is_combined)
-        start = start_combined(context.session, order, coverage);
+    {
+        start = Value::object();
+        start.set("schema", Value::number(report_schema));
+        describe_parts(start, context.session, order, coverage);
+    }
     start.set("addresses", Value::text(is_program ? "database" : "recording"));
     if (counts)
     {
         start.set("coverage", count_coverage(coverage, is_program ? &context.database : nullptr));
         return start;
+    }
+    if (has_functions)
+    {
+        const std::vector<DatabaseFunction> functions = context.database.functions();
+        CodeComparer comparer(context.database);
+        FunctionView shown;
+        shown.from = view.from;
+        shown.limit = view.limit;
+        shown.shows_unobserved = shows_unobserved;
+        shown.shows_first = order.has_first;
+        shown.has_failures = coverage.has_failures;
+        start.set("functions", Value::number(functions.size()));
+        return finish_answer(std::move(start),
+                             describe_functions(ObservedCode(coverage.code, base), functions, base,
+                                                comparer, shown));
     }
     if (is_program && !view.ranges)
         add_code(table, coverage.code, context.database);
