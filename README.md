@@ -508,7 +508,7 @@ command changes or deletes a recording or an older trace.
 |---|---|---|
 | `rax-user --trace` | Addresses and bytes of instructions; threads only when they ran in parallel | Registers and memory; whether an instruction completed; the mode of 32-bit Arm code, except where only Thumb is possible |
 | `rax --trace` (x86) | Instructions, and changes of eight general registers, the flags and XMM0 to XMM15 | R8 to R15; memory; instructions that the emulator did not log |
-| `rax-user --mem-trace` (x86) | Addresses of instructions, and their memory accesses with up to eight bytes of the contents | Bytes of instructions; registers. Its memory maps are not imported yet. |
+| `rax-user --mem-trace` (x86) | Addresses of instructions, and their memory accesses with up to eight bytes of the contents; what was mapped when a thread started | Bytes of instructions; registers; when maps changed, and whether they were shared |
 
 No older trace says that one line directly follows the one before it, or whether
 its end is the end of the program. Converted recordings therefore never claim

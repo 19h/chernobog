@@ -1,4 +1,6 @@
 #include "importer.hpp"
+#include "trace/rxt/system.hpp"
+#include <algorithm>
 
 // A file has a header of 16 bytes: "RAXTRC1\n", a version and an instruction
 // set. Records of 32 bytes follow: tag, size, length of a name (2 bytes),
@@ -8,6 +10,9 @@
 //
 // Accesses follow the record of their instruction, which has no bytes. A value
 // has at most eight bytes, even when the access was larger.
+//
+// A snapshot is followed by all maps that there are. There is one whenever a
+// thread starts, so that nothing tells when maps have changed since.
 namespace chernobog::trace::importing
 {
 namespace
@@ -59,8 +64,32 @@ class MemoryImport
     {
     }
 
+    void snapshot()
+    {
+        finish_snapshot();
+        snapshot_.emplace();
+    }
+    void map(const Record &record, std::string name, uint64_t number)
+    {
+        if (record.value <= record.address)
+            return omit("maps that are not understood", number);
+        // The names of files can have another encoding, which a recording does
+        // not allow.
+        if (!is_utf8({name.data(), name.size()}))
+            std::replace_if(
+                name.begin(), name.end(), [](char character) { return uint8_t(character) >= 0x80; },
+                '?');
+        // One without a snapshot belongs to what is there.
+        if (!snapshot_)
+            snapshot_ = maps_;
+        constexpr uint8_t known_access =
+            rxt::access::read | rxt::access::write | rxt::access::execute;
+        snapshot_->push_back({record.address, record.value - record.address,
+                              uint8_t(record.size & known_access), std::nullopt, std::move(name)});
+    }
     void instruction(const Record &record)
     {
+        finish_snapshot();
         Thread &thread = find(record.thread);
         write(thread);
         thread.waiting = record.address;
@@ -72,6 +101,7 @@ class MemoryImport
         const uint64_t rest = record.address + known;
         if (!record.size || record.address + record.size < record.address)
             return lose_record("records that are not understood", number);
+        finish_snapshot();
         Thread &thread = find(record.thread);
         rxt::LaneWriter &writer = thread.source->writer();
         if (thread.waiting && *thread.waiting == record.instruction)
@@ -101,6 +131,7 @@ class MemoryImport
     void advance(uint64_t position) { importer_.advance(position); }
     ImportReport finish()
     {
+        finish_snapshot();
         write_all();
         return importer_.finish();
     }
@@ -116,11 +147,60 @@ class MemoryImport
     Thread &find(uint32_t number)
     {
         Thread &thread = threads_[number];
+        if (thread.source)
+            return thread;
         // Zero stands for threads that were not told apart.
-        if (!thread.source)
-            thread.source =
-                &importer_.source(number ? std::optional<uint64_t>(number) : std::nullopt);
+        thread.source = &importer_.source(number ? std::optional<uint64_t>(number) : std::nullopt);
+        for (const rxt::MapEvent &map : maps_)
+            write_map(thread.source->writer(), map);
         return thread;
+    }
+    static void write_map(rxt::LaneWriter &writer, const rxt::MapEvent &map)
+    {
+        Output event;
+        event.varint(map.address);
+        event.varint(map.length);
+        event.varint(map.access);
+        // Its position in the file is not known.
+        event.varint(0);
+        event.text(map.name);
+        writer.system_event(rxt::system_code::mapped, std::move(event));
+    }
+    static void write_unmap(rxt::LaneWriter &writer, const rxt::MapEvent &map)
+    {
+        Output event;
+        event.varint(map.address);
+        event.varint(map.length);
+        writer.system_event(rxt::system_code::unmapped, std::move(event));
+    }
+    // Tells every thread what is different now.
+    void finish_snapshot()
+    {
+        if (!snapshot_)
+            return;
+        const auto is_in = [](const std::vector<rxt::MapEvent> &maps, const rxt::MapEvent &wanted)
+        {
+            return std::any_of(maps.begin(), maps.end(),
+                               [&](const rxt::MapEvent &map)
+                               {
+                                   return map.address == wanted.address &&
+                                          map.length == wanted.length &&
+                                          map.access == wanted.access && map.name == wanted.name;
+                               });
+        };
+        write_all();
+        for (auto &entry : threads_)
+        {
+            rxt::LaneWriter &writer = entry.second.source->writer();
+            for (const rxt::MapEvent &map : maps_)
+                if (!is_in(*snapshot_, map))
+                    write_unmap(writer, map);
+            for (const rxt::MapEvent &map : *snapshot_)
+                if (!is_in(maps_, map))
+                    write_map(writer, map);
+        }
+        maps_ = std::move(*snapshot_);
+        snapshot_.reset();
     }
     void write(Thread &thread)
     {
@@ -138,6 +218,9 @@ class MemoryImport
 
     Importer importer_;
     std::map<uint32_t, Thread> threads_;
+    // What is mapped now, and the snapshot that is being read.
+    std::vector<rxt::MapEvent> maps_;
+    std::optional<std::vector<rxt::MapEvent>> snapshot_;
 };
 } // namespace
 
@@ -179,15 +262,16 @@ ImportReport import_memory_trace(Bytes file, const Properties &properties, const
             import.access(record, number);
         else if (record.tag == map_tag_code)
         {
-            import.omit("memory maps", number);
             if (cursor.remaining() < record.name)
             {
                 import.lose_record("records without an end", number);
                 break;
             }
-            cursor.take(record.name);
+            import.map(record, cursor.take(record.name).text(), number);
         }
-        else if (record.tag != snapshot_tag_code)
+        else if (record.tag == snapshot_tag_code)
+            import.snapshot();
+        else
         {
             // A length could be hidden in it, so nothing after it is certain.
             import.lose_record("records of an unknown kind, which end the import", number);

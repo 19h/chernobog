@@ -2,6 +2,7 @@
 #include "trace/import.hpp"
 #include "trace/query.hpp"
 #include "trace/report.hpp"
+#include "trace/rxt/system.hpp"
 #include "trace/rxt/writer.hpp"
 
 #include <algorithm>
@@ -356,6 +357,39 @@ struct Imported
                 return omission.count;
         return 0;
     }
+    // Changes of the mapped memory in a lane, each after the number of
+    // instructions before it.
+    std::string maps(size_t lane) const
+    {
+        std::string text;
+        uint64_t begin = 0;
+        const rxt::Recording &recording = store->recording();
+        for (size_t number = 0; number < recording.lanes().at(lane).chunks.size(); ++number)
+        {
+            const rxt::Chunk chunk = recording.chunk(recording.lanes()[lane], number);
+            for (const rxt::Event &event : chunk.events())
+            {
+                const std::optional<rxt::SystemEvent> change = rxt::decode_system_event(event);
+                char line[128] = "";
+                if (!change)
+                    continue;
+                if (const auto *map = std::get_if<rxt::MapEvent>(&*change))
+                    std::snprintf(line, sizeof line, "%llu +%llx:%llx %u %s\n",
+                                  static_cast<unsigned long long>(begin + event.position),
+                                  static_cast<unsigned long long>(map->address),
+                                  static_cast<unsigned long long>(map->length),
+                                  unsigned(map->access), map->name.c_str());
+                else if (const auto *unmap = std::get_if<rxt::UnmapEvent>(&*change))
+                    std::snprintf(line, sizeof line, "%llu -%llx:%llx\n",
+                                  static_cast<unsigned long long>(begin + event.position),
+                                  static_cast<unsigned long long>(unmap->address),
+                                  static_cast<unsigned long long>(unmap->length));
+                text += line;
+            }
+            begin += chunk.instructions();
+        }
+        return text;
+    }
 };
 
 Imported import_bytes(Bytes bytes)
@@ -523,9 +557,11 @@ void test_memory_trace()
     put_record(out, run, 15, 0x1006, 0, 0x1006, 0);
     const Imported trace = import_bytes(out.view());
     check(trace.report.format == SourceFormat::memory_trace && trace.report.instructions == 4 &&
-              trace.omitted("memory maps") == 1 &&
+              trace.report.omissions.size() == 1 &&
               trace.omitted("accesses without their instruction") == 1,
           "a memory trace is read");
+    check(trace.maps(0) == "0 +1000:1000 5 a program\n" && trace.maps(1) == trace.maps(0),
+          "every thread has the maps");
     check(trace.json(0, "accesses") ==
               "[{\"kind\":\"write\",\"address\":\"0x8000\",\"size\":4,\"value\":\"0x12345678\"},"
               "{\"kind\":\"read\",\"address\":\"0x9000\",\"size\":8,\"value\":\"0x5\"}]",
@@ -540,6 +576,34 @@ void test_memory_trace()
           "a memory trace has no bytes and registers");
     check(trace.json(0, "context") == "null" && trace.json(3, "context") == "77",
           "thread zero stands for unknown threads");
+
+    // Maps change when another thread starts, and at the end.
+    Output maps = memory_trace_header();
+    put_record(maps, snapshot, 0, 0, 0, 0, 0);
+    put_record(maps, map, 1, 0x1000, 0x2000, 0, 0, "a");
+    put_record(maps, map, 0xf3, 0x2000, 0x4000, 0, 0);
+    put_record(maps, map, 1, 0x5000, 0x5000, 0, 0, "empty");
+    put_record(maps, run, 15, 0x1000, 0, 0x1000, 7);
+    put_record(maps, run, 15, 0x1001, 0, 0x1001, 7);
+    put_record(maps, snapshot, 0, 0, 0, 0, 0);
+    put_record(maps, map, 1, 0x1000, 0x2000, 0, 0, "a");
+    put_record(maps, map, 1, 0x2000, 0x3000, 0, 0);
+    put_record(maps, map, 5, 0x3000, 0x4000, 0, 0, "caf\xe9");
+    put_record(maps, run, 15, 0x3000, 0, 0x3000, 8);
+    put_record(maps, run, 15, 0x1002, 0, 0x1002, 7);
+    put_record(maps, map, 2, 0x8000, 0x9000, 0, 0, "more");
+    const Imported mapped = import_bytes(maps.view());
+    check(mapped.report.instructions == 4 && mapped.report.omissions.size() == 1 &&
+              mapped.omitted("maps that are not understood") == 1,
+          "a trace with several snapshots");
+    check(mapped.maps(0) == "0 +1000:1000 1 a\n0 +2000:2000 3 \n2 -2000:2000\n2 +2000:1000 1 \n"
+                            "2 +3000:1000 5 caf?\n3 +8000:1000 2 more\n",
+          "the first thread sees the changes: " + mapped.maps(0));
+    check(mapped.maps(1) == "0 +1000:1000 1 a\n0 +2000:1000 1 \n0 +3000:1000 5 caf?\n"
+                            "1 +8000:1000 2 more\n",
+          "the second thread starts with the later maps: " + mapped.maps(1));
+    check(!mapped.store->recording().config().has(rxt::Capability::mappings),
+          "nobody promises that these are all changes");
 
     // A record of another kind can have any length.
     Output other = memory_trace_header();
