@@ -1,0 +1,25 @@
+#pragma once
+#include "effects.hpp"
+#include "happenings.hpp"
+#include "value.hpp"
+
+// Members that several kinds of rows have.
+namespace chernobog::trace
+{
+template <typename Number> Value describe_number(const std::optional<Number> &number)
+{
+    return number ? Value::number(*number) : Value();
+}
+Value describe_context(uint64_t context);
+// The process of an address space, when it belongs to one.
+Value describe_process(const History &history, const std::optional<uint32_t> &space);
+// A number of `size` bytes from its bytes in ascending order. Those that are
+// not known become question marks.
+std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes);
+Value describe_register(const rxt::Register &entry, const RegisterChange &change);
+// Adds how a thread or a process ended.
+void set_ending(Value &row, const std::optional<rxt::Ending> &ending);
+// An object with "kind", which is the name of the kind, and what is known about
+// it. `lane` has the event.
+Value describe_happening(const Store &store, uint32_t lane, const Happening &happening);
+} // namespace chernobog::trace

@@ -1,5 +1,6 @@
 #pragma once
 #include "cache.hpp"
+#include "calls.hpp"
 #include "coverage.hpp"
 #include "import.hpp"
 #include "mapping.hpp"
@@ -47,6 +48,10 @@ Table describe_events_before(const Store &store, const Filter &filter, uint64_t 
 const std::vector<std::string> &event_columns();
 void visit_events(const Store &store, const Filter &filter, uint64_t from,
                   const std::function<void(const Value &)> &visit, Progress *progress = nullptr);
+// The event of the other end of a call, or no row when it was not found. The
+// result also has "certain" and "reason".
+Table describe_call_end(const Store &store, const CallEnd &end, Progress *progress = nullptr);
+void set_call_end(Value &result, const CallEnd &end);
 // Executed addresses, or ranges of them, from address `from` on. With images in
 // the filter, all addresses are offsets from the first byte of the image.
 Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,

@@ -31,6 +31,7 @@ class Options
     std::optional<uint64_t> number(const std::string &name);
     std::optional<std::string> text(const std::string &name);
     // A list, or only one item. Empty when it is missing.
+    std::vector<uint64_t> numbers(const std::string &name);
     std::vector<uint32_t> positions(const std::string &name);
     std::vector<std::string> texts(const std::string &name);
     std::vector<AddressRange> addresses(const std::string &name);
@@ -52,6 +53,27 @@ class Options
 // Throws std::invalid_argument when the recording does not have a lane, module
 // or address space of the filter.
 void check_filter(const Store &store, const Filter &filter, Progress *progress = nullptr);
-// Position in `rxt::Architecture::registers`. Throws std::invalid_argument.
-size_t find_register(const Store &store, const std::string &name);
+// The same for an event.
+void check_event(const Store &store, uint64_t event);
+
+// Parts of a filter that have names in the recording.
+struct FilterNames
+{
+    // Registers of which the instruction must change one.
+    std::vector<std::string> registers;
+    // What the instruction must be, or what must have happened to it or next to
+    // it. One of them is enough.
+    std::vector<std::string> types;
+    // Numbers of processes of which one must have run the instruction.
+    std::vector<uint64_t> processes;
+};
+// The possible types: "call", "jump", "indirect-call", "indirect-jump",
+// "conditional-jump", "return" and "system" for instructions, where the first
+// two include the indirect ones, and the name of each `Kind`.
+std::vector<std::string> event_types();
+// Checks the filter and adds the names. Throws std::invalid_argument for a name
+// that does not exist, and UnavailableError when the recording does not tell
+// about processes.
+void complete_filter(const Store &store, const FilterNames &names, Filter &filter,
+                     Progress *progress = nullptr);
 } // namespace chernobog::trace

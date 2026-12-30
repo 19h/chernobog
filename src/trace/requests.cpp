@@ -166,7 +166,7 @@ struct FilterOrder
 {
     // Without the addresses of the program.
     Filter filter;
-    std::vector<std::string> registers;
+    FilterNames names;
     // Only the program, or only these addresses of the database.
     bool is_program = false;
     std::vector<AddressRange> addresses;
@@ -191,7 +191,9 @@ FilterOrder read_filter(Options &options, const Scope &scope)
         filter.accesses.push_back({range, false, true});
     for (const AddressRange &range : options.addresses("accesses"))
         filter.accesses.push_back({range, true, true});
-    order.registers = options.texts("changes");
+    order.names.registers = options.texts("changes");
+    order.names.types = options.texts("type");
+    order.names.processes = options.numbers("process");
     read_scope(options).apply(filter);
     if (!options.flag("everything"))
         scope.apply(filter);
@@ -201,11 +203,13 @@ FilterOrder read_filter(Options &options, const Scope &scope)
 Filter make_filter(const FilterOrder &order, const LoadedRecording &recording, Progress *progress)
 {
     Filter filter = order.filter;
-    for (const std::string &name : order.registers)
-        filter.registers.push_back(find_register(recording.store(), name));
-    check_filter(recording.store(), filter, progress);
+    const auto complete = [&]
+    { complete_filter(recording.store(), order.names, filter, progress); };
     if (!order.is_program)
+    {
+        complete();
         return filter;
+    }
     const Mapping &mapping = recording.mapping;
     const std::optional<Filter> program = mapping.filter();
     if (!program)
@@ -214,6 +218,7 @@ Filter make_filter(const FilterOrder &order, const LoadedRecording &recording, P
     filter.images = program->images;
     filter.spaces = program->spaces;
     filter.addresses = program->addresses;
+    complete();
     if (order.addresses.empty())
         return filter;
     filter.addresses.clear();
@@ -602,8 +607,40 @@ Value ask_windows(const Context &context, Options &options)
                          describe_windows(*attachment.loaded->trace.summary));
 }
 
+// The return of a call, or the call of a return.
+Value ask_call_end(const Context &context, Options &options)
+{
+    const Attachment &attachment = find_loaded(context);
+    const std::shared_ptr<const LoadedRecording> loaded = attachment.loaded;
+    const std::optional<uint64_t> call = options.number("return_of"),
+                                  back = options.number("call_of");
+    options.finish();
+    if (call && back)
+        throw std::invalid_argument("\"return_of\" does not fit \"call_of\"");
+    Value start = start_answer(attachment);
+    Table table;
+    std::vector<PlacedCode> places;
+    CallEnd end;
+    context.run(
+        [&](Progress *progress)
+        {
+            const Store &store = loaded->store();
+            check_event(store, call ? *call : *back);
+            end = call ? find_return(store, *call, progress) : find_call(store, *back, progress);
+            table = describe_call_end(store, end, progress);
+            places = place_events(table, *loaded);
+        });
+    add_event_code(table, places, context.database);
+    Value result = finish_answer(std::move(start), std::move(table));
+    set_call_end(result, end);
+    return result;
+}
+
 Value ask_events(const Context &context, Options &options)
 {
+    // No filter is needed to find one event.
+    if (options.has("return_of") || options.has("call_of"))
+        return ask_call_end(context, options);
     const Attachment &attachment = find_loaded(context);
     const std::shared_ptr<const LoadedRecording> loaded = attachment.loaded;
     const FilterOrder order = read_filter(options, attachment.scope);

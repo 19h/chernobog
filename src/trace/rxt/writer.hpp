@@ -34,10 +34,11 @@ class RecordingWriter
     Sha256 identity_;
 };
 
-// Collects the instructions of a lane in which one context runs.
+// Collects the instructions of a lane.
 class LaneWriter
 {
   public:
+    // `context` runs first.
     LaneWriter(RecordingWriter &file, const std::string &name, uint64_t context);
 
     // The number of a static instruction for `instruction`.
@@ -49,6 +50,9 @@ class LaneWriter
     void memory_unknown(uint64_t address, uint64_t length);
     // Execution was left out, with this number of instructions if it is known.
     void gap(std::optional<uint64_t> instructions);
+    // Another context goes on, with the registers that it had. They are not known
+    // when it has not run before.
+    void switch_to(uint64_t context);
     // Registers may have changed, so that none is known any more.
     void forget_registers();
     // Something that `decode_system_event` reads, with a code from
@@ -148,8 +152,11 @@ class LaneWriter
     bool barrier_ = false;
     size_t weight_ = 0;
     Shadow shadow_;
-    // At the start of the chunk and now.
-    Registers first_registers_, registers_;
+    Registers registers_;
+    // The contexts of the chunk, with their registers at its start.
+    std::vector<std::pair<uint64_t, Registers>> contexts_;
+    // The registers of contexts that do not run now.
+    std::map<uint64_t, Registers> waiting_;
 
     uint64_t chunks_ = 0;
     IndexBuilder index_{0};

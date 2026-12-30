@@ -46,7 +46,8 @@ class Value
     void append_json(std::string &out) const;
     std::string json() const;
     // On one line, with control characters replaced: "-" when it is missing,
-    // "name=value name=value" for an object and "item; item" for a list.
+    // "name=value name=value" for an object and "item; item" for a list, or
+    // "item,item" for a list in an object.
     std::string plain() const;
 
   private:

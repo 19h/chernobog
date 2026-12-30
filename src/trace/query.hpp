@@ -42,6 +42,11 @@ struct Filter
     // Positions in `History::spaces`. The instruction must run in one of them,
     // unless there are none.
     std::vector<uint32_t> spaces;
+    // The instruction must have one of these flows, or something of `kinds` must
+    // have happened to it or next to it as `Happenings` tells, unless both are
+    // empty.
+    FlowSet flows;
+    KindSet kinds;
     // Position in `rxt::Recording::lanes`.
     std::optional<uint32_t> lane;
     std::optional<uint64_t> context, window;
@@ -54,8 +59,8 @@ struct Filter
 class Query
 {
   public:
-    // Throws UnavailableError. The progress is used when images or address
-    // spaces are wanted and nobody has asked for the history yet.
+    // Throws UnavailableError. The progress is used when images, address spaces
+    // or happenings are wanted and nobody has asked for the history yet.
     Query(const Store &store, Filter filter, Progress *progress = nullptr);
 
     // The first event from `event` on.
@@ -115,17 +120,24 @@ class Query
     };
 
     void check_available() const;
-    // Whether forms are chosen by address, image or register.
+    void check_types() const;
+    // Without kinds, the flow is a property of the forms.
+    bool chooses_flows() const { return !filter_.flows.empty() && filter_.kinds.empty(); }
+    // Whether forms are chosen by address, image, register or flow.
     bool chooses_forms() const
     {
-        return !filter_.addresses.empty() || !filter_.images.empty() || !filter_.registers.empty();
+        return !filter_.addresses.empty() || !filter_.images.empty() ||
+               !filter_.registers.empty() || chooses_flows();
     }
     Selection select(uint32_t lane) const;
     std::vector<uint32_t> select_forms(const Store::LaneData &data) const;
     std::vector<ImagePart> select_images(uint32_t lane) const;
-    // Leaves only those that change a wanted register.
+    // Leaves only those that change a wanted register and have a wanted flow.
+    void keep_wanted(const Store::LaneData &data, std::vector<uint32_t> &forms) const;
     void keep_changing(const Store::LaneData &data, std::vector<uint32_t> &forms) const;
     rxt::ChunkSet select_by_access(const rxt::Index &group) const;
+    // For a filter with kinds.
+    rxt::ChunkSet select_by_type(const Store::LaneData &data, size_t group) const;
     bool is_wanted_space(const std::optional<uint32_t> &space) const;
     // Whether all instructions of a segment find an image at its addresses, or
     // none of them. Nothing when it depends on the instruction.
@@ -137,10 +149,13 @@ class Query
     // The instructions of a chunk that fit by event, context, window and
     // address space.
     std::vector<Run> runs(size_t segment, const Section &section) const;
-    Choice choose(size_t segment, const Section &section) const;
+    // The section must outlive the choice.
+    Choice choose(size_t segment, const std::shared_ptr<const Section> &section) const;
     // A flag for each local form that is one of `wanted`, which ascend.
     static std::vector<uint8_t> flag_forms(const rxt::Chunk &chunk,
                                            const std::vector<uint32_t> &wanted);
+    std::vector<uint8_t> find_types(size_t segment,
+                                    const std::shared_ptr<const Section> &section) const;
     std::vector<uint8_t> find_in_images(size_t segment, const Section &section) const;
     std::vector<uint8_t> find_accesses(const Store::Segment &segment, const Section &section,
                                        const std::vector<uint8_t> &forms) const;

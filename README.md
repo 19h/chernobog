@@ -452,6 +452,9 @@ chernobog-trace events run.rxt --before 5000 --changes rax --limit 1
                                                      # what set RAX before event 5000
 chernobog-trace events run.rxt --writes 0x7ff0:0x8000
                                                      # what wrote to this memory
+chernobog-trace events run.rxt --type system-call    # what called the system
+chernobog-trace events run.rxt --return-of 1200      # where the call at event 1200
+                                                     # had returned
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
 chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
 chernobog-trace contexts run.rxt                     # guest threads or CPUs
@@ -471,7 +474,25 @@ and the exit status. The same input always gives the same output.
 
 The filters by registers and memory (`--changes`, `--reads`, `--writes`,
 `--accesses`) need a recording that has every such change. For others they fail
-with their own exit status instead of finding nothing.
+with their own exit status instead of finding nothing. The same holds for a
+`--type` that the recording does not tell, and for `--process` when it does not
+have the processes of an emulated operating system.
+
+`flow` is the type of an instruction. For a branch, `target` is where it really
+went, and `taken` tells whether a conditional one jumped. `before` and `after`
+list what happened next to an instruction: system calls and their results,
+signals and exceptions, another thread or CPU that went on, changes of modules,
+memory maps, address spaces and privileges, and places where execution was left
+out. When another thread goes on after an instruction, `after` has what still
+happened to its own thread. Everything else comes `before` the next instruction.
+
+`--return-of` and `--call-of` find the other end of a call by the addresses of
+the call and of the instruction behind it. A recursive function that was left in
+another way, as with `longjmp`, can make them find the return of an outer call.
+If it is not clear how execution came to the end of the call, or if a part was
+left out, they find nothing and say why. For the kernel of a machine the result is
+marked as not certain, because a CPU can go on with another thread, which the
+recording does not show.
 
 `modules` has one row for each image and address, so an image that is loaded again
 gets another number, and a forked process has its own copies. With `--module`,
@@ -581,15 +602,15 @@ versions. An address space of a machine is never presented as a process.
 | `chernobog_trace_status(recording, options)` | `wait`: milliseconds until it should be loaded |
 | `chernobog_trace_select(recording, options)` | `modules`, `base`, `spaces`, `all_spaces`, or `automatic` to drop them. `window`, `lane`, `context` and `events` (`"100:200"`, `"100:"`) limit later questions, `everything` ends that. `keep_active`: change it without making it the active one. |
 | `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
-| `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count` |
+| `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `recorded`: addresses of the recording instead of the database |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
 
 The filters are `address` (`"0x401200"`, or `"0x401200:0x401300"` without the last
 one, or a list) and `program` for the program of the database, or
 `recorded_address`, `module` and `space` for anything in the recording; `reads`,
-`writes`, `accesses` and `changes` as in `chernobog-trace`; and `window`, `lane`,
-`context` and `events`. With `everything`, the limits from
+`writes`, `accesses`, `changes`, `type` and `process` as in `chernobog-trace`; and
+`window`, `lane`, `context` and `events`. With `everything`, the limits from
 `chernobog_trace_select()` do not apply.
 
 Attached recordings, their names and choices are remembered for the file of the

@@ -1,0 +1,233 @@
+#include "report_parts.hpp"
+#include <algorithm>
+
+namespace chernobog::trace
+{
+namespace
+{
+std::string describe_access_rights(uint8_t rights)
+{
+    std::string text = "---";
+    if (rights & rxt::access::read)
+        text[0] = 'r';
+    if (rights & rxt::access::write)
+        text[1] = 'w';
+    if (rights & rxt::access::execute)
+        text[2] = 'x';
+    return text;
+}
+
+Value describe_name(const std::string &name) { return name.empty() ? Value() : Value::text(name); }
+
+Value describe_address(const std::optional<uint64_t> &address)
+{
+    return address ? Value::address(*address) : Value();
+}
+
+const char *name_of(rxt::Cause cause)
+{
+    constexpr const char *names[] = {nullptr, "instruction", "interrupt", "signal", "call"};
+    return names[size_t(cause)];
+}
+
+void set_range(Value &row, uint64_t address, uint64_t length)
+{
+    row.set("address", Value::address(address));
+    row.set("size", Value::address(length));
+}
+
+void set_rights(Value &row, uint8_t rights)
+{
+    row.set("access", Value::text(describe_access_rights(rights)));
+    row.set("shared", Value::boolean(rights & rxt::access::shared));
+}
+
+// The registers that an event changed outside the recorded instructions.
+Value describe_registers(const rxt::Architecture &architecture, const rxt::Event &event)
+{
+    std::vector<std::optional<uint64_t>> cells(architecture.cells);
+    event.each_register([&](uint16_t cell, uint64_t value) { cells[cell] = value; });
+    Value registers = Value::object();
+    for (size_t number = 0; number < architecture.registers.size(); ++number)
+    {
+        const rxt::Register &entry = architecture.registers[number];
+        const auto first = cells.begin() + entry.cell, last = first + entry.cells();
+        if (std::any_of(first, last, [](const auto &cell) { return cell.has_value(); }))
+            registers.set(entry.name, describe_register(entry, {number, {first, last}}));
+    }
+    return registers;
+}
+
+// Adds what is known about an event of the system.
+struct SystemWriter
+{
+    const History &history;
+    uint32_t lane;
+    Value &row;
+
+    void operator()(const rxt::ProcessEvent &event) const
+    {
+        row.set("process", Value::number(event.process));
+        row.set("space", describe_number(history.find_space(lane, event)));
+    }
+    void operator()(const rxt::TranslationEvent &event) const
+    {
+        row.set("space", describe_number(history.find_space(lane, event)));
+        row.set("translation", Value::boolean(event.tables.has_value()));
+        row.set("root", event.tables ? Value::address(event.tables->root) : Value());
+    }
+    void operator()(const rxt::PrivilegeEvent &event) const
+    {
+        row.set("privilege", Value::number(event.level));
+    }
+    void operator()(const rxt::Module &event) const { set_module(event.number); }
+    void operator()(const rxt::UnloadEvent &event) const { set_module(event.module); }
+    void operator()(const rxt::MapEvent &event) const
+    {
+        set_range(row, event.address, event.length);
+        set_rights(row, event.access);
+        row.set("offset", describe_address(event.offset));
+        row.set("name", describe_name(event.name));
+    }
+    void operator()(const rxt::UnmapEvent &event) const
+    {
+        set_range(row, event.address, event.length);
+    }
+    void operator()(const rxt::ProtectEvent &event) const
+    {
+        set_range(row, event.address, event.length);
+        set_rights(row, event.access);
+    }
+    void operator()(const rxt::CallEvent &event) const
+    {
+        row.set("context", describe_context(event.context));
+        row.set("number", describe_number(event.number));
+        row.set("name", describe_name(event.name));
+        Value arguments = Value::list();
+        for (const uint64_t argument : event.arguments)
+            arguments.push(Value::address(argument));
+        row.set("arguments", std::move(arguments));
+    }
+    void operator()(const rxt::ReturnEvent &event) const
+    {
+        row.set("context", describe_context(event.context));
+        row.set("number", describe_number(event.number));
+        row.set("value", Value::address(event.value));
+        row.set("failed", Value::boolean(event.has_failed));
+    }
+    void operator()(const rxt::ExceptionEvent &event) const
+    {
+        const char *cause = name_of(event.cause);
+        row.set("context", describe_context(event.context));
+        row.set("cause", cause ? Value::text(cause) : Value());
+        row.set("number", Value::number(event.number));
+        row.set("name", describe_name(event.name));
+        row.set("detail", Value::address(event.detail));
+        row.set("address", describe_address(event.address));
+        row.set("source", Value::address(event.source));
+    }
+    void operator()(const rxt::ResumeEvent &event) const
+    {
+        row.set("context", describe_context(event.context));
+    }
+    void operator()(const rxt::ThreadEvent &event) const
+    {
+        row.set("context", describe_context(event.context));
+        if (event.ending)
+            set_ending(row, event.ending);
+    }
+    void operator()(const rxt::ProcessEndEvent &event) const
+    {
+        row.set("process", Value::number(event.process));
+        set_ending(row, event.ending);
+    }
+    void operator()(const rxt::CpuEvent &event) const
+    {
+        row.set("context", describe_context(event.context));
+    }
+
+    void set_module(uint64_t number) const
+    {
+        const std::optional<uint32_t> image = history.find_module(lane, number);
+        const LoadedImage *loaded = image ? &history.images()[*image] : nullptr;
+        row.set("module", describe_number(image));
+        row.set("base", loaded ? Value::address(loaded->module.base) : Value());
+        row.set("path", loaded ? describe_name(loaded->module.path) : Value());
+    }
+};
+} // namespace
+
+Value describe_context(uint64_t context)
+{
+    return context == rxt::unknown_context ? Value() : Value::number(context);
+}
+
+Value describe_process(const History &history, const std::optional<uint32_t> &space)
+{
+    const AddressSpace::OfProcess *owner = space ? history.spaces()[*space].process() : nullptr;
+    return owner ? Value::number(owner->process) : Value();
+}
+
+std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes)
+{
+    constexpr char digits[] = "0123456789abcdef";
+    std::string text = "0x";
+    for (size_t at = bytes.size(); at-- > 0;)
+    {
+        const std::optional<uint8_t> byte = bytes[at];
+        text += byte ? digits[*byte >> 4] : '?';
+        text += byte ? digits[*byte & 15] : '?';
+    }
+    return text;
+}
+
+Value describe_register(const rxt::Register &entry, const RegisterChange &change)
+{
+    if (entry.bits <= 64 && change.cells.front())
+        return Value::address(*change.cells.front());
+    std::vector<std::optional<uint8_t>> bytes;
+    for (const std::optional<uint64_t> &cell : change.cells)
+        for (unsigned byte = 0; byte < 8 && bytes.size() < (entry.bits + 7u) / 8; ++byte)
+            bytes.push_back(cell ? std::optional<uint8_t>(uint8_t(*cell >> (8 * byte)))
+                                 : std::nullopt);
+    return Value::text(wide_number(bytes));
+}
+
+void set_ending(Value &row, const std::optional<rxt::Ending> &ending)
+{
+    row.set("end", ending ? Value::text(ending->is_killed ? "killed" : "exited") : Value());
+    row.set("status", ending ? Value::number(ending->status) : Value());
+}
+
+Value describe_happening(const Store &store, uint32_t lane, const Happening &happening)
+{
+    const rxt::Event &event = *happening.event;
+    Value row = Value::object();
+    row.set("kind", Value::text(name_of(happening.kind)));
+    switch (happening.kind)
+    {
+    case Kind::gap:
+        row.set("instructions", event.counted ? Value::number(event.value) : Value());
+        return row;
+    case Kind::window:
+        row.set("window", Value::number(event.value));
+        return row;
+    case Kind::context_switch:
+        row.set("context", describe_context(event.value));
+        return row;
+    case Kind::registers:
+        row.set("registers", describe_registers(store.recording().config().architecture, event));
+        return row;
+    case Kind::memory:
+        // The contents can be large.
+        set_range(row, event.value, event.bytes.size ? event.bytes.size : event.length);
+        row.set("known", Value::boolean(event.code == rxt::EventCode::memory));
+        return row;
+    default:
+        break;
+    }
+    if (const std::optional<rxt::SystemEvent> decoded = rxt::decode_system_event(event))
+        std::visit(SystemWriter{store.history(), lane, row}, *decoded);
+    return row;
+}
+} // namespace chernobog::trace

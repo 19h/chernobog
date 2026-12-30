@@ -54,6 +54,13 @@ void append_csv(const std::string &text, std::string &out)
     out += '"';
 }
 
+// Whether there is something to show.
+bool has_content(const Value &value)
+{
+    const Value::List *items = value.items();
+    return !value.is_missing() && !(items && items->empty());
+}
+
 // Aligned columns. Those for which no row has a value are left out.
 std::string render_columns(const Table &table)
 {
@@ -61,7 +68,7 @@ std::string render_columns(const Table &table)
     for (const std::string &column : table.columns)
         if (table.rows.empty() ||
             std::any_of(table.rows.begin(), table.rows.end(),
-                        [&](const Value &row) { return !row.find(column)->is_missing(); }))
+                        [&](const Value &row) { return has_content(*row.find(column)); }))
             columns.push_back(column);
     std::vector<std::vector<std::string>> lines{columns};
     std::vector<size_t> widths(columns.size());

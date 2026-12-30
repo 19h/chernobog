@@ -417,6 +417,32 @@ void test_answers(const std::string &folder, const Place &place)
     check_text(error_of(desk.ask("events", 0, R"({"limit":1000001})")), "\"invalid\"",
                "too many rows");
 
+    // Types, processes and the ends of calls
+    check_text(rows(desk.ask("events", 0, R"({"type":["return","thread-ended"]})"),
+                    {"event", "flow", "target"}),
+               "3 return 0x558123401001, 8 return 0x558123401001, 23 sequential -",
+               "events of some types");
+    check_text(rows(desk.ask("events", 0, R"({"type":"system","program":true,"limit":2})"),
+                    {"event", "database_address"}),
+               "1 0x11001, 4 0x11001", "events of a type in the program");
+    check_text(rows(desk.ask("events", 0, R"({"process":102})"), {"event"}), "13, 14, 15",
+               "events of a process");
+    check_text(rows(desk.ask("events", 0, R"({"program":true,"process":[102]})"), {"event"}),
+               "13, 15", "events of the program in a process");
+    check_text(error_of(desk.ask("events", 0, R"({"process":9})")), "\"invalid\"",
+               "a process that does not exist");
+    check_text(error_of(desk.ask("events", 0, R"({"type":"ret"})")), "\"invalid\"",
+               "a type that does not exist");
+    check_text(error_of(desk.ask("events", 0, R"({"type":"cpu-reset"})")), "\"unavailable\"",
+               "a type that was not recorded");
+    const Value call = desk.ask("events", 0, R"({"call_of":3})");
+    check_text(rows(call, {"event"}) + get(call, {"certain"}) + get(call, {"reason"}),
+               "null\"the recording does not have the call\"", "a call that was not recorded");
+    check_text(error_of(desk.ask("events", 0, R"({"return_of":3})")), "\"invalid\"",
+               "the end of something that is no call");
+    check_text(error_of(desk.ask("events", 0, R"({"return_of":3,"lane":0})")), "\"invalid\"",
+               "the end of a call with a filter");
+
     // The scope is the part that is looked at.
     chosen = desk.ask("select", 0, R"({"context":102,"events":"0:15"})");
     check_text(get(chosen, {"scope"}), R"({"context":102,"events":"0:15"})", "the scope");

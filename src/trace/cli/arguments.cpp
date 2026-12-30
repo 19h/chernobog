@@ -43,6 +43,19 @@ Options for events, export and coverage:
                        Addresses of instructions are then offsets from its
                        first byte, also in the results of coverage.
   --space N            Only this address space; `spaces` lists them
+  --process N          Only this process of an emulated operating system
+  --type TYPE          Only this type of instruction: call, jump, return,
+                       conditional-jump, system, indirect-call or
+                       indirect-jump, where call and jump include the indirect
+                       ones. Or only instructions to which this happened:
+                       faulted, partial, emulated or rewound. Or only those next
+                       to which this happened: gap, window, switch, process,
+                       translation, privilege, exception, resumed, system-call,
+                       system-return, loaded, unloaded, mapped, unmapped,
+                       protected, thread-started, thread-ended, process-ended,
+                       cpu-started, cpu-stopped, cpu-reset, cpu-saved, memory or
+                       registers. `before` and `after` in the results tell what
+                       it was.
   --lane N             Only this lane; `inspect` lists them
   --context N          Only this guest thread or CPU
   --window N           Only this recording window
@@ -52,9 +65,14 @@ Options for events, export and coverage:
   --before N           The last events before this one (events)
   --limit N            Print at most N rows (events: 100, coverage: all)
   --count              Print only the number of events (events)
+  --return-of N        The event with which execution went on after the call at
+                       event N had returned (events). No filter fits this one
+                       and the next one.
+  --call-of N          The call from which the return at event N came (events)
   --ranges             Join adjacent instructions (coverage)
-The first seven can be repeated. One of several addresses, registers, accesses,
-modules or spaces is enough, but each kind of option has to apply.
+The first nine can be repeated. One of several addresses, registers, accesses,
+modules, spaces, processes or types is enough, but each kind of option has to
+apply.
 
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
@@ -174,7 +192,7 @@ const Option options[] = {
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.addresses.push_back(parse_address(value, option)); }},
     {"--changes", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
-     { arguments.registers.push_back(value); }},
+     { arguments.names.registers.push_back(value); }},
     {"--reads", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.accesses.push_back({parse_address(value, option), true, false}); }},
@@ -190,6 +208,11 @@ const Option options[] = {
     {"--space", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.spaces.push_back(parse_index(value, option)); }},
+    {"--process", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.names.processes.push_back(parse_number(value, option)); }},
+    {"--type", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.names.types.push_back(value); }},
     {"--lane", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.lane = parse_index(value, option); }},
@@ -217,6 +240,12 @@ const Option options[] = {
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
     {"--count", only(Command::events), nullptr, &Arguments::count},
+    {"--return-of", only(Command::events),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.return_of = parse_number(value, option); }},
+    {"--call-of", only(Command::events),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.call_of = parse_number(value, option); }},
     {"--ranges", only(Command::coverage), nullptr, &Arguments::ranges},
     {"--cache", caching, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.cache = value; }},
@@ -251,13 +280,18 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
 {
     const Command command = arguments.command;
     bool has_format = false;
+    size_t event_options = 0;
     for (const Option *option : used)
     {
         if (!(option->commands & only(command)))
             throw UsageError(std::string(option->name) + " does not fit " +
                              command_names[size_t(command)]);
         has_format |= std::string(option->name) == "--format";
+        // Every command has the others.
+        event_options += !(option->commands & only(Command::inspect));
     }
+    if ((arguments.return_of || arguments.call_of) && event_options > 1)
+        throw UsageError("--return-of and --call-of do not fit other options for events");
     if (command == Command::import && arguments.output.empty())
         throw UsageError("import needs -o with the name of the recording");
     if (arguments.before && (arguments.count || arguments.from))

@@ -92,18 +92,22 @@ add_library(
     chernobog_trace_core STATIC
     bytes.cpp
     cache.cpp
+    calls.cpp
     coverage.cpp
     database.cpp
     effects.cpp
     file.cpp
+    happenings.cpp
     history.cpp
     identity.cpp
     json.cpp
+    kinds.cpp
     mapping.cpp
     options.cpp
     progress.cpp
     query.cpp
     report.cpp
+    report_parts.cpp
     requests.cpp
     session.cpp
     sha256.cpp
@@ -118,6 +122,7 @@ add_library(
     rxt/chunk.cpp
     rxt/column.cpp
     rxt/config.cpp
+    rxt/flow.cpp
     rxt/form.cpp
     rxt/index.cpp
     rxt/page.cpp
@@ -166,6 +171,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_history_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_history COMMAND chernobog_trace_history_tests
                                                   "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_flow_tests "${_trace_root}/tests/trace_flow_tests.cpp")
+    target_link_libraries(chernobog_trace_flow_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_flow COMMAND chernobog_trace_flow_tests
+                                               "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_mapping_tests "${_trace_root}/tests/trace_mapping_tests.cpp")
     target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_mapping COMMAND chernobog_trace_mapping_tests

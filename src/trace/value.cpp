@@ -152,7 +152,13 @@ std::string Value::plain() const
             if (!out.empty())
                 out += ' ';
             append_printable(member.first, out);
-            out += '=' + member.second.plain();
+            out += '=';
+            // The object itself can be in a list.
+            if (const List *entries = member.second.items())
+                for (const Value &entry : *entries)
+                    out += (&entry == &entries->front() ? "" : ",") + entry.plain();
+            else
+                out += member.second.plain();
         }
     else
         out = "-";

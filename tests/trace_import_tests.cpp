@@ -55,7 +55,7 @@ struct ExpectedAccess
 };
 struct ExpectedInstruction
 {
-    uint64_t address = 0;
+    uint64_t context = 0, address = 0;
     uint8_t mode = 0;
     std::vector<uint8_t> bytes;
     bool after_gap = false;
@@ -88,8 +88,9 @@ class LaneModel
 {
   public:
     LaneModel(rxt::RecordingWriter &file, const std::string &name, uint64_t context, uint64_t seed)
-        : writer_(file, name, context), random_{seed}, registers_(test_cells)
+        : writer_(file, name, context), random_{seed}, context_(context)
     {
+        registers_[context].resize(test_cells);
     }
     void step()
     {
@@ -103,7 +104,7 @@ class LaneModel
         else if (kind == 1)
         {
             writer_.forget_registers();
-            registers_.assign(test_cells, std::nullopt);
+            registers_[context_].assign(test_cells, std::nullopt);
         }
         else if (kind < 5)
         {
@@ -112,6 +113,12 @@ class LaneModel
         }
         else if (kind < 7)
             writer_.memory_unknown(address(), 1 + random_.below(kind == 5 ? 100 : 5000000));
+        else if (kind < 11)
+        {
+            context_ = 20 + random_.below(3);
+            registers_[context_].resize(test_cells);
+            writer_.switch_to(context_);
+        }
         instruction();
     }
     void finish() { writer_.finish(rxt::EndReason::unknown, "a detail"); }
@@ -128,6 +135,7 @@ class LaneModel
     {
         ExpectedInstruction entry;
         const uint64_t place = random_.below(random_.below(50) ? 20 : 2000);
+        entry.context = context_;
         entry.address = 0x1000 + 4 * place;
         entry.mode = uint8_t(place % 7 ? 64 : random_.below(3));
         // Some code changes.
@@ -160,9 +168,9 @@ class LaneModel
                 const uint64_t value = random_.below(2) ? random_.below(100) : random_.next();
                 writer_.change(cell, value);
                 entry.changes[cell] = value;
-                registers_[cell] = value;
+                registers_[context_][cell] = value;
             }
-        entry.registers = registers_;
+        entry.registers = registers_[context_];
         writer_.instruction(site);
         expected_.push_back(std::move(entry));
     }
@@ -170,7 +178,9 @@ class LaneModel
     rxt::LaneWriter writer_;
     Random random_;
     bool gap_ = false;
-    std::vector<std::optional<uint64_t>> registers_;
+    uint64_t context_;
+    // Of each context
+    std::map<uint64_t, std::vector<std::optional<uint64_t>>> registers_;
     std::vector<ExpectedInstruction> expected_;
 };
 
@@ -270,7 +280,8 @@ void compare(const Store &store, uint32_t lane, const std::vector<ExpectedInstru
     {
         const ExpectedInstruction &entry = expected[at];
         const Execution execution = store.execution(events[at]);
-        bool same = execution.instruction == at && execution.form->address == entry.address &&
+        bool same = execution.instruction == at && execution.context == entry.context &&
+                    execution.form->address == entry.address &&
                     execution.form->mode == entry.mode && execution.form->bytes == entry.bytes &&
                     execution.after_gap == entry.after_gap;
         const Effects effects = reader.read(events[at]);
@@ -321,10 +332,13 @@ void test_writer(uint64_t seed, uint32_t chunk_instructions, size_t instructions
     compare_filters(*store, lanes[0].instructions(), random, name);
     check(recording.lanes()[0].name == "first" && recording.lanes()[0].end->detail == "a detail",
           name + " has its texts");
-    uint64_t in_contexts = 0;
+    std::map<uint64_t, uint64_t> in_contexts, expected;
     for (const ContextSummary &context : summarize(*store).contexts)
-        in_contexts += context.context == 7 && !context.lane ? context.instructions : 0;
-    check(in_contexts == lanes[0].instructions().size(), name + " counts its contexts");
+        if (!context.lane)
+            in_contexts[context.context] = context.instructions;
+    for (const ExpectedInstruction &entry : lanes[0].instructions())
+        ++expected[entry.context];
+    check(in_contexts == expected && expected.size() > 1, name + " counts its contexts");
 
     // Without the directory, the pages in front of it still tell everything.
     size_t cut = size_t(recording.directory().end);
@@ -423,6 +437,9 @@ void test_user_text()
           "an instruction keeps its address, bytes and mode");
     check(trace.json(2, "bytes") == "null" && trace.json(3, "mode") == "\"32\"",
           "an instruction can lack its bytes");
+    check(trace.json(0, "flow") == "\"sequential\"" && trace.json(1, "flow") == "\"system\"" &&
+              trace.json(2, "flow") == "null" && trace.json(1, "target") == "null",
+          "the type of an instruction follows from its bytes");
     check(trace.json(0, "context") == "null", "lines without a thread leave it unknown");
     check(trace.json(1, "after_gap") == "null" && trace.json(1, "outcome") == "null" &&
               trace.json(1, "registers") == "null" && trace.json(1, "accesses") == "null",
@@ -435,6 +452,8 @@ void test_user_text()
     check(arm.json(0, "mode") == "null" && arm.json(1, "mode") == "\"thumb\"" &&
               arm.json(2, "mode") == "\"thumb\"",
           "only certain Thumb instructions get a mode");
+    check(arm.json(0, "flow") == "null" && arm.json(1, "flow") == "\"sequential\"",
+          "without a mode, the type is not known");
 
     const Imported threads = import_text("[tid=12] INS 0x0000000000001000  aarch64  1f 20 03 d5\n"
                                          "[tid=3] INS 0x0000000000001000  aarch64  1f 20 03 d5\n"
@@ -757,8 +776,10 @@ void test_values()
                            "\"list\":[18446744073709551615,true,null],\"address\":\"0x0\"}",
           "values become JSON");
     check(object.plain() == "text=a\"\\\\x0a\\x7fü\\xc2\x85 "
-                            "list=18446744073709551615; yes; - address=0x0",
+                            "list=18446744073709551615,yes,- address=0x0",
           "control characters are not printed");
+    check(Value::list({object, Value::boolean(false)}).plain() == object.plain() + "; no",
+          "a list of an object cannot be taken for the list around it");
     check(Value::address(~uint64_t(0)).json() == "\"0xffffffffffffffff\"", "addresses are text");
 }
 } // namespace

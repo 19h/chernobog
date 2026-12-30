@@ -54,7 +54,21 @@ struct ChunkFacts
     std::optional<uint64_t> last_privilege;
     // Whether instructions after the first one can have another address space.
     bool changes_space = false;
+    ChunkKinds kinds;
 };
+
+void add_kind(const rxt::Chunk &chunk, const rxt::Event &event, ChunkKinds &kinds)
+{
+    const std::optional<Kind> kind = kind_of(event);
+    if (!kind)
+        return;
+    if (event.position >= chunk.instructions())
+        kinds.end.insert(*kind);
+    else if (!event.position)
+        kinds.start.insert(*kind);
+    else
+        kinds.inside.insert(*kind);
+}
 } // namespace
 
 // Goes through the lanes, an origin before the lanes that separated from it.
@@ -134,6 +148,7 @@ ChunkFacts History::Builder::read(const rxt::Chunk &chunk)
     };
     for (const rxt::Event &event : chunk.events())
     {
+        add_kind(chunk, event, facts.kinds);
         switch (uint16_t(event.code))
         {
         case rxt::system_code::process:
@@ -315,6 +330,8 @@ void History::Builder::add_segment(size_t number)
         setting_.privilege = facts.last_privilege;
     state.space = first;
     state.is_only_space = !facts.changes_space;
+    state.kinds = facts.kinds;
+    history_.kinds_ = history_.kinds_ | facts.kinds.all();
 }
 
 void History::Builder::count(const std::optional<uint32_t> &space, const Store::Segment &segment,
@@ -450,22 +467,65 @@ void History::apply(uint32_t lane, const rxt::Event &event, Setting &setting) co
     const rxt::SystemEvent decoded = *rxt::decode_system_event(event);
     if (const auto *privilege = std::get_if<rxt::PrivilegeEvent>(&decoded))
         setting.privilege = privilege->level;
-    else if (const auto *translation = std::get_if<rxt::TranslationEvent>(&decoded))
+    else
+        setting.space = find_space(lane, decoded);
+}
+
+std::optional<uint32_t> History::find_space(uint32_t lane, const rxt::SystemEvent &event) const
+{
+    if (const auto *translation = std::get_if<rxt::TranslationEvent>(&event))
     {
         const auto found = translations_.find(key_of(*translation));
-        setting.space =
-            found == translations_.end() ? std::nullopt : std::optional<uint32_t>(found->second);
+        return found == translations_.end() ? std::nullopt : std::optional<uint32_t>(found->second);
     }
-    else if (const auto *process = std::get_if<rxt::ProcessEvent>(&decoded))
+    const auto *process = std::get_if<rxt::ProcessEvent>(&event);
+    const LaneState &state = lanes_[lane];
+    for (size_t at = state.end_space; process && at-- > state.first_space;)
     {
-        const LaneState &state = lanes_[lane];
-        for (size_t at = state.first_space; at < state.end_space; ++at)
-        {
-            const AddressSpace::OfProcess *space = spaces_[at].process();
-            if (space && space->number == process->space)
-                setting.space = uint32_t(at);
-        }
+        const AddressSpace::OfProcess *space = spaces_[at].process();
+        if (space && space->number == process->space)
+            return uint32_t(at);
     }
+    return std::nullopt;
+}
+
+std::optional<uint32_t> History::find_module(uint32_t lane, uint64_t number) const
+{
+    const LaneState &state = lanes_[lane];
+    for (size_t at = state.end_image; at-- > state.first_image;)
+        if (images_[at].module.number == number)
+            return uint32_t(at);
+    return std::nullopt;
+}
+
+KindSet History::kinds_before(size_t segment) const
+{
+    const Store::Segment &place = store_.segments()[segment];
+    const std::vector<uint32_t> &segments = store_.lane(place.lane).segments;
+    KindSet kinds = chunk_kinds(segment).start;
+    // Chunks without instructions can lie between two instructions.
+    for (uint32_t chunk = place.chunk; chunk-- > 0;)
+    {
+        kinds = kinds | chunk_kinds(segments[chunk]).end;
+        if (store_.segments()[segments[chunk]].instructions)
+            break;
+    }
+    return kinds;
+}
+
+KindSet History::kinds_after(size_t segment) const
+{
+    const Store::Segment &place = store_.segments()[segment];
+    const std::vector<uint32_t> &segments = store_.lane(place.lane).segments;
+    KindSet kinds = chunk_kinds(segment).end;
+    for (uint32_t chunk = place.chunk + 1; chunk < segments.size(); ++chunk)
+    {
+        const ChunkKinds &after = chunk_kinds(segments[chunk]);
+        if (store_.segments()[segments[chunk]].instructions)
+            return kinds | after.start;
+        kinds = kinds | after.end;
+    }
+    return kinds;
 }
 
 std::vector<Stay> History::stays(size_t segment, const rxt::Chunk &chunk) const

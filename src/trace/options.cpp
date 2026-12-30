@@ -18,6 +18,83 @@ std::optional<uint64_t> number_of(const Value &value)
     const std::string *text = value.get_text();
     return text ? parse_number(*text) : std::nullopt;
 }
+
+struct FlowType
+{
+    const char *name;
+    FlowSet flows;
+};
+constexpr FlowType flow_types[] = {
+    {"call", {rxt::Flow::call, rxt::Flow::indirect_call}},
+    {"indirect-call", {rxt::Flow::indirect_call}},
+    {"jump", {rxt::Flow::jump, rxt::Flow::indirect_jump}},
+    {"indirect-jump", {rxt::Flow::indirect_jump}},
+    {"conditional-jump", {rxt::Flow::conditional_jump}},
+    {"return", {rxt::Flow::ret}},
+    {"system", {rxt::Flow::system}},
+};
+
+[[noreturn]] void refuse_name(const std::string &name, const std::vector<std::string> &names)
+{
+    std::string list;
+    for (const std::string &entry : names)
+        list += (list.empty() ? "" : ", ") + entry;
+    throw std::invalid_argument("\"" + name + "\" is not one of " + list);
+}
+
+void add_type(const std::string &name, Filter &filter)
+{
+    for (const FlowType &type : flow_types)
+        if (name == type.name)
+        {
+            filter.flows = filter.flows | type.flows;
+            return;
+        }
+    for (size_t kind = 0; kind < kind_count; ++kind)
+        if (name == name_of(Kind(kind)))
+        {
+            filter.kinds.insert(Kind(kind));
+            return;
+        }
+    refuse_name(name, event_types());
+}
+
+// Position in `rxt::Architecture::registers`.
+size_t find_register(const Store &store, const std::string &name)
+{
+    const std::vector<rxt::Register> &registers = store.recording().config().architecture.registers;
+    std::vector<std::string> names;
+    for (const rxt::Register &entry : registers)
+    {
+        if (entry.name == name)
+            return size_t(&entry - registers.data());
+        names.push_back(entry.name);
+    }
+    if (names.empty())
+        names.push_back("the registers, of which there are none");
+    refuse_name(name, names);
+}
+
+// The address spaces of a process. It gets another one for each program that it
+// runs, and a lane that was forked has its own.
+std::vector<uint32_t> find_process(const Store &store, uint64_t process, Progress *progress)
+{
+    std::vector<uint32_t> spaces;
+    bool has_processes = tells_all(store.recording().config(), Kind::process);
+    const std::vector<AddressSpace> &all = store.history(progress).spaces();
+    for (size_t number = 0; number < all.size(); ++number)
+    {
+        const AddressSpace::OfProcess *owner = all[number].process();
+        has_processes |= owner != nullptr;
+        if (owner && owner->process == process)
+            spaces.push_back(uint32_t(number));
+    }
+    if (!has_processes)
+        throw UnavailableError("the recording does not tell which processes ran");
+    if (spaces.empty())
+        throw std::invalid_argument("there is no process " + std::to_string(process));
+    return spaces;
+}
 } // namespace
 
 std::optional<uint64_t> parse_number(const std::string &text)
@@ -135,6 +212,20 @@ template <typename Take> void Options::for_each_item(const std::string &name, Ta
         take(*value);
 }
 
+std::vector<uint64_t> Options::numbers(const std::string &name)
+{
+    std::vector<uint64_t> numbers;
+    for_each_item(name,
+                  [&](const Value &item)
+                  {
+                      const std::optional<uint64_t> number = number_of(item);
+                      if (!number)
+                          refuse(name, "a number or a list of them");
+                      numbers.push_back(*number);
+                  });
+    return numbers;
+}
+
 std::vector<uint32_t> Options::positions(const std::string &name)
 {
     std::vector<uint32_t> positions;
@@ -215,17 +306,41 @@ void check_filter(const Store &store, const Filter &filter, Progress *progress)
         check(space, store.history(progress).spaces().size(), "address space");
 }
 
-size_t find_register(const Store &store, const std::string &name)
+void check_event(const Store &store, uint64_t event)
 {
-    const std::vector<rxt::Register> &registers = store.recording().config().architecture.registers;
-    std::string names;
-    for (const rxt::Register &entry : registers)
-    {
-        if (entry.name == name)
-            return size_t(&entry - registers.data());
-        names += (names.empty() ? "" : ", ") + entry.name;
-    }
-    throw std::invalid_argument("\"" + name + "\" is not one of " +
-                                (names.empty() ? "the registers, of which there are none" : names));
+    if (event >= store.events())
+        throw std::invalid_argument("there is no event " + std::to_string(event));
+}
+
+std::vector<std::string> event_types()
+{
+    std::vector<std::string> names;
+    for (const FlowType &type : flow_types)
+        names.push_back(type.name);
+    for (size_t kind = 0; kind < kind_count; ++kind)
+        names.push_back(name_of(Kind(kind)));
+    return names;
+}
+
+void complete_filter(const Store &store, const FilterNames &names, Filter &filter,
+                     Progress *progress)
+{
+    check_filter(store, filter, progress);
+    for (const std::string &name : names.registers)
+        filter.registers.push_back(find_register(store, name));
+    for (const std::string &name : names.types)
+        add_type(name, filter);
+    if (names.processes.empty())
+        return;
+    std::vector<uint32_t> spaces;
+    for (const uint64_t process : names.processes)
+        for (const uint32_t space : find_process(store, process, progress))
+            if (filter.spaces.empty() ||
+                std::find(filter.spaces.begin(), filter.spaces.end(), space) != filter.spaces.end())
+                spaces.push_back(space);
+    // An empty list would stand for all of them.
+    if (spaces.empty())
+        throw std::invalid_argument("the process never had one of these address spaces");
+    filter.spaces = std::move(spaces);
 }
 } // namespace chernobog::trace

@@ -40,19 +40,21 @@ file(WRITE "${WORK}/other.txt" "This is not a trace.\n")
 # Events
 expect(
     0
-    "event  lane  window  address  mode  bytes  after_gap
-0      0     0       0x1000   64    90     -
-1      0     0       0x1001   64    ebfd   -
-2      0     0       0x1000   64    90     -
-3      0     0       0x2000   64    c3     yes
+    "event  lane  window  address  mode  bytes  flow        after_gap  before
+0      0     0       0x1000   64    90     sequential  -
+1      0     0       0x1001   64    ebfd   jump        -
+2      0     0       0x1000   64    90     sequential  -
+3      0     0       0x2000   64    c3     return      yes        kind=gap instructions=-
 "
     events
     "${WORK}/user.txt")
+string(CONCAT columns
+              "event,lane,process,space,context,window,privilege,address,module,offset,mode,"
+              "bytes,flow,target,taken,outcome,after_gap,registers,accesses,before,after\n")
 expect(
     0
-    "event,lane,process,space,context,window,privilege,address,module,offset,mode,bytes,outcome,after_gap,registers,accesses
-0,0,,,,0,,0x1000,,,64,90,,,,
-2,0,,,,0,,0x1000,,,64,90,,,,
+    "${columns}0,0,,,,0,,0x1000,,,64,90,sequential,,,,,,,,
+2,0,,,,0,,0x1000,,,64,90,sequential,,,,,,,,
 "
     events
     "${WORK}/user.txt"
@@ -64,8 +66,9 @@ string(
         first
         "{\"event\":0,\"lane\":0,\"process\":null,\"space\":null,\"context\":null,\"window\":0,"
         "\"privilege\":null,\"address\":\"0x1000\",\"module\":null,\"offset\":null,\"mode\":null,"
-        "\"bytes\":\"50\",\"outcome\":null,\"after_gap\":null,\"registers\":{\"rsp\":\"0xfff8\"},"
-        "\"accesses\":null}")
+        "\"bytes\":\"50\",\"flow\":\"sequential\",\"target\":null,\"taken\":null,"
+        "\"outcome\":null,\"after_gap\":null,\"registers\":{\"rsp\":\"0xfff8\"},"
+        "\"accesses\":null,\"before\":[],\"after\":[]}")
 expect(
     0
     "{\"schema\":1,\"rows\":[${first}],\"next\":1}\n"
@@ -117,7 +120,7 @@ expect(
     json
     --from
     1)
-expect(0 "~^event  lane  process  space  [^\n]*  accesses\nchernobog-trace: " events
+expect(0 "~^event  lane  process  space  [^\n]*  before  after\nchernobog-trace: " events
        "${WORK}/user.txt" --address 0x3000)
 
 # Coverage and contexts
@@ -219,11 +222,10 @@ expect(
     "${programs}")
 expect(
     0
-    "event,lane,process,space,context,window,privilege,address,module,offset,mode,bytes,outcome,after_gap,registers,accesses
-2,0,100,0,0,0,,0x7f0000000500,1,0x500,64,90,retired,no,,
-7,0,100,0,0,0,,0x7f0000100500,2,0x500,64,90,retired,no,,
-14,1,102,2,102,0,,0x7f0000100500,5,0x500,64,90,retired,no,,
-"
+    "~^${columns}2,0,100,0,0,0,,0x7f0000000500,1,0x500,64,90,sequential,,,retired,no,,,[^\n]*
+7,0,100,0,0,0,,0x7f0000100500,2,0x500,64,90,sequential,,,retired,no,,,[^\n]*
+14,1,102,2,102,0,,0x7f0000100500,5,0x500,64,90,sequential,,,retired,no,,,,
+$"
     events
     "${programs}"
     --module
@@ -296,6 +298,108 @@ expect(2 "~there is no such module" events "${WORK}/user.txt" --module 0)
 expect(2 "~--module: there is no such number" events "${programs}" --module 4294967296)
 expect(2 "~--module does not fit spaces" spaces "${programs}" --module 0)
 
+# Types, and what happened between instructions
+string(
+    CONCAT rows
+           "3,0,100,0,0,0,,0x7f0000000501,1,0x501,64,c3,return,0x558123401001,,retired,no,,,,\n"
+           "8,0,100,0,0,0,,0x7f0000100501,2,0x501,64,c3,return,0x558123401001,,retired,no,,,,\n"
+           "15,1,102,2,102,0,,0x558123401004,4,0x1004,64,0f0b,sequential,,,faulted,no,,,,"
+           "kind=process-ended process=102 end=killed status=4\n"
+           "17,0,100,0,100,0,,0x558123401006,0,0x1006,64,8a00,sequential,,,faulted,no,,,"
+           "\"kind=system-call context=100 number=10 name=mprotect "
+           "arguments=0x558123401000,0x1000,0x7; kind=protected address=0x558123401000 size=0x1000 "
+           "access=rwx shared=no; kind=system-return context=100 number=10 value=0x0 failed=no\",\n"
+)
+expect(
+    0
+    "${columns}${rows}"
+    events
+    "${programs}"
+    --type
+    return
+    --type
+    faulted
+    --format
+    csv)
+expect(
+    0
+    "~\"target\":\"0x558123401001\",\"taken\":null,.*\"before\":[[][]],\"after\":[[][]]"
+    events
+    "${programs}"
+    --from
+    3
+    --limit
+    1
+    --format
+    json)
+expect(
+    0
+    "address         size  executions  versions
+0x7f0000000501  1     1           1
+0x7f0000100501  1     1           1
+"
+    coverage
+    "${programs}"
+    --type
+    return)
+expect(
+    0
+    "1\n"
+    events
+    "${WORK}/user.txt"
+    --type
+    gap
+    --count)
+expect(2 "~\"ret\" is not one of call, .*, rewound\n" events "${programs}" --type ret)
+expect(4 "~does not tell about \"privilege\"" events "${programs}" --type privilege)
+expect(4 "~does not tell what kinds of instructions ran" events "${FIXTURES}/partial.rxt" --type
+       call)
+expect(
+    0
+    "3\n"
+    events
+    "${programs}"
+    --process
+    102
+    --count)
+expect(
+    2
+    "~the process never had one of these address spaces"
+    events
+    "${programs}"
+    --process
+    100
+    --space
+    2)
+expect(2 "~there is no process 7" events "${programs}" --process 7)
+expect(4 "~does not tell which processes ran" events "${machine}" --process 7)
+
+# Ends of calls
+expect(0 "~^event [^\n]*\nchernobog-trace: not found: the recording does not have the call\n$"
+       events "${programs}" --call-of 3)
+expect(
+    0
+    "{\"schema\":1,\"rows\":[],\"next\":null,\"certain\":null,\"reason\":\"the recording does not have the call\"}\n"
+    events
+    "${programs}"
+    --call-of
+    3
+    --format
+    json)
+expect(2 "~event 3 is not a completed call" events "${programs}" --return-of 3)
+expect(2 "~there is no event 25" events "${programs}" --call-of 25)
+expect(4 "~does not tell which instructions follow each other" events "${WORK}/user.txt" --call-of
+       3)
+expect(
+    2
+    "~do not fit other options for events"
+    events
+    "${programs}"
+    --call-of
+    3
+    --lane
+    0)
+
 # Paging backwards
 expect(
     0
@@ -351,8 +455,8 @@ expect(4 "~does not have the memory writes" coverage "${FIXTURES}/x86_64.rxt" --
        0x1000:0x2000)
 expect(
     0
-    "event  lane  context  window  address   mode  bytes             registers  accesses
-2      0     0        0       0x401048  64    6b6bb561796f51c7             read 0x1079[4]=0x3020303; read 0x1091[4]=0x1000303; read 0x10a9[4]=0x2010103; read 0x10c1[4]=0x2000003; read 0x10d9[4]=0x2010102
+    "event  lane  context  window  address   mode  bytes             flow        registers  accesses
+2      0     0        0       0x401048  64    6b6bb561796f51c7  sequential             read 0x1079[4]=0x3020303; read 0x1091[4]=0x1000303; read 0x10a9[4]=0x2010103; read 0x10c1[4]=0x2000003; read 0x10d9[4]=0x2010102
 "
     events
     "${FIXTURES}/x86_64.rxt"

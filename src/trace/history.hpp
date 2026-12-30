@@ -1,6 +1,6 @@
 #pragma once
+#include "kinds.hpp"
 #include "progress.hpp"
-#include "rxt/system.hpp"
 #include "store.hpp"
 #include <map>
 #include <tuple>
@@ -98,6 +98,16 @@ struct ThreadEnd
     rxt::Ending ending;
 };
 
+// What the events of a chunk tell about.
+struct ChunkKinds
+{
+    // Before the first instruction, between the others, and after the last one.
+    // In a chunk without instructions everything is at the end.
+    KindSet start, inside, end;
+
+    KindSet all() const { return start | inside | end; }
+};
+
 // What the system around the instructions did, derived from all chunks. It does
 // not change. Everything is empty when the recording does not tell.
 class History
@@ -121,6 +131,24 @@ class History
     std::optional<uint32_t> find_image(uint32_t lane, uint64_t instruction,
                                        const std::optional<uint32_t> &space,
                                        uint64_t address) const;
+    // Positions in `images` and in `spaces` of what an event of a lane names:
+    // `rxt::Module::number`, and an event for a process or for translation
+    // tables.
+    std::optional<uint32_t> find_module(uint32_t lane, uint64_t number) const;
+    std::optional<uint32_t> find_space(uint32_t lane, const rxt::SystemEvent &event) const;
+
+    // What the events of the recording and those of a segment tell about.
+    KindSet kinds() const { return kinds_; }
+    const ChunkKinds &chunk_kinds(size_t segment) const { return segments_[segment].kinds; }
+    // What lies directly before the first instruction of a segment and after its
+    // last one. That includes events of the chunks around it.
+    KindSet kinds_before(size_t segment) const;
+    KindSet kinds_after(size_t segment) const;
+    // What can belong to an instruction of the segment.
+    KindSet kinds_at(size_t segment) const
+    {
+        return kinds_before(segment) | chunk_kinds(segment).inside | kinds_after(segment);
+    }
 
   private:
     struct SegmentState
@@ -130,6 +158,7 @@ class History
         // Of the first instruction.
         std::optional<uint32_t> space;
         bool is_only_space = true;
+        ChunkKinds kinds;
     };
     // Positions in `spaces_` and `images_`.
     struct LaneState
@@ -149,6 +178,7 @@ class History
     std::vector<AddressSpace> spaces_;
     std::vector<LoadedImage> images_;
     std::vector<ThreadEnd> thread_ends_;
+    KindSet kinds_;
     std::vector<SegmentState> segments_;
     std::vector<LaneState> lanes_;
     std::map<TranslationKey, uint32_t> translations_;

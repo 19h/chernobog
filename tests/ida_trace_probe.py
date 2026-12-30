@@ -17,10 +17,12 @@ import ida_auto
 import ida_bytes
 import ida_expr
 import ida_idaapi
+import ida_idp
 import ida_loader
 import ida_nalt
 import ida_pro
 import ida_segment
+import ida_ua
 
 sys.dont_write_bytecode = True
 
@@ -104,6 +106,53 @@ def check_coverage(recording):
     return rows, counts
 
 
+def check_calls(recording):
+    """Compare calls and returns with the analysis of IDA."""
+    returned = 0
+    calls = answer("events", recording, program=True, type="call", limit=200)["rows"]
+    for call in calls:
+        # Another program can have the address, or the code can have changed.
+        if call["code"] != "same" or call["outcome"] != "retired":
+            continue
+        address = int(call["database_address"], 16)
+        instruction = ida_ua.insn_t()
+        size = ida_ua.decode_insn(instruction, address)
+        require(ida_idp.is_call_insn(instruction), "%x is no call" % address)
+        following = answer(
+            "events",
+            recording,
+            lane=call["lane"],
+            context=call["context"],
+            limit=1,
+            **{"from": call["event"] + 1},
+        )["rows"][0]
+        require(following["address"] == call["target"], "the target of event %d" % call["event"])
+        if call["flow"] == "call" and following["database_address"]:
+            callee = instruction.ops[0].addr
+            require(int(following["database_address"], 16) == callee, "the callee of %x" % address)
+        end = answer("events", recording, return_of=call["event"])
+        if not end["rows"]:
+            require(end["reason"], "a missing return without a reason")
+            continue
+        returned += 1
+        back = end["rows"][0]
+        require(int(back["database_address"], 16) == address + size, "the return to %x" % address)
+        require(end["certain"] and end["reason"] is None, "a return in a program is certain")
+        leaving = answer(
+            "events",
+            recording,
+            lane=call["lane"],
+            context=call["context"],
+            limit=1,
+            before=back["event"],
+        )["rows"][0]
+        if leaving["flow"] == "return":
+            start = answer("events", recording, call_of=leaving["event"])
+            require(start["rows"][0]["event"] == call["event"], "the call of a return")
+    require(returned or not calls, "no call returned")
+    return returned
+
+
 def choose_everything(recording):
     """When several processes ran the program, each of them can be chosen alone."""
     status = answer("status", recording)
@@ -150,6 +199,7 @@ def main():
     processes = choose_everything(recording)
     require(answer("status", recording)["mapping"] == "verified", "the mapping")
     rows, counts = check_coverage(recording)
+    returned = check_calls(recording)
 
     # The program moves.
     delta = 0x20000000
@@ -191,12 +241,14 @@ def main():
     require(answer("list")["rows"] == [], "a detached recording")
     require(database_digest() == before, "the database was changed")
     print(
-        "[chernobog][trace] PASS %s: %d processes, %d addresses, %d executions, code %s"
+        "[chernobog][trace] PASS %s: %d processes, %d addresses, %d executions, "
+        "%d calls that returned, code %s"
         % (
             ida_nalt.get_root_filename(),
             processes,
             counts["addresses"],
             counts["executions"],
+            returned,
             counts["code"],
         )
     )

@@ -1,7 +1,6 @@
 #include "report.hpp"
 #include "coverage.hpp"
-#include "effects.hpp"
-#include "history.hpp"
+#include "report_parts.hpp"
 #include <algorithm>
 #include <map>
 
@@ -72,18 +71,6 @@ Value describe_format(rxt::ImageFormat format)
     return name ? Value::text(name) : Value();
 }
 
-template <typename Number> Value describe_number(const std::optional<Number> &number)
-{
-    return number ? Value::number(*number) : Value();
-}
-
-// Adds how a thread or a process ended.
-void set_ending(Value &row, const std::optional<rxt::Ending> &ending)
-{
-    row.set("end", ending ? Value::text(ending->is_killed ? "killed" : "exited") : Value());
-    row.set("status", ending ? Value::number(ending->status) : Value());
-}
-
 Value describe_mode(rxt::Isa isa, uint8_t mode)
 {
     const auto choose = [mode](std::initializer_list<const char *> names)
@@ -124,38 +111,6 @@ Value describe_kind(const OpenTrace &trace)
         if (config.has(capability))
             return Value::text("user");
     return config.has(Capability::domains) ? Value::text("system") : Value();
-}
-
-Value describe_context(uint64_t context)
-{
-    return context == rxt::unknown_context ? Value() : Value::number(context);
-}
-
-// A number of `size` bytes from its bytes in ascending order. Those that are
-// not known become question marks.
-std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes)
-{
-    constexpr char digits[] = "0123456789abcdef";
-    std::string text = "0x";
-    for (size_t at = bytes.size(); at-- > 0;)
-    {
-        const std::optional<uint8_t> byte = bytes[at];
-        text += byte ? digits[*byte >> 4] : '?';
-        text += byte ? digits[*byte & 15] : '?';
-    }
-    return text;
-}
-
-Value describe_register(const rxt::Register &entry, const RegisterChange &change)
-{
-    if (entry.bits <= 64 && change.cells.front())
-        return Value::address(*change.cells.front());
-    std::vector<std::optional<uint8_t>> bytes;
-    for (const std::optional<uint64_t> &cell : change.cells)
-        for (unsigned byte = 0; byte < 8 && bytes.size() < (entry.bits + 7u) / 8; ++byte)
-            bytes.push_back(cell ? std::optional<uint8_t>(uint8_t(*cell >> (8 * byte)))
-                                 : std::nullopt);
-    return Value::text(wide_number(bytes));
 }
 
 Value describe_access(const MemoryAccess &access)
@@ -203,11 +158,13 @@ Value describe_lane(const Store &store, uint32_t number)
     return row;
 }
 
-// The process of an address space, when it belongs to one.
-Value describe_process(const History &history, const std::optional<uint32_t> &space)
+Value describe_happenings(const Store &store, uint32_t lane,
+                          const std::vector<Happening> &happenings)
 {
-    const AddressSpace::OfProcess *owner = space ? history.spaces()[*space].process() : nullptr;
-    return owner ? Value::number(owner->process) : Value();
+    Value list = Value::list();
+    for (const Happening &happening : happenings)
+        list.push(describe_happening(store, lane, happening));
+    return list;
 }
 
 // What the rows of events need besides the store.
@@ -248,6 +205,15 @@ Value describe_event(EventReader &reader, uint64_t event)
     row.set("mode", describe_mode(config.architecture.isa, form.mode));
     row.set("bytes",
             form.bytes.empty() ? Value() : Value::bytes({form.bytes.data(), form.bytes.size()}));
+    const char *flow = trace::name_of(form.flow);
+    row.set("flow", flow ? Value::text(flow) : Value());
+    const std::optional<Continuation> next =
+        is_transfer(form.flow) ? find_continuation(store, execution) : std::nullopt;
+    row.set("target", next ? Value::address(next->address) : Value());
+    const bool is_branch = form.flow == rxt::Flow::conditional_jump;
+    row.set("taken", next && is_branch && !form.bytes.empty()
+                         ? Value::boolean(next->address != form.address + form.bytes.size())
+                         : Value());
     Value outcome;
     if (execution.outcome)
         outcome = Value::text(name_of(*execution.outcome));
@@ -282,6 +248,9 @@ Value describe_event(EventReader &reader, uint64_t event)
     }
     row.set("registers", std::move(registers));
     row.set("accesses", std::move(accesses));
+    const Happenings around = find_happenings(store, event);
+    row.set("before", describe_happenings(store, execution.lane, around.before));
+    row.set("after", describe_happenings(store, execution.lane, around.after));
     return row;
 }
 
@@ -494,8 +463,9 @@ Value describe_statistics(const Store &store, const Summary &summary, Progress *
 const std::vector<std::string> &event_columns()
 {
     static const std::vector<std::string> columns = {
-        "event",  "lane",   "process", "space", "context", "window",    "privilege", "address",
-        "module", "offset", "mode",    "bytes", "outcome", "after_gap", "registers", "accesses"};
+        "event",   "lane",    "process",   "space",     "context",  "window", "privilege",
+        "address", "module",  "offset",    "mode",      "bytes",    "flow",   "target",
+        "taken",   "outcome", "after_gap", "registers", "accesses", "before", "after"};
     return columns;
 }
 
@@ -510,6 +480,20 @@ Table describe_events(const Store &store, const Filter &filter, uint64_t from, s
         events.pop_back();
     }
     return describe_list(store, events, std::move(next), progress);
+}
+
+Table describe_call_end(const Store &store, const CallEnd &end, Progress *progress)
+{
+    std::vector<uint64_t> events;
+    if (end.event)
+        events.push_back(*end.event);
+    return describe_list(store, events, {}, progress);
+}
+
+void set_call_end(Value &result, const CallEnd &end)
+{
+    result.set("certain", end.event ? Value::boolean(end.is_certain) : Value());
+    result.set("reason", end.reason.empty() ? Value() : Value::text(end.reason));
 }
 
 Table describe_events_before(const Store &store, const Filter &filter, uint64_t before,

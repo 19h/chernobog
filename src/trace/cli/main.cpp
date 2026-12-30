@@ -70,8 +70,38 @@ void print_table(const Table &table, const Arguments &arguments)
              (arguments.before ? "--before " : "--from ") + table.next.plain());
 }
 
+// Prints the other end of a call.
+int run_call_end(const Store &store, const Arguments &arguments)
+{
+    CallEnd end;
+    try
+    {
+        check_event(store, arguments.return_of ? *arguments.return_of : *arguments.call_of);
+        end = arguments.return_of ? find_return(store, *arguments.return_of, &progress)
+                                  : find_call(store, *arguments.call_of, &progress);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError(error.what());
+    }
+    const Table table = describe_call_end(store, end, &progress);
+    if (arguments.format == Format::json)
+    {
+        Value result = table.value();
+        set_call_end(result, end);
+        print(result.json() + '\n');
+        return success;
+    }
+    print(render(table, arguments.format));
+    if (!end.reason.empty())
+        warn((end.event ? "not certain: " : "not found: ") + end.reason);
+    return success;
+}
+
 int run_events(const OpenTrace &trace, const Arguments &arguments)
 {
+    if (arguments.return_of || arguments.call_of)
+        return run_call_end(*trace.store, arguments);
     const size_t limit = size_t(std::min(arguments.limit.value_or(default_events), max_rows));
     if (arguments.before)
     {
@@ -187,9 +217,7 @@ void complete(Arguments &arguments, const Store &store)
 {
     try
     {
-        check_filter(store, arguments.filter, &progress);
-        for (const std::string &name : arguments.registers)
-            arguments.filter.registers.push_back(find_register(store, name));
+        complete_filter(store, arguments.names, arguments.filter, &progress);
     }
     catch (const std::invalid_argument &error)
     {

@@ -1,5 +1,6 @@
 #include "writer.hpp"
 #include "container.hpp"
+#include "flow.hpp"
 #include <algorithm>
 
 namespace chernobog::trace::rxt
@@ -96,8 +97,8 @@ void RecordingWriter::finish()
 
 LaneWriter::LaneWriter(RecordingWriter &file, const std::string &name, uint64_t context)
     : file_(file), lane_(file.add_lane()), context_(context),
-      classes_(file.config().architecture.classes()),
-      first_registers_(file.config().architecture.cells), registers_(first_registers_)
+      classes_(file.config().architecture.classes()), registers_(file.config().architecture.cells),
+      contexts_{{context, registers_}}
 {
     PageBuilder page(PageKind::lane, lane_, 0);
     Output text;
@@ -173,6 +174,19 @@ void LaneWriter::gap(std::optional<uint64_t> instructions)
     add_event(EventCode::gap, std::move(payload));
 }
 
+void LaneWriter::switch_to(uint64_t context)
+{
+    waiting_.insert_or_assign(context_, std::move(registers_));
+    context_ = context;
+    registers_ = waiting_.try_emplace(context, file_.config().architecture.cells).first->second;
+    if (std::none_of(contexts_.begin(), contexts_.end(),
+                     [&](const auto &entry) { return entry.first == context; }))
+        contexts_.emplace_back(context, registers_);
+    Output payload;
+    payload.varint(context);
+    add_event(EventCode::context_switch, std::move(payload));
+}
+
 void LaneWriter::forget_registers()
 {
     if (std::find(registers_.known.begin(), registers_.known.end(), 1) == registers_.known.end())
@@ -180,7 +194,7 @@ void LaneWriter::forget_registers()
     // Only the start of a chunk says that a register is not known.
     flush();
     registers_ = Registers(registers_.cells.size());
-    first_registers_ = registers_;
+    contexts_ = {{context_, registers_}};
 }
 
 void LaneWriter::access(bool write, uint64_t address, unsigned size, uint64_t value)
@@ -232,6 +246,8 @@ uint32_t LaneWriter::find_form(uint32_t site)
     form.address = sites_[site].address;
     form.mode = sites_[site].mode;
     form.bytes = sites_[site].bytes;
+    form.flow = classify(file_.config().architecture.isa, form.mode,
+                         {form.bytes.data(), form.bytes.size()});
     for (const Access &access : accesses_)
         form.accesses.push_back({access.write, uint8_t(access.length)});
     for (const Change &change : changes_)
@@ -491,14 +507,17 @@ void LaneWriter::flush()
     // them. Window, contexts, events and barrier follow.
     meta.varint(0);
     meta.varint(0);
-    meta.varint(1);
+    meta.varint(contexts_.size());
     meta.varint(events_.size());
     meta.varint(barrier_);
     page.stream(chunk_stream::meta, std::move(meta));
-    Output context;
-    context.varint(context_);
-    put_registers(first_registers_, context);
-    page.stream(chunk_stream::contexts, std::move(context));
+    Output contexts;
+    for (const auto &[context, registers] : contexts_)
+    {
+        contexts.varint(context);
+        put_registers(registers, contexts);
+    }
+    page.stream(chunk_stream::contexts, std::move(contexts));
     put_events(page);
     put_values(page, local_forms);
     put_pages(page);
@@ -531,7 +550,7 @@ void LaneWriter::start_chunk()
     barrier_ = false;
     weight_ = 0;
     shadow_.clear();
-    first_registers_ = registers_;
+    contexts_ = {{context_, registers_}};
 }
 
 void LaneWriter::finish(EndReason reason, const std::string &detail)

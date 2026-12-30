@@ -1,5 +1,5 @@
 #pragma once
-#include "trace/query.hpp"
+#include "trace/options.hpp"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -44,12 +44,14 @@ struct Arguments
     std::string output;
     Format format = Format::text;
     Filter filter;
-    // Names of registers that belong to the filter.
-    std::vector<std::string> registers;
+    // They belong to the filter.
+    FilterNames names;
     // Number of an event, or an address for coverage.
     uint64_t from = 0;
     // Print the last events before this one.
     std::optional<uint64_t> before;
+    // Print only the other end of the call at this event.
+    std::optional<uint64_t> return_of, call_of;
     std::optional<uint64_t> limit;
     // Print only the number of events.
     bool count = false;

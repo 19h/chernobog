@@ -1,4 +1,5 @@
 #include "query.hpp"
+#include "happenings.hpp"
 #include "rxt/replay.hpp"
 #include <algorithm>
 #include <numeric>
@@ -44,8 +45,9 @@ Query::Query(const Store &store, Filter filter, Progress *progress)
     : store_(store), filter_(std::move(filter))
 {
     check_available();
-    if (!filter_.images.empty() || !filter_.spaces.empty())
+    if (!filter_.images.empty() || !filter_.spaces.empty() || !filter_.kinds.empty())
         history_ = &store_.history(progress);
+    check_types();
     const size_t lanes = store_.recording().lanes().size();
     lanes_.reserve(lanes);
     for (uint32_t lane = 0; lane < lanes; ++lane)
@@ -70,6 +72,27 @@ void Query::check_available() const
     }
 }
 
+void Query::check_types() const
+{
+    const rxt::Recording &recording = store_.recording();
+    for (size_t number = 0; number < kind_count; ++number)
+    {
+        const Kind kind = Kind(number);
+        // What it has can be shown even if there can be more.
+        if (filter_.kinds.contains(kind) && !tells_all(recording.config(), kind) &&
+            !history_->kinds().contains(kind))
+            throw UnavailableError(std::string("the recording does not tell about \"") +
+                                   name_of(kind) + "\"");
+    }
+    if (filter_.flows.empty() || !store_.events())
+        return;
+    for (size_t lane = 0; lane < recording.lanes().size(); ++lane)
+        for (const rxt::Form &form : store_.lane(lane).forms)
+            if (form.flow != rxt::Flow::unknown)
+                return;
+    throw UnavailableError("the recording does not tell what kinds of instructions ran");
+}
+
 std::vector<uint32_t> Query::select_forms(const Store::LaneData &data) const
 {
     std::vector<uint32_t> forms;
@@ -80,7 +103,7 @@ std::vector<uint32_t> Query::select_forms(const Store::LaneData &data) const
     }
     for (const AddressRange &range : filter_.addresses)
         add_forms(data, range, forms);
-    keep_changing(data, forms);
+    keep_wanted(data, forms);
     sort_unique(forms);
     return forms;
 }
@@ -108,11 +131,20 @@ std::vector<Query::ImagePart> Query::select_images(uint32_t lane) const
             add(0, module.size - 1);
         for (const AddressRange &range : filter_.addresses)
             add(range.first, range.last);
-        keep_changing(data, part.forms);
+        keep_wanted(data, part.forms);
         sort_unique(part.forms);
         parts.push_back(std::move(part));
     }
     return parts;
+}
+
+void Query::keep_wanted(const Store::LaneData &data, std::vector<uint32_t> &forms) const
+{
+    keep_changing(data, forms);
+    if (chooses_flows())
+        forms.erase(std::remove_if(forms.begin(), forms.end(), [&](uint32_t form)
+                                   { return !filter_.flows.contains(data.forms[form].flow); }),
+                    forms.end());
 }
 
 void Query::keep_changing(const Store::LaneData &data, std::vector<uint32_t> &forms) const
@@ -161,6 +193,23 @@ rxt::ChunkSet Query::select_by_access(const rxt::Index &group) const
     return chunks;
 }
 
+// The chunks with a wanted flow, and those next to which something wanted can
+// have happened.
+rxt::ChunkSet Query::select_by_type(const Store::LaneData &data, size_t number) const
+{
+    const rxt::Index &group = data.index[number];
+    rxt::ChunkSet chunks;
+    if (!filter_.flows.empty())
+        for (const rxt::Index::FormEntry &entry : group.forms)
+            if (filter_.flows.contains(data.forms[entry.form].flow))
+                chunks = chunks | entry.chunks;
+    for (size_t chunk = 0; chunk < group.chunks.size(); ++chunk)
+        if (history_->kinds_at(data.segments[number * rxt::index_group + chunk])
+                .meets(filter_.kinds))
+            chunks.insert(chunk);
+    return chunks;
+}
+
 Query::Selection Query::select(uint32_t lane) const
 {
     const Store::LaneData &data = store_.lane(lane);
@@ -190,6 +239,8 @@ Query::Selection Query::select(uint32_t lane) const
         }
         if (!filter_.accesses.empty())
             chunks = chunks & select_by_access(group);
+        if (!filter_.kinds.empty())
+            chunks = chunks & select_by_type(data, selection.chunks.size());
         selection.chunks.push_back(chunks);
     }
     return selection;
@@ -392,22 +443,42 @@ std::vector<uint8_t> Query::find_in_images(size_t number, const Section &section
     return found;
 }
 
-Query::Choice Query::choose(size_t number, const Section &section) const
+// A flag for each instruction with a wanted flow or a wanted happening.
+std::vector<uint8_t> Query::find_types(size_t number,
+                                       const std::shared_ptr<const Section> &section) const
+{
+    std::vector<uint8_t> found = flag_happenings(store_, number, section, filter_.kinds);
+    if (filter_.flows.empty())
+        return found;
+    const std::vector<rxt::Form> &forms = store_.lane(store_.segments()[number].lane).forms;
+    std::vector<uint8_t> wanted;
+    for (const uint32_t form : section->chunk.forms())
+        wanted.push_back(filter_.flows.contains(forms[form].flow));
+    for (size_t at = 0; at < found.size(); ++at)
+        found[at] |= wanted[section->path[at]];
+    return found;
+}
+
+Query::Choice Query::choose(size_t number, const std::shared_ptr<const Section> &section) const
 {
     const Store::Segment &segment = store_.segments()[number];
-    Choice choice{section, {}, {}};
+    Choice choice{*section, {}, {}};
+    const auto keep = [&](std::vector<uint8_t> flags)
+    {
+        if (choice.positions.empty())
+            choice.positions = std::move(flags);
+        else
+            for (size_t at = 0; at < flags.size(); ++at)
+                choice.positions[at] &= flags[at];
+    };
     if (chooses_forms())
-        choice.forms = flag_forms(section.chunk, lanes_[segment.lane].forms);
+        choice.forms = flag_forms(section->chunk, lanes_[segment.lane].forms);
     if (!filter_.images.empty() && !is_uniform(number))
-        choice.positions = find_in_images(number, section);
-    if (filter_.accesses.empty())
-        return choice;
-    const std::vector<uint8_t> accesses = find_accesses(segment, section, choice.forms);
-    if (choice.positions.empty())
-        choice.positions = accesses;
-    else
-        for (size_t at = 0; at < accesses.size(); ++at)
-            choice.positions[at] &= accesses[at];
+        keep(find_in_images(number, *section));
+    if (!filter_.kinds.empty())
+        keep(find_types(number, section));
+    if (!filter_.accesses.empty())
+        keep(find_accesses(segment, *section, choice.forms));
     return choice;
 }
 
@@ -427,7 +498,7 @@ std::vector<uint64_t> Query::list(uint64_t event, size_t limit, const Progress *
             continue;
         Progress::check(progress);
         const std::shared_ptr<const Section> section = store_.section(number);
-        const Choice choice = choose(number, *section);
+        const Choice choice = choose(number, section);
         for (const Run &run : runs(number, *section))
         {
             uint32_t position = run.begin;
@@ -458,7 +529,7 @@ std::vector<uint64_t> Query::list_before(uint64_t event, size_t limit,
             continue;
         Progress::check(progress);
         const std::shared_ptr<const Section> section = store_.section(number);
-        const Choice choice = choose(number, *section);
+        const Choice choice = choose(number, section);
         const std::vector<Run> runs = this->runs(number, *section);
         for (auto run = runs.rbegin(); run != runs.rend(); ++run)
         {
@@ -501,7 +572,8 @@ std::vector<size_t> Query::count_indexed(std::vector<std::vector<uint64_t>> &exe
                 store_.segments()[data.segments[first + index.chunks.size() - 1]];
             // The index counts all executions of a group together.
             bool is_whole = !filter_.context && !filter_.window && filter_.accesses.empty() &&
-                            start.first >= filter_.begin && end.end() <= filter_.end;
+                            filter_.kinds.empty() && start.first >= filter_.begin &&
+                            end.end() <= filter_.end;
             if (history_)
                 for (size_t chunk = 0; is_whole && chunk < index.chunks.size(); ++chunk)
                     is_whole = is_uniform(data.segments[first + chunk]);
@@ -545,7 +617,7 @@ std::vector<std::vector<uint64_t>> Query::executions(Progress *progress) const
                           const Store::Segment &segment = store_.segments()[unread[number]];
                           const std::shared_ptr<const Section> section =
                               store_.section(unread[number], false);
-                          const Choice choice = choose(unread[number], *section);
+                          const Choice choice = choose(unread[number], section);
                           const std::vector<uint32_t> &forms = section->chunk.forms();
                           std::vector<uint32_t> counts(forms.size());
                           for (const Run &run : runs(unread[number], *section))
@@ -576,7 +648,7 @@ std::vector<uint64_t> Query::count_by_space(Progress *progress) const
             Progress::step(progress, 1);
             const size_t segment = segments[number];
             const std::shared_ptr<const Section> section = store_.section(segment, false);
-            const Choice choice = choose(segment, *section);
+            const Choice choice = choose(segment, section);
             const std::vector<Stay> stays = history.stays(segment, section->chunk);
             std::vector<uint64_t> found(stays.size());
             size_t stay = 0;
