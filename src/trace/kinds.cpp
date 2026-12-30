@@ -50,6 +50,8 @@ constexpr KindInfo infos[] = {
     {"cpu-stopped", bits({Capability::lifecycle})},
     {"cpu-reset", bits({Capability::lifecycle})},
     {"cpu-saved", bits({Capability::lifecycle})},
+    {"page", bits({Capability::translations})},
+    {"stored", bits({Capability::external_writes})},
     {"faulted", bits({Capability::outcomes})},
     {"partial", bits({Capability::outcomes})},
     {"emulated", bits({Capability::outcomes})},
@@ -112,6 +114,10 @@ std::optional<Kind> kind_of_system(const rxt::Event &event)
         return Kind::process_ended;
     case rxt::system_code::cpu:
         return kind_of_cpu(event);
+    case rxt::system_code::page:
+        return Kind::page;
+    case rxt::system_code::stored:
+        return Kind::stored;
     default:
         return std::nullopt;
     }
@@ -157,7 +163,7 @@ bool tells_all(const rxt::Config &config, Kind kind)
     // A machine has threads and processes, too, but only its system knows them.
     // The contexts of a program are threads, and nothing is known about CPUs.
     const bool is_machine = config.has(Capability::domains);
-    const bool fits = kind >= Kind::cpu_started && kind <= Kind::cpu_saved          ? is_machine
+    const bool fits = kind >= Kind::cpu_started && kind <= Kind::stored             ? is_machine
                       : kind >= Kind::thread_started && kind <= Kind::process_ended ? !is_machine
                                                                                     : true;
     return fits && (!capabilities || config.capabilities & capabilities);

@@ -71,15 +71,8 @@ File read_file(const std::string &path)
     return File(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
-// The digest of what an instruction finds: its context, its registers, and the
-// memory at an address, as far as the recording tells them.
-std::string find_state(const File &file, uint32_t lane, uint64_t instruction, uint64_t address,
-                       uint64_t length)
+void write_registers(const RegisterState &registers, Output &found)
 {
-    const Store store(nullptr, view(file));
-    const uint64_t event = store.event_of(lane, instruction).value();
-    const RegisterState registers = store.states().registers(event);
-    Output found;
     found.varint(registers.context);
     for (const Cells &cells : registers.before)
         for (const std::optional<uint64_t> &cell : cells)
@@ -88,7 +81,11 @@ std::string find_state(const File &file, uint32_t lane, uint64_t instruction, ui
             if (cell)
                 found.sized(*cell, 8);
         }
-    const MemoryState memory = store.states().memory(event, Moment::before, address, length);
+}
+
+// The memory before an event, as far as something before the event tells it.
+void write_memory(const MemoryState &memory, uint64_t event, Output &found)
+{
     for (const MemoryPart &part : memory.parts)
     {
         // What the instruction and later ones read is not told by what precedes them.
@@ -102,6 +99,35 @@ std::string find_state(const File &file, uint32_t lane, uint64_t instruction, ui
                 found.u8(part.bytes[size_t(at)]);
         }
     }
+}
+
+// The digest of what an instruction finds. That is its context, its registers
+// and the memory at an address, or the memory at a physical address, or where
+// the pages from an address on are.
+std::string find_state(const File &file, const std::string &kind, uint32_t lane,
+                       uint64_t instruction, uint64_t address, uint64_t count)
+{
+    const Store store(nullptr, view(file));
+    const StateReader &reader = store.states();
+    const uint64_t event = store.event_of(lane, instruction).value();
+    Output found;
+    if (kind == "state")
+    {
+        write_registers(reader.registers(event), found);
+        write_memory(reader.memory(event, Moment::before, address, count), event, found);
+    }
+    else if (kind == "physical")
+        write_memory(reader.physical_memory(event, Moment::before, address, count), event, found);
+    else
+        for (uint64_t page = 0; page < count; ++page)
+        {
+            const auto place = reader.page(event, address + page * rxt::page_size);
+            found.u8(place.has_value());
+            if (!place)
+                continue;
+            found.sized(place->frame, 8);
+            found.u8(place->is_device);
+        }
     const std::vector<uint8_t> bytes = found.take();
     Sha256 digest;
     digest.update({bytes.data(), bytes.size()});
@@ -136,12 +162,12 @@ void test_vector(const std::string &folder, const std::string &line)
         fields >> page >> offset >> mask >> expected;
         found = outcome(flip(file, page, offset, uint8_t(mask)));
     }
-    else if (kind == "state")
+    else if (kind == "state" || kind == "physical" || kind == "pages")
     {
         uint32_t lane = 0;
-        uint64_t instruction = 0, address = 0, length = 0;
-        fields >> lane >> instruction >> address >> length >> expected;
-        found = find_state(file, lane, instruction, address, length);
+        uint64_t instruction = 0, address = 0, count = 0;
+        fields >> lane >> instruction >> address >> count >> expected;
+        found = find_state(file, kind, lane, instruction, address, count);
     }
     check(!expected.empty() && found == expected, line + " but found " + found);
 }
@@ -152,7 +178,7 @@ void test_vectors(const std::string &folder)
     std::vector<std::string> lines;
     for (std::string line; std::getline(list, line);)
         lines.push_back(line);
-    check(lines.size() >= 2408, "the list of vectors is complete");
+    check(lines.size() >= 2815, "the list of vectors is complete");
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
     for (unsigned count = std::min(8u, std::max(1u, std::thread::hardware_concurrency())); count;

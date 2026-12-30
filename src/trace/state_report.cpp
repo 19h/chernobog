@@ -20,15 +20,18 @@ const char *name_of(Evidence evidence)
 
 const char *name_of(Absence absence)
 {
-    constexpr const char *names[] = {"unseen", "left-out", "changed"};
+    constexpr const char *names[] = {"unseen", "left-out", "changed", "no-page", "device"};
     return names[size_t(absence)];
 }
 
-Value describe_part(const MemoryPart &part)
+Value describe_part(const MemoryPart &part, bool has_address, bool has_physical)
 {
     const bool is_known = !part.bytes.empty();
     Value row = Value::object();
-    row.set("address", Value::address(part.address));
+    if (has_address)
+        row.set("address", Value::address(part.address));
+    if (has_physical)
+        row.set("physical_address", part.physical ? Value::address(*part.physical) : Value());
     row.set("size", Value::number(part.size));
     row.set("bytes", is_known ? Value::bytes({part.bytes.data(), part.bytes.size()}) : Value());
     row.set("source", is_known ? Value::text(name_of(part.evidence)) : Value());
@@ -85,19 +88,23 @@ StateReport describe_registers(const Store &store, uint64_t event)
 }
 
 StateReport describe_memory(const Store &store, uint64_t event, Moment moment,
-                            const AddressRange &range, Progress *progress)
+                            const AddressRange &range, bool is_physical, Progress *progress)
 {
     check_event(store, event);
     if (range.last - range.first >= max_memory)
         throw std::invalid_argument("at most " + std::to_string(max_memory) +
                                     " bytes of memory are possible");
     const uint64_t size = range.last - range.first + 1;
-    const MemoryState state = store.states().memory(event, moment, range.first, size, progress);
+    const StateReader &reader = store.states();
+    const MemoryState state =
+        is_physical ? reader.physical_memory(event, moment, range.first, size, progress)
+                    : reader.memory(event, moment, range.first, size, progress);
+    const bool has_physical = store.recording().config().has(rxt::Capability::translations);
     StateReport report;
     report.facts = Value::object();
     report.facts.set("event", Value::number(event));
     report.facts.set("moment", Value::text(moment == Moment::before ? "before" : "after"));
-    report.facts.set("address", Value::address(range.first));
+    report.facts.set(is_physical ? "physical_address" : "address", Value::address(range.first));
     report.facts.set("size", Value::number(size));
     Value mapped;
     if (state.mapping)
@@ -106,9 +113,14 @@ StateReport describe_memory(const Store &store, uint64_t event, Moment moment,
         set_mapping(mapped, *state.mapping->source, state.mapping->access);
     }
     report.facts.set("mapped", std::move(mapped));
-    report.table.columns = {"address", "size", "bytes", "source", "missing", "from", "certain"};
+    if (!is_physical)
+        report.table.columns.push_back("address");
+    if (has_physical)
+        report.table.columns.push_back("physical_address");
+    for (const char *const column : {"size", "bytes", "source", "missing", "from", "certain"})
+        report.table.columns.push_back(column);
     for (const MemoryPart &part : state.parts)
-        report.table.rows.push_back(describe_part(part));
+        report.table.rows.push_back(describe_part(part, !is_physical, has_physical));
     return report;
 }
 

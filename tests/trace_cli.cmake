@@ -529,6 +529,94 @@ expect(
     1
     --address
     1)
+# Physical memory of a machine
+expect(
+    0
+    "address  physical_address  size  bytes  source  missing  from  certain
+0x13d4   0x53d4            2     3781   write   -        299   yes
+0x13d6   0x53d6            2     -      -       changed  297   -
+"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    300
+    --address
+    0x13d4:0x13d8)
+expect(
+    0
+    "{\"schema\":1,\"event\":300,\"moment\":\"before\",\"physical_address\":\"0x53d4\",\"size\":4,\
+\"mapped\":null,\"rows\":[{\"physical_address\":\"0x53d4\",\"size\":2,\"bytes\":\"3781\",\
+\"source\":\"write\",\"missing\":null,\"from\":299,\"certain\":true},{\
+\"physical_address\":\"0x53d6\",\"size\":2,\"bytes\":null,\"source\":null,\
+\"missing\":\"changed\",\"from\":297,\"certain\":null}],\"next\":null}
+"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    300
+    --physical-address
+    0x53d4:0x53d8
+    --format
+    json)
+expect(
+    0
+    "address,physical_address,size,bytes,source,missing,from,certain\n0x2000,,16,,,no-page,,\n"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    300
+    --address
+    0x2000
+    --format
+    csv)
+expect(
+    0
+    "160\n"
+    events
+    "${FIXTURES}/paged.rxt"
+    --type
+    page
+    --count)
+expect(
+    0
+    "220\n"
+    events
+    "${FIXTURES}/paged.rxt"
+    --type
+    stored
+    --count)
+expect(
+    0
+    "~{\"kind\":\"stored\",\"physical_address\":\"0x5d8\",\"size\":\"0x8\",\"known\":true},\
+{\"kind\":\"page\",\"address\":\"0x0\",\"tables\":\"root\",\"physical_address\":\"0x6000\",\
+\"device\":false}"
+    events
+    "${FIXTURES}/paged.rxt"
+    --limit
+    1
+    --format
+    json)
+expect(
+    4
+    "~does not tell about physical memory"
+    memory
+    "${FIXTURES}/memory.rxt"
+    --event
+    3
+    --physical-address
+    0)
+expect(
+    2
+    "~memory needs one --address or --physical-address"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    3
+    --address
+    0
+    --physical-address
+    0)
+expect(4 "~page" events "${FIXTURES}/memory.rxt" --type page)
 expect(2 "~memory needs one --address" memory "${FIXTURES}/x86_64.rxt" --event 1)
 expect(
     2

@@ -21,9 +21,12 @@ struct StateReport
 // does not tell everything that changes registers.
 StateReport describe_registers(const Store &store, uint64_t event);
 // Memory at an event, with one row for bytes about which the same is known.
-// "mapped" is what was mapped at the first address.
+// "mapped" is what a program has mapped at the first address. For a machine, the
+// rows tell where the memory is among the physical addresses. The range can also
+// be one of these.
 StateReport describe_memory(const Store &store, uint64_t event, Moment moment,
-                            const AddressRange &range, Progress *progress = nullptr);
+                            const AddressRange &range, bool is_physical,
+                            Progress *progress = nullptr);
 // "before" or "after". Throws std::invalid_argument for other text.
 Moment parse_moment(const std::string &text);
 } // namespace chernobog::trace

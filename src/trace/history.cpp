@@ -497,6 +497,13 @@ void History::apply(uint32_t lane, const rxt::Event &event, Setting &setting) co
         setting.space = find_space(lane, decoded);
 }
 
+std::optional<rxt::Tables> History::tables(const Setting &setting) const
+{
+    const rxt::TranslationEvent *translation =
+        setting.space ? spaces_[*setting.space].translation() : nullptr;
+    return translation ? translation->tables : std::nullopt;
+}
+
 std::optional<uint32_t> History::find_space(uint32_t lane, const rxt::SystemEvent &event) const
 {
     if (const auto *translation = std::get_if<rxt::TranslationEvent>(&event))

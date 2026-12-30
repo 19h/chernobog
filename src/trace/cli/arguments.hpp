@@ -58,8 +58,10 @@ struct Arguments
     // The event whose state is wanted, and whether that after it is meant.
     std::optional<uint64_t> event;
     bool after = false;
-    // The wanted memory.
-    AddressRange memory;
+    // The wanted memory, which must be a single range, and whether it has physical
+    // addresses.
+    std::vector<AddressRange> memory;
+    bool is_physical = false;
     // Print only the number of events.
     bool count = false;
     bool ranges = false;

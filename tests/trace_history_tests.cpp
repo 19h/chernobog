@@ -104,6 +104,8 @@ void test_events()
     called.varint(1000);
     Output exception = numbers({9, 1, 14, 4, 1, 0x10, 0x401000});
     exception.text("#PF");
+    Output stored = numbers({0x7ffd, 3});
+    stored.text("abc");
     const std::map<uint16_t, Output> events = {
         {system_code::process, numbers({100, 2})},
         {system_code::translation, numbers({1, 0x1000, 0x2000, 300})},
@@ -119,7 +121,9 @@ void test_events()
         {system_code::resumed, numbers({9})},
         {system_code::thread, numbers({9, 2, 11})},
         {system_code::process_ended, numbers({100, 1, 3})},
-        {system_code::cpu, numbers({1, 4})}};
+        {system_code::cpu, numbers({1, 4})},
+        {system_code::page, numbers({0xffff880000123, 4 | 8 | 1, 0xfee00})},
+        {system_code::stored, stored}};
     for (const auto &entry : events)
     {
         const std::string name = "event " + std::to_string(entry.first);
@@ -173,7 +177,24 @@ void test_events()
     // Values that this version does not know are not errors where they only
     // add something.
     check(!decode(system_code::cpu, numbers({1, 99}).view()), "an unknown change of a CPU");
-    check(!decode(system_code::cpu + 1, numbers({1}).view()), "an unknown event");
+    const auto page = std::get<PageEvent>(read(system_code::page));
+    check(page.number == 0xffff880000123 && page.reach == Reach::upper &&
+              page.place == Place{0xfee00, true},
+          "the place of a page");
+    const auto gone = std::get<PageEvent>(*decode(system_code::page, numbers({7, 2}).view()));
+    check(gone.number == 7 && gone.reach == Reach::everywhere && !gone.place,
+          "a page that is not mapped any more");
+    check(is_damaged(system_code::page, numbers({1, 7, 1}).view()), "an unknown kind of tables");
+    const auto change = std::get<StoreEvent>(read(system_code::stored));
+    check(change.address == 0x7ffd && change.length == 3 && change.bytes.size == 3 &&
+              change.bytes[1] == 'b',
+          "a change of physical memory");
+    const Output lost = numbers({0x7ffd, 3, 0});
+    const auto unknown = std::get<StoreEvent>(*decode(system_code::stored, lost.view()));
+    check(unknown.length == 3 && !unknown.bytes.size, "an unknown change of physical memory");
+    check(is_damaged(system_code::stored, numbers({1, 3, 2, 0, 0}).view()),
+          "a change with too few contents");
+    check(!decode(system_code::stored + 1, numbers({1}).view()), "an unknown event");
     check(!decode(uint16_t(EventCode::gap), {}), "an event of another kind");
     check(std::get<ExceptionEvent>(
               *decode(system_code::exception, numbers({9, 77, 1, 2, 0, 3, 0}).view()))

@@ -1,6 +1,7 @@
 #include "store.hpp"
 #include "history.hpp"
 #include "state.hpp"
+#include "translations.hpp"
 #include <algorithm>
 #include <numeric>
 #include <tuple>
@@ -190,6 +191,14 @@ const History &Store::history(Progress *progress) const
     if (!history_)
         history_ = std::make_shared<History>(*this, progress);
     return *history_;
+}
+
+const Translations &Store::translations(Progress *progress) const
+{
+    const std::lock_guard<std::mutex> lock(translations_mutex_);
+    if (!translations_)
+        translations_ = std::make_shared<Translations>(*this, progress);
+    return *translations_;
 }
 
 std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const

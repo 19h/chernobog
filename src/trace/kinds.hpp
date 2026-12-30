@@ -64,6 +64,10 @@ enum class Kind : uint8_t
     cpu_stopped,
     cpu_reset,
     cpu_saved,
+    // A page of a machine has a new place in physical memory.
+    page,
+    // Physical memory changed outside the recorded instructions.
+    stored,
     // The outcomes of instructions.
     faulted,
     partial,

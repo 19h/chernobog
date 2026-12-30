@@ -706,6 +706,24 @@ void test_states(const std::string &folder, const Place &place)
                "a recording without registers");
     check_text(error_of(desk.ask("memory", other, R"({"event":1,"recorded_address":1})")),
                "\"unavailable\"", "a recording without memory");
+    check_text(error_of(desk.ask("memory", 0, R"({"event":1,"physical_address":1})")),
+               "\"unavailable\"", "a program without physical memory");
+    check_text(
+        error_of(desk.ask("memory", 0, R"({"event":1,"recorded_address":1,"physical_address":1})")),
+        "\"invalid\"", "memory at two addresses");
+    const uint64_t machine = desk.attach(folder + "/paged.rxt");
+    desk.wait(machine);
+    const std::vector<const char *> places = {"address", "physical_address", "size",
+                                              "bytes",   "source",           "missing"};
+    check_text(
+        rows(desk.ask("memory", machine, R"({"event":300,"recorded_address":"0x13d4","size":4})"),
+             places),
+        "0x13d4 0x53d4 2 3781 write -, 0x13d6 0x53d6 2 - - changed",
+        "memory of a machine at a virtual address");
+    check_text(
+        rows(desk.ask("memory", machine, R"({"event":300,"physical_address":"0x53d4","size":4})"),
+             {"physical_address", "size", "bytes", "source", "missing"}),
+        "0x53d4 2 3781 write -, 0x53d6 2 - - changed", "memory of a machine at a physical address");
 }
 
 // A trace with one-byte instructions at these offsets from 0x401000.

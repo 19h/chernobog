@@ -56,11 +56,13 @@ Value ask_memory(const Context &context, Options &options)
     const uint64_t event = read_event(options);
     const Moment moment = parse_moment(options.text("moment").value_or("before"));
     const std::optional<uint64_t> address = options.number("address"),
-                                  recorded = options.number("recorded_address");
+                                  recorded = options.number("recorded_address"),
+                                  physical = options.number("physical_address");
     const uint64_t size = options.number("size").value_or(default_memory);
     options.finish();
-    if (!address == !recorded)
-        throw std::invalid_argument("either \"address\" or \"recorded_address\" is needed");
+    if (address.has_value() + recorded.has_value() + physical.has_value() != 1)
+        throw std::invalid_argument(
+            "one of \"address\", \"recorded_address\" and \"physical_address\" is needed");
     if (!size || size > max_memory)
         throw std::invalid_argument("\"size\" can be 1 to " + std::to_string(max_memory));
     Value start = start_answer(attachment);
@@ -72,11 +74,15 @@ Value ask_memory(const Context &context, Options &options)
             check_event(store, event);
             const Execution execution = store.execution(event);
             const Setting setting = SettingReader(store, progress).setting(event);
-            const uint64_t first =
-                address ? find_recorded(*loaded, execution, setting, *address) : *recorded;
+            const uint64_t first = address    ? find_recorded(*loaded, execution, setting, *address)
+                                   : recorded ? *recorded
+                                              : *physical;
             if (size - 1 > ~first)
                 throw std::invalid_argument("the memory goes beyond the last address");
-            report = describe_memory(store, event, moment, {first, first + size - 1}, progress);
+            report = describe_memory(store, event, moment, {first, first + size - 1},
+                                     physical.has_value(), progress);
+            if (physical)
+                return;
             for (Value &row : report.table.rows)
             {
                 const auto place = loaded->mapping.find_address(

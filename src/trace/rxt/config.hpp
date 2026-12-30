@@ -92,7 +92,10 @@ enum class Capability : uint64_t
     domains = 1 << 16,
     // Threads that start or end, and the end of processes. For a machine, the
     // CPUs that start or stop.
-    lifecycle = 1 << 17
+    lifecycle = 1 << 17,
+    // Where the pages of a machine that its instructions use are in physical
+    // memory. The changes outside the recorded instructions are physical, too.
+    translations = 1 << 18
 };
 
 struct Config

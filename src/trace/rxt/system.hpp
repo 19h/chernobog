@@ -211,10 +211,55 @@ struct CpuEvent
     CpuChange change = CpuChange::started;
 };
 
+// For which translation tables something is so. When several of them say where a
+// page is, the first kind counts.
+enum class Reach : uint8_t
+{
+    // Those with the same root.
+    root = 0,
+    // Those with the same upper root.
+    upper = 1,
+    everywhere = 2
+};
+
+// Where a virtual page of a machine is.
+struct Place
+{
+    // The physical address divided by `page_size`.
+    uint64_t frame = 0;
+    // Something else than memory answers there.
+    bool is_device = false;
+
+    bool operator==(const Place &other) const
+    {
+        return frame == other.frame && is_device == other.is_device;
+    }
+};
+
+// From here on, a virtual page has this place for the tables that are in use.
+struct PageEvent
+{
+    // The address divided by `page_size`.
+    uint64_t number = 0;
+    Reach reach = Reach::root;
+    // Missing when the page is not mapped any more.
+    std::optional<Place> place;
+};
+
+// Physical memory was changed by something else than an instruction, for example
+// by a device.
+struct StoreEvent
+{
+    uint64_t address = 0, length = 0;
+    // The contents, which live as long as those of the event. Empty when they
+    // are not known.
+    Bytes bytes;
+};
+
 using SystemEvent =
     std::variant<ProcessEvent, TranslationEvent, PrivilegeEvent, Module, UnloadEvent, MapEvent,
                  UnmapEvent, ProtectEvent, CallEvent, ReturnEvent, ExceptionEvent, ResumeEvent,
-                 ThreadEvent, ProcessEndEvent, CpuEvent>;
+                 ThreadEvent, ProcessEndEvent, CpuEvent, PageEvent, StoreEvent>;
 
 // Nothing for an event of another kind, and for one that this version does not
 // know. Throws FormatError when the event is damaged.
@@ -239,7 +284,9 @@ enum : uint16_t
     resumed = 75,
     thread = 76,
     process_ended = 77,
-    cpu = 78
+    cpu = 78,
+    page = 79,
+    stored = 80
 };
 }
 } // namespace chernobog::trace::rxt

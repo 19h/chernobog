@@ -35,6 +35,7 @@ constexpr CapabilityName capability_names[] = {
     {Capability::external_registers, "external-registers"},
     {Capability::domains, "domains"},
     {Capability::lifecycle, "lifecycle"},
+    {Capability::translations, "translations"},
 };
 
 const char *name_of(rxt::Isa isa)

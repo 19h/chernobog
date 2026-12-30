@@ -48,13 +48,20 @@ enum class Absence : uint8_t
     // the program.
     left_out,
     // It was changed, and nothing tells to what.
-    changed
+    changed,
+    // The recording does not tell where the machine has this page.
+    no_page,
+    // Something else than memory answers at this address of the machine.
+    device
 };
 
 // Consecutive bytes about which the same is known.
 struct MemoryPart
 {
     uint64_t address = 0, size = 0;
+    // Where a machine has it, if the recording tells that. Its bytes follow each
+    // other there, too.
+    std::optional<uint64_t> physical;
     // Empty when they are not known. `absence` then tells why.
     std::vector<uint8_t> bytes;
     Evidence evidence = Evidence::read;
@@ -93,10 +100,16 @@ class StateReader
     // neither zero nor above `max_memory`, and the range does not wrap around.
     MemoryState memory(uint64_t event, Moment moment, uint64_t address, uint64_t size,
                        Progress *progress = nullptr) const;
+    // The same for physical addresses of a machine. Throws UnavailableError when
+    // the recording does not tell about them.
+    MemoryState physical_memory(uint64_t event, Moment moment, uint64_t address, uint64_t size,
+                                Progress *progress = nullptr) const;
+    // Where the page of a virtual address of a machine is for an event. Nothing
+    // when the recording does not tell.
+    std::optional<rxt::Place> page(uint64_t event, uint64_t address,
+                                   Progress *progress = nullptr) const;
 
   private:
-    class Search;
-
     const Store &store_;
 };
 } // namespace chernobog::trace

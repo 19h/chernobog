@@ -139,6 +139,21 @@ struct SystemWriter
     {
         row.set("context", describe_context(event.context));
     }
+    void operator()(const rxt::PageEvent &event) const
+    {
+        constexpr const char *tables[] = {"root", "upper", "all"};
+        row.set("address", Value::address(event.number << rxt::page_bits));
+        row.set("tables", Value::text(tables[size_t(event.reach)]));
+        row.set("physical_address",
+                event.place ? Value::address(event.place->frame << rxt::page_bits) : Value());
+        row.set("device", event.place ? Value::boolean(event.place->is_device) : Value());
+    }
+    void operator()(const rxt::StoreEvent &event) const
+    {
+        row.set("physical_address", Value::address(event.address));
+        row.set("size", Value::address(event.length));
+        row.set("known", Value::boolean(event.bytes.size != 0));
+    }
 
     void set_module(uint64_t number) const
     {

@@ -176,6 +176,9 @@ class History
     const Setting &start(size_t segment) const { return segments_[segment].start; }
     // Changes the setting when the event is about it. `lane` has the event.
     void apply(uint32_t lane, const rxt::Event &event, Setting &setting) const;
+    // The translation tables of the CPU of a machine. Nothing when it uses none,
+    // or when the recording does not tell.
+    std::optional<rxt::Tables> tables(const Setting &setting) const;
 
     // What the events of the recording and those of a segment tell about.
     KindSet kinds() const { return kinds_; }

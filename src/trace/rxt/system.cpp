@@ -60,6 +60,32 @@ ExceptionEvent read_exception(Cursor &cursor)
     exception.name = cursor.text();
     return exception;
 }
+
+PageEvent read_page(Cursor &cursor)
+{
+    // The lower bits of the flags are the kind of tables.
+    constexpr uint64_t mapped = 4, device = 8;
+    PageEvent page;
+    page.number = cursor.varint();
+    const uint64_t flags = cursor.varint();
+    if (flags % mapped > uint64_t(Reach::everywhere))
+        fail_invalid("kind of translation tables");
+    page.reach = Reach(flags % mapped);
+    if (flags & mapped)
+        page.place = Place{cursor.varint(), (flags & device) != 0};
+    return page;
+}
+
+StoreEvent read_store(Cursor &cursor)
+{
+    StoreEvent store;
+    store.address = cursor.varint();
+    store.length = cursor.varint();
+    store.bytes = cursor.take(cursor.count(1));
+    if (store.bytes.size && store.bytes.size != store.length)
+        fail_invalid("contents of physical memory");
+    return store;
+}
 } // namespace
 
 // Later versions can add fields to the end of an event, so that bytes may be
@@ -124,6 +150,10 @@ std::optional<SystemEvent> decode_system_event(const Event &event)
             return std::nullopt;
         return CpuEvent{context, CpuChange(change)};
     }
+    case system_code::page:
+        return read_page(cursor);
+    case system_code::stored:
+        return read_store(cursor);
     default:
         return std::nullopt;
     }

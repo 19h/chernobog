@@ -138,7 +138,7 @@ int run_state(const Store &store, const Arguments &arguments)
                      ? describe_registers(store, *arguments.event)
                      : describe_memory(store, *arguments.event,
                                        arguments.after ? Moment::after : Moment::before,
-                                       arguments.memory, &progress);
+                                       arguments.memory.front(), arguments.is_physical, &progress);
     }
     catch (const std::invalid_argument &error)
     {

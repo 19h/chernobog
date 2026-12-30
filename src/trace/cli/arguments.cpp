@@ -56,9 +56,9 @@ Options for events, export and coverage:
                        translation, privilege, exception, resumed, system-call,
                        system-return, loaded, unloaded, mapped, unmapped,
                        protected, thread-started, thread-ended, process-ended,
-                       cpu-started, cpu-stopped, cpu-reset, cpu-saved, memory or
-                       registers. `before` and `after` in the results tell what
-                       it was.
+                       cpu-started, cpu-stopped, cpu-reset, cpu-saved, page,
+                       stored, memory or registers. `before` and `after` in the
+                       results tell what it was.
   --lane N             Only this lane; `inspect` lists them
   --context N          Only this guest thread or CPU
   --window N           Only this recording window
@@ -81,9 +81,11 @@ apply.
 Options for registers and memory:
   --event N            The event. It must be given.
   --address A[:B]      Memory from A up to but not including B, or 16 bytes
-                       (memory). It must be given, with an address of the
-                       recorded program.
-  --after              The memory after the event instead of that before it
+                       (memory). This is an address that the event can use.
+  --physical-address A[:B]
+                       The same with a physical address of a machine (memory).
+                       One of both must be given.
+  --after             The memory after the event instead of that before it
                        (memory). What the system does between two events belongs
                        to the memory before the second one.
 A row of memory has bytes about which the same is known. `source` tells what has
@@ -91,8 +93,10 @@ shown them: a read or a write of the event `from`, a change by something else
 before this event, or a later read, when nothing has changed the memory until
 then. Without bytes, `missing` tells why: the recording has nothing about them
 (unseen), execution was left out (left-out), or something has changed them that
-did not tell the new contents (changed). They are not `certain` when something
-that the recording does not have can have changed them in the meantime.
+did not tell the new contents (changed). In a machine, the recording may also not
+tell where the page is (no-page), or something else than memory answers there
+(device). Bytes are not `certain` when something that the recording does not have
+can have changed them in the meantime.
 
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
@@ -192,6 +196,14 @@ uint32_t parse_index(const std::string &text, const std::string &option)
     return uint32_t(index);
 }
 
+AddressRange parse_memory(const std::string &text, const std::string &option)
+{
+    AddressRange range = parse_address(text, option);
+    if (text.find(':') == std::string::npos)
+        range.last += std::min(default_memory - 1, ~range.first);
+    return range;
+}
+
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
 constexpr unsigned selecting =
     only(Command::events) | only(Command::exports) | only(Command::coverage);
@@ -215,9 +227,13 @@ const Option options[] = {
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
          arguments.filter.addresses.push_back(parse_address(value, option));
-         arguments.memory = arguments.filter.addresses.back();
-         if (value.find(':') == std::string::npos)
-             arguments.memory.last += std::min(default_memory - 1, ~arguments.memory.first);
+         arguments.memory.push_back(parse_memory(value, option));
+     }},
+    {"--physical-address", only(Command::memory),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     {
+         arguments.memory.push_back(parse_memory(value, option));
+         arguments.is_physical = true;
      }},
     {"--event", only(Command::registers) | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
@@ -330,8 +346,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     const bool is_state = command == Command::registers || command == Command::memory;
     if (is_state && !arguments.event)
         throw UsageError(std::string(command_names[size_t(command)]) + " needs --event");
-    if (command == Command::memory && arguments.filter.addresses.size() != 1)
-        throw UsageError("memory needs one --address");
+    if (command == Command::memory && arguments.memory.size() != 1)
+        throw UsageError("memory needs one --address or --physical-address");
     if (arguments.before && (arguments.count || arguments.from))
         throw UsageError("--before does not fit --from and --count");
     const int removals =

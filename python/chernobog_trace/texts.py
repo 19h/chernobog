@@ -95,6 +95,8 @@ HAPPENING_TYPES = (
     ("protected", "Changed protections"),
     ("registers", "Registers changed from outside"),
     ("memory", "Memory changed from outside"),
+    ("stored", "Physical memory changed from outside"),
+    ("page", "New places of pages in physical memory"),
     ("window", "Starts of recording windows"),
     ("gap", "Missing instructions"),
 )
@@ -181,6 +183,16 @@ def happening_text(happening, mode, architecture):
     if kind == "memory":
         known = "" if happening["known"] else ", unknown contents"
         return "Memory changed from outside: %s%s" % (range_text(happening), known)
+    if kind == "stored":
+        known = "" if happening["known"] else ", unknown contents"
+        place = "%s, %s bytes" % (happening["physical_address"], happening["size"])
+        return "Physical memory changed from outside: %s%s" % (place, known)
+    if kind == "page":
+        if happening["physical_address"] is None:
+            return "Page %s is not mapped any more" % happening["address"]
+        what = "a device" if happening["device"] else "physical memory"
+        place = (happening["address"], what, happening["physical_address"])
+        return "Page %s is %s at %s" % place
     if kind == "process":
         return "Process %d goes on" % happening["process"]
     if kind == "translation":
