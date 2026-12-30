@@ -34,7 +34,10 @@ class Value
         std::get<Object>(content_).emplace_back(std::move(name), std::move(value));
     }
     bool is_missing() const { return std::holds_alternative<std::monostate>(content_); }
-    // Null when this is no list or object.
+    // Null when this is something else.
+    const bool *get_boolean() const { return std::get_if<bool>(&content_); }
+    const uint64_t *get_number() const { return std::get_if<uint64_t>(&content_); }
+    const std::string *get_text() const { return std::get_if<std::string>(&content_); }
     const List *items() const { return std::get_if<List>(&content_); }
     const Object *members() const { return std::get_if<Object>(&content_); }
     // Null when the object has no such member.

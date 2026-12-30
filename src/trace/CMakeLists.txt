@@ -97,14 +97,19 @@ add_library(
     file.cpp
     history.cpp
     identity.cpp
+    json.cpp
     mapping.cpp
+    options.cpp
     progress.cpp
     query.cpp
     report.cpp
+    requests.cpp
+    session.cpp
     sha256.cpp
     store.cpp
     summary.cpp
     value.cpp
+    workspace.cpp
     import/importer.cpp
     import/machine_text.cpp
     import/memory_trace.cpp
@@ -170,6 +175,11 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.trace_cache
              COMMAND chernobog_trace_cache_tests "${_trace_root}/tests/fixtures/trace"
                      "${CMAKE_CURRENT_BINARY_DIR}/trace-cache-test")
+    add_executable(chernobog_trace_session_tests "${_trace_root}/tests/trace_session_tests.cpp")
+    target_link_libraries(chernobog_trace_session_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_session
+             COMMAND chernobog_trace_session_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-session-test")
     add_test(
         NAME chernobog.trace_cli
         COMMAND

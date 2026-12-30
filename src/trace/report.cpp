@@ -104,6 +104,28 @@ Value describe_mode(rxt::Isa isa, uint8_t mode)
     }
 }
 
+// Whether one or more programs were recorded, or a whole system.
+Value describe_kind(const OpenTrace &trace)
+{
+    switch (trace.report.format)
+    {
+    case SourceFormat::user_text:
+    case SourceFormat::memory_trace:
+        return Value::text("user");
+    case SourceFormat::machine_text:
+        return Value::text("system");
+    case SourceFormat::rxt:
+        break;
+    }
+    // Only programs have a system that loads modules and maps memory for them.
+    const rxt::Config &config = trace.store->recording().config();
+    for (const Capability capability :
+         {Capability::modules, Capability::mappings, Capability::system_calls})
+        if (config.has(capability))
+            return Value::text("user");
+    return config.has(Capability::domains) ? Value::text("system") : Value();
+}
+
 Value describe_context(uint64_t context)
 {
     return context == rxt::unknown_context ? Value() : Value::number(context);
@@ -409,6 +431,7 @@ Value describe_recording(const OpenTrace &trace)
     result.set("schema", Value::number(report_schema));
     result.set("format", Value::text(name_of(trace.report.format)));
     result.set("identity", Value::bytes({identity.data(), identity.size()}));
+    result.set("mode", describe_kind(trace));
     result.set("architecture", Value::text(name_of(config.architecture.isa)));
     result.set("profile", Value::text(name_of(config.profile)));
     result.set("available", std::move(available));
@@ -528,10 +551,15 @@ void visit_events(const Store &store, const Filter &filter, uint64_t from,
 Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
                         size_t limit, Progress *progress)
 {
-    const std::vector<CoveredAddress> addresses = find_coverage(store, filter, progress);
+    return describe_coverage(store, find_coverage(store, filter, progress), !filter.images.empty(),
+                             ranges, from, limit);
+}
+
+Table describe_coverage(const Store &store, const std::vector<CoveredAddress> &addresses,
+                        bool relative, bool ranges, uint64_t from, size_t limit)
+{
     const bool sized = store.recording().config().has(Capability::instruction_bytes);
     // A name tells from where the numbers count.
-    const bool relative = !filter.images.empty();
     Table table;
     if (ranges)
     {

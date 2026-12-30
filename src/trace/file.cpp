@@ -1,5 +1,7 @@
 #include "file.hpp"
 #include <cerrno>
+#include <chrono>
+#include <cstdlib>
 #include <limits>
 #include <system_error>
 
@@ -101,6 +103,86 @@ Bytes map(const std::filesystem::path &path)
 }
 #endif
 } // namespace
+
+FileState FileState::read(const std::filesystem::path &path)
+{
+    return {uint64_t(std::filesystem::file_size(path)), std::filesystem::last_write_time(path)};
+}
+
+std::optional<FileState> FileState::find(const std::filesystem::path &path)
+{
+    try
+    {
+        return read(path);
+    }
+    catch (const std::system_error &)
+    {
+        return std::nullopt;
+    }
+}
+
+bool FileState::is_settled() const
+{
+    return std::filesystem::file_time_type::clock::now() - modified >= std::chrono::seconds(2);
+}
+
+std::string full_name(const std::filesystem::path &path)
+{
+    std::error_code failure;
+    std::filesystem::path full =
+        std::filesystem::weakly_canonical(std::filesystem::absolute(path), failure);
+    if (failure)
+        full = std::filesystem::absolute(path).lexically_normal();
+    return full.u8string();
+}
+
+std::filesystem::path UserPlaces::variable(const char *name)
+{
+#ifdef _WIN32
+    const wchar_t *value = _wgetenv(std::filesystem::u8path(name).c_str());
+#else
+    const char *value = std::getenv(name);
+#endif
+    return value ? std::filesystem::path(value) : std::filesystem::path();
+}
+
+namespace
+{
+#ifndef _WIN32
+// A directory below that of the user.
+std::filesystem::path below_home(const char *name)
+{
+    const std::filesystem::path home = UserPlaces::variable("HOME");
+    return home.is_absolute() ? home / name : std::filesystem::path();
+}
+#endif
+} // namespace
+
+std::filesystem::path UserPlaces::caches()
+{
+#if defined(_WIN32)
+    const std::filesystem::path place = variable("LOCALAPPDATA");
+    return place.is_absolute() ? place : std::filesystem::path();
+#elif defined(__APPLE__)
+    return below_home("Library/Caches");
+#else
+    // The XDG standard says that a relative path does not count.
+    const std::filesystem::path place = variable("XDG_CACHE_HOME");
+    return place.is_absolute() ? place : below_home(".cache");
+#endif
+}
+
+std::filesystem::path UserPlaces::data()
+{
+#if defined(_WIN32)
+    return caches();
+#elif defined(__APPLE__)
+    return below_home("Library/Application Support");
+#else
+    const std::filesystem::path place = variable("XDG_DATA_HOME");
+    return place.is_absolute() ? place : below_home(".local/share");
+#endif
+}
 
 NewFile::NewFile(std::filesystem::path target) : target_(std::move(target)), partial_(target_)
 {

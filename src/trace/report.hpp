@@ -1,5 +1,6 @@
 #pragma once
 #include "cache.hpp"
+#include "coverage.hpp"
 #include "import.hpp"
 #include "mapping.hpp"
 #include "summary.hpp"
@@ -11,6 +12,10 @@
 namespace chernobog::trace
 {
 constexpr uint64_t report_schema = 1;
+// How many events there are when nobody asks for more, and the most rows that
+// are collected at once.
+constexpr uint64_t default_events = 100;
+constexpr uint64_t max_rows = 1000000;
 
 // Rows with the same members.
 struct Table
@@ -46,6 +51,10 @@ void visit_events(const Store &store, const Filter &filter, uint64_t from,
 // the filter, all addresses are offsets from the first byte of the image.
 Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
                         size_t limit, Progress *progress = nullptr);
+// The same for coverage that was found already. `relative` tells that the
+// addresses are such offsets.
+Table describe_coverage(const Store &store, const std::vector<CoveredAddress> &addresses,
+                        bool relative, bool ranges, uint64_t from, size_t limit);
 // Guest threads or CPUs, and recording windows.
 Table describe_contexts(const Store &store, const Summary &summary, Progress *progress = nullptr);
 Table describe_windows(const Summary &summary);

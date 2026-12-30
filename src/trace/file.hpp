@@ -3,9 +3,44 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <string>
 
 namespace chernobog::trace
 {
+// Tells without reading a file whether it was changed.
+struct FileState
+{
+    uint64_t bytes = 0;
+    std::filesystem::file_time_type modified;
+
+    // Throws std::system_error.
+    static FileState read(const std::filesystem::path &path);
+    // Nothing when the file cannot be found.
+    static std::optional<FileState> find(const std::filesystem::path &path);
+
+    uint64_t time() const { return uint64_t(modified.time_since_epoch().count()); }
+    // Several changes in a row can have the same time.
+    bool is_settled() const;
+    bool operator==(const FileState &other) const
+    {
+        return bytes == other.bytes && modified == other.modified;
+    }
+};
+
+// The same text for every way to name a file, even a missing one.
+std::string full_name(const std::filesystem::path &path);
+
+// The directories in which programs keep files of this user: those that can be
+// made again, and those that cannot. Empty when the system does not tell.
+struct UserPlaces
+{
+    static std::filesystem::path caches();
+    static std::filesystem::path data();
+    // The value of an environment variable, or empty.
+    static std::filesystem::path variable(const char *name);
+};
+
 // A file that gets its name when it is complete. Before that, ".partial" is
 // appended, so that a failure leaves nothing behind that looks complete. All
 // functions throw std::system_error.

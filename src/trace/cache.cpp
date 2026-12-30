@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstdlib>
 #include <fstream>
 #include <random>
 #include <system_error>
@@ -81,74 +80,9 @@ CREATE TABLE summary_window(
     PRIMARY KEY(recording, window, lane)) STRICT, WITHOUT ROWID;
 )";
 
-// Tells without reading a file whether it was changed.
-struct FileState
-{
-    uint64_t bytes = 0;
-    fs::file_time_type modified;
-
-    static FileState read(const fs::path &path)
-    {
-        return {uint64_t(fs::file_size(path)), fs::last_write_time(path)};
-    }
-    static std::optional<FileState> find(const fs::path &path)
-    {
-        try
-        {
-            return read(path);
-        }
-        catch (const std::system_error &)
-        {
-            return std::nullopt;
-        }
-    }
-    uint64_t time() const { return uint64_t(modified.time_since_epoch().count()); }
-    // Several changes in a row can have the same time.
-    bool is_settled() const
-    {
-        return fs::file_time_type::clock::now() - modified >= std::chrono::seconds(2);
-    }
-    bool operator==(const FileState &other) const
-    {
-        return bytes == other.bytes && modified == other.modified;
-    }
-};
-
-// The same text for every way to name a file, even a missing one.
-std::string name_of_file(const fs::path &path)
-{
-    std::error_code failure;
-    fs::path full = fs::weakly_canonical(fs::absolute(path), failure);
-    if (failure)
-        full = fs::absolute(path).lexically_normal();
-    return full.u8string();
-}
-
 bool is_key(const std::string &text)
 {
     return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
-std::string key_of(const Store &store)
-{
-    const Digest &identity = store.recording().directory().identity;
-    return to_hex({identity.data(), identity.size()});
-}
-
-std::string key_of(Bytes trace, Progress *progress)
-{
-    constexpr size_t block = size_t(1) << 24;
-    if (progress)
-        progress->start(trace.size);
-    Sha256 hash;
-    for (size_t at = 0; at < trace.size; at += block)
-    {
-        const size_t size = std::min(block, trace.size - at);
-        hash.update(trace.part(at, size));
-        Progress::step(progress, size);
-    }
-    const Digest digest = hash.finish();
-    return to_hex({digest.data(), digest.size()});
 }
 
 // Files of the cache have names such as "recording-0123456789abcdef.rxt", with
@@ -247,11 +181,11 @@ bool is_current(Database &database)
     if (!database.query("SELECT 1 FROM sqlite_schema").step())
         return false;
     if (read("PRAGMA application_id") != application)
-        throw CacheError(std::string("the directory has a ") + database_name +
-                         " that belongs to something else");
+        throw StorageError(std::string("the directory has a ") + database_name +
+                           " that belongs to something else");
     const uint64_t version = read("PRAGMA user_version");
     if (version > tables_version)
-        throw CacheError("a newer version has made the cache");
+        throw StorageError("a newer version has made the cache");
     return version == tables_version;
 }
 
@@ -268,17 +202,29 @@ bool has_own_header(const fs::path &database)
         owner = owner << 8 | bytes[at];
     return bytes.part(0, 15).text() == "SQLite format 3" && owner == application;
 }
-
-fs::path read_variable(const char *name)
-{
-#ifdef _WIN32
-    const wchar_t *value = _wgetenv(fs::u8path(name).c_str());
-#else
-    const char *value = std::getenv(name);
-#endif
-    return value ? fs::path(value) : fs::path();
-}
 } // namespace
+
+std::string key_of(const Store &recording)
+{
+    const Digest &identity = recording.recording().directory().identity;
+    return to_hex({identity.data(), identity.size()});
+}
+
+std::string key_of(Bytes older_trace, Progress *progress)
+{
+    constexpr size_t block = size_t(1) << 24;
+    if (progress)
+        progress->start(older_trace.size);
+    Sha256 hash;
+    for (size_t at = 0; at < older_trace.size; at += block)
+    {
+        const size_t size = std::min(block, older_trace.size - at);
+        hash.update(older_trace.part(at, size));
+        Progress::step(progress, size);
+    }
+    const Digest digest = hash.finish();
+    return to_hex({digest.data(), digest.size()});
+}
 
 const char *name_of(Cache::SourceState state)
 {
@@ -288,27 +234,12 @@ const char *name_of(Cache::SourceState state)
 
 fs::path Cache::default_root()
 {
-    const fs::path chosen = read_variable("CHERNOBOG_TRACE_CACHE");
+    const fs::path chosen = UserPlaces::variable("CHERNOBOG_TRACE_CACHE");
     if (!chosen.empty())
         return chosen;
-#if defined(_WIN32)
-    fs::path place = read_variable("LOCALAPPDATA");
-#elif defined(__APPLE__)
-    fs::path place = read_variable("HOME");
-    if (place.is_absolute())
-        place = place / "Library" / "Caches";
-#else
-    // The XDG standard says that a relative path does not count.
-    fs::path place = read_variable("XDG_CACHE_HOME");
-    if (!place.is_absolute())
-    {
-        place = read_variable("HOME");
-        if (place.is_absolute())
-            place /= ".cache";
-    }
-#endif
-    if (!place.is_absolute())
-        throw CacheError("the system does not tell a place for caches");
+    const fs::path place = UserPlaces::caches();
+    if (place.empty())
+        throw StorageError("the system does not tell a place for caches");
     return place / "chernobog" / "trace";
 }
 
@@ -377,7 +308,7 @@ bool Cache::remove_all(const fs::path &root)
         // Gives the space back.
         cache->database_.run("VACUUM");
     }
-    catch (const DamagedCacheError &)
+    catch (const DamagedStorageError &)
     {
         if (!has_own_header(file))
             throw;
@@ -400,7 +331,7 @@ std::optional<std::string> Cache::find_source(const fs::path &path, bool is_same
     Statement statement =
         database_.query("SELECT key, bytes, modified FROM source "
                         "JOIN recording ON recording.id = source.recording WHERE path = ?",
-                        name_of_file(path));
+                        full_name(path));
     if (!statement.step())
         return std::nullopt;
     if (is_same)
@@ -600,7 +531,7 @@ Cache::Added Cache::add(const fs::path &path, Progress *progress)
         added.built.push_back(summary_part);
     }
     if (!(FileState::read(path) == state))
-        throw CacheError("the file was changed while it was read");
+        throw StorageError("the file was changed while it was read");
     Progress::check(progress);
 
     // Everything is ready, and becomes visible at once.
@@ -623,7 +554,7 @@ Cache::Added Cache::add(const fs::path &path, Progress *progress)
             store_converted(recording, converted->name(), trace);
         if (!has_summary)
             store_summary(recording, *trace.summary);
-        database_.change("INSERT OR REPLACE INTO source VALUES(?, ?, ?, ?)", name_of_file(path),
+        database_.change("INSERT OR REPLACE INTO source VALUES(?, ?, ?, ?)", full_name(path),
                          recording, state.bytes,
                          state.is_settled() ? std::optional<uint64_t>(state.time()) : std::nullopt);
         transaction.commit();
@@ -633,6 +564,26 @@ Cache::Added Cache::add(const fs::path &path, Progress *progress)
     if (!replaced.empty())
         remove_quietly(root_ / added.key / fs::u8path(replaced).filename());
     return added;
+}
+
+std::optional<std::string> Cache::last_key(const fs::path &path)
+{
+    return find_source(path, false);
+}
+
+std::optional<fs::path> Cache::find_file(const std::string &key)
+{
+    Statement sources =
+        database_.query("SELECT path FROM source JOIN recording ON recording.id = source.recording "
+                        "WHERE key = ? ORDER BY path",
+                        key);
+    while (sources.step())
+    {
+        const fs::path path = fs::u8path(sources.text(0));
+        if (find_source(path, true))
+            return path;
+    }
+    return std::nullopt;
 }
 
 std::vector<Cache::Entry> Cache::entries()

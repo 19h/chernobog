@@ -1,0 +1,704 @@
+// The recordings of a database: loading them in the background, what is kept
+// between sessions, and the answers for scripts.
+#include "trace/json.hpp"
+#include "trace/requests.hpp"
+
+#include <cstdio>
+#include <fstream>
+#include <map>
+#include <thread>
+
+using namespace chernobog::trace;
+namespace fs = std::filesystem;
+
+namespace
+{
+int failures = 0;
+
+void check(bool condition, const std::string &description)
+{
+    if (condition)
+        return;
+    std::fprintf(stderr, "FAIL: %s\n", description.c_str());
+    ++failures;
+}
+
+void check_text(const std::string &found, const std::string &wanted, const std::string &description)
+{
+    if (found == wanted)
+        return;
+    std::fprintf(stderr, "FAIL: %s\n  found  %s\n  wanted %s\n", description.c_str(), found.c_str(),
+                 wanted.c_str());
+    ++failures;
+}
+
+template <typename Error, typename Action> std::string message_of(Action action)
+{
+    try
+    {
+        action();
+    }
+    catch (const Error &error)
+    {
+        return error.what();
+    }
+    return "";
+}
+
+// ---- JSON and options ----
+
+void test_json()
+{
+    const auto same = [](const std::string &text, const std::string &wanted)
+    { check_text(parse_json(text).json(), wanted, "JSON " + text); };
+    same(" null ", "null");
+    same("[true, false,null , 0,18446744073709551615]", "[true,false,null,0,18446744073709551615]");
+    same("{\"b\" : [ ] , \"a\":{ }}", R"({"b":[],"a":{}})");
+    same(R"("a\"\\\/\b\f\n\r\t")", R"("a\"\\/\u0008\u000c\u000a\u000d\u0009")");
+    same(R"("\u0041\u00e9\u20AC\uD83D\ude00")", "\"A\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\"");
+    same("\"\xc3\xa9\"", "\"\xc3\xa9\"");
+
+    for (const std::string &wrong : {std::string(),
+                                     std::string(" "),
+                                     std::string("nul"),
+                                     std::string("1 2"),
+                                     std::string("-1"),
+                                     std::string("1.5"),
+                                     std::string("1e3"),
+                                     std::string("01"),
+                                     std::string("18446744073709551616"),
+                                     std::string("[1,]"),
+                                     std::string("[1"),
+                                     std::string("{\"a\":1,\"a\":2}"),
+                                     std::string("{a:1}"),
+                                     std::string("{\"a\" 1}"),
+                                     std::string("{\"a\":1"),
+                                     std::string("\"a"),
+                                     std::string("\"\\x\""),
+                                     std::string("\"\\"),
+                                     std::string("\"\\u12\""),
+                                     std::string("\"\\ud800\""),
+                                     std::string("\"\\ud800\\u0041\""),
+                                     std::string("\"\\udc00\""),
+                                     std::string("\"\n\""),
+                                     std::string("\"\xff\""),
+                                     std::string(1000, '['),
+                                     std::string("\"a\0\"", 4)})
+        check(!message_of<std::invalid_argument>([&] { parse_json(wrong); }).empty(),
+              "JSON is refused: " + wrong.substr(0, 20));
+    check_text(message_of<std::invalid_argument>([] { parse_json("{\"a\":x}"); }),
+               "JSON, character 6: this is not a value", "JSON tells where it is wrong");
+}
+
+void test_options()
+{
+    Options options(R"({"yes":true,"no":false,"none":null,"number":7,"address":"0x10","text":"t",
+        "one":3,"many":[1,"0x2"],"ranges":["0x10:0x20",5],"events":"2:9","texts":["a","b"]})");
+    check(options.flag("yes") && !options.flag("no") && !options.flag("none") &&
+              !options.flag("missing"),
+          "flags");
+    check(options.number("number") == 7u && options.number("address") == 16u &&
+              !options.number("none") && !options.number("missing"),
+          "numbers");
+    check(options.text("text") == "t" && !options.text("missing"), "text");
+    check(options.positions("one") == std::vector<uint32_t>{3} &&
+              options.positions("many") == std::vector<uint32_t>{1, 2} &&
+              options.positions("none").empty(),
+          "lists of numbers");
+    const std::vector<AddressRange> ranges = options.addresses("ranges");
+    check(ranges.size() == 2 && ranges[0].first == 0x10 && ranges[0].last == 0x1f &&
+              ranges[1].first == 5 && ranges[1].last == 5,
+          "lists of addresses");
+    check(options.events("events") == std::make_pair(uint64_t(2), uint64_t(9)) &&
+              !options.events("missing"),
+          "events");
+    check(options.has("texts") && !options.has("none") && !options.has("missing"),
+          "whether there is an option");
+    check_text(message_of<std::invalid_argument>([&] { options.finish(); }),
+               "there is no option \"texts\"", "an option that nobody asked for");
+    check(options.texts("texts") == std::vector<std::string>{"a", "b"}, "lists of texts");
+    options.finish();
+
+    const auto refused = [](const std::string &value, auto take)
+    {
+        Options wrong("{\"a\":" + value + "}");
+        return !message_of<std::invalid_argument>([&] { take(wrong); }).empty();
+    };
+    check(refused("1", [](Options &o) { o.flag("a"); }) &&
+              refused("\"x\"", [](Options &o) { o.number("a"); }) &&
+              refused("true", [](Options &o) { o.number("a"); }) &&
+              refused("1", [](Options &o) { o.text("a"); }) &&
+              refused("4294967296", [](Options &o) { o.positions("a"); }) &&
+              refused("[[1]]", [](Options &o) { o.positions("a"); }) &&
+              refused("\"0x20:0x10\"", [](Options &o) { o.addresses("a"); }) &&
+              refused("[1]", [](Options &o) { o.texts("a"); }) &&
+              refused("\"5\"", [](Options &o) { o.events("a"); }),
+          "options of the wrong kind");
+    check(!message_of<std::invalid_argument>([] { Options("[]"); }).empty(), "a list of options");
+    Options("").finish();
+    Options("null").finish();
+    check(!parse_number("") && !parse_number("0x") && !parse_number("1a") && !parse_number("-1") &&
+              parse_number("0XfF") == 255u && parse_number("0xffffffffffffffff") == ~uint64_t(0) &&
+              !parse_number("0x10000000000000000"),
+          "numbers in text");
+}
+
+// ---- The workspace ----
+
+struct Place
+{
+    explicit Place(const fs::path &directory) : root(directory)
+    {
+        fs::remove_all(root);
+        fs::create_directories(root);
+    }
+    fs::path root;
+
+    fs::path workspace() const { return root / "data" / "traces.sqlite"; }
+    fs::path cache() const { return root / "cache"; }
+};
+
+void test_workspace(const fs::path &directory)
+{
+    const Place place(directory);
+    Workspace first(place.workspace()), second(place.workspace());
+    check(first.attachments("a").empty() && first.labels("k").empty() &&
+              !fs::exists(place.workspace()),
+          "reading makes no file");
+    first.set_labels("k", {"Name", "Notes\nof two lines", {"x", "y", "x"}});
+    first.set_attachments("a", {{"/one", "k", true, "{}", "{}"}, {"/two", "", false, "c", "s"}});
+    first.set_attachments("b", {{"/three", "k", false, "{}", "{}"}});
+    const Workspace::Labels labels = second.labels("k");
+    check(labels.name == "Name" && labels.notes == "Notes\nof two lines" &&
+              labels.tags == std::vector<std::string>{"x", "y", "x"},
+          "labels are there for others");
+    const std::vector<Workspace::Attachment> found = second.attachments("a");
+    check(found.size() == 2 && found[0].path == "/one" && found[0].key == "k" &&
+              found[0].is_active && found[1].path == "/two" && found[1].choice == "c" &&
+              found[1].scope == "s" && !found[1].is_active,
+          "attachments keep their order");
+    second.set_attachments("a", {});
+    second.set_labels("k", {});
+    check(first.attachments("a").empty() && first.attachments("b").size() == 1 &&
+              first.labels("k").empty(),
+          "attachments of another database stay");
+
+    {
+        Database database(place.workspace(), Database::Access::write);
+        database.run("PRAGMA user_version = 1000");
+    }
+    check(!message_of<StorageError>([&] { first.attachments("a"); }).empty() &&
+              !message_of<StorageError>([&] { first.set_attachments("a", {}); }).empty(),
+          "a newer workspace is left alone");
+    std::ofstream(place.root / "text") << "This is not a database, and nobody may replace it.";
+    Workspace damaged(place.root / "text");
+    check(!message_of<StorageError>([&] { damaged.set_labels("k", {"n", "", {}}); }).empty(),
+          "another file is left alone");
+    {
+        Database database(place.root / "other", Database::Access::write);
+        database.run("CREATE TABLE something(x)");
+    }
+    Workspace foreign(place.root / "other");
+    check(!message_of<StorageError>([&] { foreign.set_labels("k", {"n", "", {}}); }).empty(),
+          "another database is left alone");
+}
+
+// ---- Sessions ----
+
+// The program that several processes of `programs.rxt` ran.
+class Program : public DatabaseReader
+{
+  public:
+    DatabaseImage image;
+    std::map<uint64_t, uint8_t> memory;
+    std::map<uint64_t, bool> fixed;
+
+    explicit Program(uint64_t base)
+    {
+        image.format = rxt::ImageFormat::elf;
+        image.name = "first";
+        image.digest.emplace().fill(0x11);
+        image.isas = {rxt::Isa::x86_64};
+        image.base = base;
+        image.size = 0x4000;
+        const std::vector<uint8_t> code = {0x90, 0x0f, 0x05, 0x90, 0x0f, 0x0b, 0x8a, 0x00};
+        for (size_t at = 0; at < code.size(); ++at)
+            memory[0x1000 + at] = code[at];
+    }
+    DatabaseCode read(uint64_t address, size_t size) override
+    {
+        DatabaseCode code;
+        for (size_t at = 0; at < size; ++at)
+        {
+            const uint64_t offset = address + at - image.base;
+            const auto found = memory.find(offset);
+            code.bytes.push_back(found == memory.end() ? 0 : found->second);
+            code.is_known.push_back(found != memory.end());
+            code.is_fixed.push_back(fixed.count(offset) != 0);
+        }
+        return code;
+    }
+};
+
+// Somebody who works with a database.
+struct Desk
+{
+    Program program;
+    Session session;
+
+    Desk(const Place &place, const std::string &database, uint64_t base = 0x10000)
+        : program(base),
+          session(database, program.image, Session::Places{place.cache(), place.workspace()})
+    {
+    }
+    Value ask(const std::string &name, uint64_t recording = 0, const std::string &options = "",
+              const std::string &path = "")
+    {
+        Progress progress;
+        return parse_json(answer(session, program, {name, recording, path, options},
+                                 [&](const std::function<void(Progress *)> &work)
+                                 { work(&progress); }));
+    }
+    // The number of the recording.
+    uint64_t attach(const fs::path &path, const std::string &options = "")
+    {
+        const Value answer = ask("import", 0, options, path.u8string());
+        const Value *number = answer.find("recording");
+        check(number != nullptr, "a file can be attached: " + answer.json());
+        return number ? *number->get_number() : 0;
+    }
+    Value wait(uint64_t recording = 0) { return ask("status", recording, "{\"wait\":60000}"); }
+};
+
+// Members by their names, one below the other.
+std::string get(const Value &value, std::initializer_list<const char *> names)
+{
+    const Value *at = &value;
+    for (const char *name : names)
+        if (at)
+            at = at->find(name);
+    return at ? at->json() : "nothing";
+}
+
+std::string error_of(const Value &answer) { return get(answer, {"error", "code"}); }
+
+// The members of all rows, separated by spaces.
+std::string rows(const Value &answer, const std::vector<const char *> &names)
+{
+    std::string text;
+    const Value *list = answer.find("rows");
+    if (!list)
+        return answer.json();
+    for (const Value &row : *list->items())
+    {
+        text += text.empty() ? "" : ", ";
+        for (const char *name : names)
+            text += (name == names.front() ? "" : " ") + row.find(name)->plain();
+    }
+    return text;
+}
+
+void test_answers(const std::string &folder, const Place &place)
+{
+    Desk desk(place, "/a.i64");
+    check_text(get(desk.ask("list"), {"rows"}), "[]", "a new database has no recordings");
+    check_text(error_of(desk.ask("events")), "\"no-recording\"", "events of nothing");
+    check_text(error_of(desk.ask("status", 1)), "\"no-recording\"", "status of nothing");
+    check_text(error_of(desk.ask("nonsense")), "\"invalid\"", "an unknown question");
+    check_text(error_of(desk.ask("import")), "\"invalid\"", "a missing path");
+    check_text(error_of(desk.ask("list", 0, "{\"x\":1}")), "\"invalid\"", "an unknown option");
+    check_text(error_of(desk.ask("list", 0, "{")), "\"invalid\"", "damaged options");
+
+    const uint64_t number = desk.attach(folder + "/programs.rxt");
+    const Value status = desk.wait(number);
+    check_text(get(status, {"status"}), "\"ready\"", "the recording is loaded: " + status.json());
+    check_text(get(status, {"file"}), "\"present\"", "its file is there");
+    check_text(get(status, {"active"}), "true", "the first recording is the active one");
+    check_text(get(status, {"details", "mode"}), "\"user\"", "its mode");
+    check_text(get(status, {"labels"}), R"({"name":"programs","tags":[],"notes":""})",
+               "its name is that of the file");
+    check_text(get(status, {"progress"}), "null", "nothing goes on");
+    check_text(get(status, {"warnings"}), "[]", "nothing is wrong");
+
+    // Two processes ran the program, so that somebody has to choose.
+    check_text(get(status, {"mapping"}), "\"ambiguous\"", "two processes");
+    check_text(error_of(desk.ask("events", 0, R"({"address":"0x11001"})")), "\"ambiguous\"",
+               "an address of the database is ambiguous");
+    check_text(error_of(desk.ask("coverage")), "\"ambiguous\"", "coverage is ambiguous");
+    check_text(rows(desk.ask("events", 0, R"({"recorded_address":"0x401000"})"),
+                    {"event", "database_address", "code"}),
+               "23 - -", "recorded addresses need no choice");
+    check_text(error_of(desk.ask("select", 0, R"({"spaces":[1]})")), "\"invalid\"",
+               "an address space without the program");
+    check_text(error_of(desk.ask("select", 0, R"({"spaces":[7]})")), "\"invalid\"",
+               "an address space that does not exist");
+    check_text(get(desk.ask("status"), {"mapping"}), "\"ambiguous\"", "a mistake changes nothing");
+
+    Value chosen = desk.ask("select", 0, R"({"spaces":[2]})");
+    check_text(get(chosen, {"mapping"}), "\"verified\"", "one process was chosen");
+    check_text(get(chosen, {"choice"}), R"({"spaces":[2]})", "the choice");
+    check_text(rows(desk.ask("events", 0, R"({"address":["0x11003","0x11004:0x11008"]})"),
+                    {"event", "process", "address", "database_address", "code"}),
+               "13 102 0x558123401003 0x11003 same, 15 102 0x558123401004 0x11004 same",
+               "events of the program in one process");
+    check_text(rows(desk.ask("events", 0, R"({"program":true,"before":15,"limit":1})"), {"event"}),
+               "13", "events before another one");
+    check_text(error_of(desk.ask("events", 0, R"({"address":"0x20000"})")), "\"unmapped\"",
+               "an address that the program does not have");
+    check_text(get(desk.ask("events", 0, R"({"address":"0x11001","count":true})"), {"count"}), "0",
+               "the program has the address, but it did not run in this process");
+
+    chosen = desk.ask("select", 0, R"({"all_spaces":true})");
+    check_text(get(chosen, {"mapping"}), "\"verified\"", "all processes were chosen");
+    check_text(rows(desk.ask("coverage"),
+                    {"address", "size", "executions", "versions", "matching", "code"}),
+               "0x11000 1 1 1 1 same, 0x11001 2 8 1 8 same, 0x11003 1 6 1 6 same, "
+               "0x11004 2 1 1 1 same, 0x11006 2 2 1 2 same",
+               "coverage of the program");
+    check_text(rows(desk.ask("coverage", 0, R"({"ranges":true})"),
+                    {"begin", "end", "instructions", "executions"}),
+               "0x11000 0x11008 5 18", "ranges of the program");
+    const Value page = desk.ask("coverage", 0, R"({"limit":2,"from":"0x11001"})");
+    check_text(rows(page, {"address"}), "0x11001, 0x11003", "a part of the coverage");
+    check_text(get(page, {"next"}), "\"0x11004\"", "where it goes on");
+
+    // The database can show something else than what ran.
+    desk.program.memory[0x1003] = 0xcc;
+    desk.program.memory[0x1005] = 0xcc;
+    desk.program.fixed[0x1005] = true;
+    desk.program.memory.erase(0x1007);
+    check_text(rows(desk.ask("coverage"), {"address", "matching", "code"}),
+               "0x11000 1 same, 0x11001 8 same, 0x11003 0 different, 0x11004 1 relocated, "
+               "0x11006 0 unknown",
+               "coverage of changed code");
+    check_text(get(desk.ask("coverage", 0, R"({"count":true})"), {"coverage"}),
+               R"({"addresses":5,"executions":18,"matching":10,)"
+               R"("code":{"same":2,"relocated":1,"different":1,"unknown":1}})",
+               "how much code is the same");
+    check_text(rows(desk.ask("events", 0, R"({"events":"12:16"})"),
+                    {"event", "bytes", "code", "database_bytes"}),
+               "12 0f05 same -, 13 90 different cc, 14 90 - -, 15 0f0b relocated 0fcc",
+               "events with changed code");
+
+    // Addresses of the recording give the same as the command line.
+    const auto file = MappedFile::open(folder + "/programs.rxt");
+    const Store store(file, file->bytes());
+    Filter filter;
+    check_text(get(desk.ask("coverage", 0, R"({"recorded":true})"), {"rows"}),
+               get(describe_coverage(store, filter, false, 0, 1000).value(), {"rows"}),
+               "coverage of the recording");
+    filter.images = {2};
+    check_text(get(desk.ask("coverage", 0, R"({"module":2})"), {"rows"}),
+               get(describe_coverage(store, filter, false, 0, 1000).value(), {"rows"}),
+               "coverage of a module");
+    check_text(get(desk.ask("modules"), {"rows"}), get(describe_modules(store).value(), {"rows"}),
+               "modules");
+    check_text(get(desk.ask("contexts"), {"rows"}),
+               get(describe_contexts(store, summarize(store)).value(), {"rows"}), "contexts");
+    check_text(get(desk.ask("contexts"), {"spaces"}), get(describe_spaces(store).value(), {"rows"}),
+               "address spaces");
+    check_text(get(desk.ask("windows"), {"rows"}),
+               get(describe_windows(summarize(store)).value(), {"rows"}), "windows");
+    check_text(error_of(desk.ask("events", 0, R"({"module":9})")), "\"invalid\"",
+               "a module that does not exist");
+    check_text(error_of(desk.ask("events", 0, R"({"changes":"x0"})")), "\"invalid\"",
+               "a register that does not exist");
+    check_text(error_of(desk.ask("events", 0, R"({"changes":"rax"})")), "\"unavailable\"",
+               "a register that was not recorded");
+    check_text(error_of(desk.ask("events", 0, R"({"reads":"0x10"})")), "\"unavailable\"",
+               "accesses that were not recorded");
+    check_text(error_of(desk.ask("events", 0, R"({"address":1,"module":0})")), "\"invalid\"",
+               "two kinds of addresses");
+    check_text(error_of(desk.ask("events", 0, R"({"limit":1000001})")), "\"invalid\"",
+               "too many rows");
+
+    // The scope is the part that is looked at.
+    chosen = desk.ask("select", 0, R"({"context":102,"events":"0:15"})");
+    check_text(get(chosen, {"scope"}), R"({"context":102,"events":"0:15"})", "the scope");
+    check_text(get(chosen, {"choice"}), R"({"all_spaces":true})", "the choice stays");
+    check_text(rows(desk.ask("events"), {"event"}), "13, 14", "events in the scope");
+    check_text(rows(desk.ask("events", 0, R"({"context":101})"), {"event"}), "11",
+               "a question can have another scope");
+    check_text(get(desk.ask("events", 0, R"({"everything":true,"count":true})"), {"count"}), "25",
+               "a question can be about everything");
+    check_text(error_of(desk.ask("select", 0, R"({"lane":5})")), "\"invalid\"",
+               "a lane that does not exist");
+    chosen = desk.ask("select", 0, R"({"everything":true,"automatic":true})");
+    check_text(get(chosen, {"scope"}) + get(chosen, {"choice"}) + get(chosen, {"mapping"}),
+               "{}{}\"ambiguous\"", "back to the beginning");
+
+    // Another module can be taken for the program.
+    chosen = desk.ask("select", 0, R"({"modules":2})");
+    check_text(get(chosen, {"mapping"}), "\"manual\"", "a library was chosen");
+    check_text(rows(desk.ask("events", 0, R"({"program":true})"), {"event", "database_address"}),
+               "7 0x10500, 8 0x10501", "events of the library");
+
+    check_text(
+        get(desk.ask("describe", 0, R"({"name":"Baseline","tags":["good","fast"],"notes":"a\nb"})"),
+            {"labels"}),
+        R"({"name":"Baseline","tags":["good","fast"],"notes":"a\u000ab"})", "labels");
+    check_text(get(desk.ask("describe", 0, R"({"tags":[]})"), {"labels"}),
+               R"({"name":"Baseline","tags":[],"notes":"a\u000ab"})", "other labels stay");
+
+    // Three attachments, of which one cannot be read.
+    const uint64_t second = desk.attach(folder + "/machine.rxt");
+    std::ofstream(place.root / "text.rxt") << "This is not a recording.";
+    const uint64_t third = desk.attach(place.root / "text.rxt");
+    desk.wait(second);
+    const Value failed = desk.wait(third);
+    check_text(get(failed, {"status"}), "\"failed\"", "a file that is not a recording");
+    check(get(failed, {"error"}).size() > 6, "why it failed");
+    check_text(error_of(desk.ask("events", third)), "\"failed\"", "events of a failure");
+    check_text(rows(desk.ask("list"), {"recording", "name", "mode", "architecture", "instructions",
+                                       "status", "mapping", "active"}),
+               "1 Baseline user x86-64 25 ready manual yes, "
+               "2 machine system aarch64 15 ready unmapped no, "
+               "3 text - - - failed - no",
+               "the list");
+    check_text(error_of(desk.ask("select", third, R"({"base":0})")), "\"failed\"",
+               "a choice for a failure");
+    check_text(get(desk.ask("select", second), {"active"}), "true", "another active recording");
+    check_text(get(desk.ask("detach", second), {"recording"}), "2", "detaching");
+    check_text(rows(desk.ask("list"), {"recording", "active"}), "1 yes, 3 no",
+               "the rest is still there");
+    check(fs::exists(folder + "/machine.rxt"), "the file of a detached recording stays");
+}
+
+void write_trace(const fs::path &path, size_t lines)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    for (size_t line = 0; line < lines; ++line)
+        file << "INS 0x0000000000401" << char('0' + line % 10) << "00  x86_64   90\n";
+}
+
+// The cache trusts the time of a file only when it is not new.
+void make_old(const fs::path &path)
+{
+    fs::last_write_time(path, fs::file_time_type::clock::now() - std::chrono::hours(48));
+}
+
+// What another session of the same database finds.
+void test_restoring(const std::string &folder, const Place &place)
+{
+    fs::copy_file(folder + "/programs.rxt", place.root / "programs.rxt");
+    {
+        Desk desk(place, "/kept.i64");
+        const uint64_t kept = desk.attach(place.root / "programs.rxt");
+        const uint64_t other = desk.attach(folder + "/machine.rxt");
+        const uint64_t temporary = desk.attach(folder + "/contexts.rxt", R"({"temporary":true})");
+        desk.wait(kept);
+        desk.wait(other);
+        desk.wait(temporary);
+        desk.ask("select", kept, R"({"spaces":[2],"window":0})");
+        desk.ask("describe", kept, R"({"name":"Kept"})");
+        desk.ask("describe", temporary, R"({"name":"Temporary"})");
+        desk.ask("select", other);
+        check_text(rows(desk.ask("list"), {"name", "temporary"}),
+                   "Kept no, machine no, Temporary yes", "attachments of both kinds");
+        // Another database knows nothing of it.
+        Desk another(place, "/another.i64");
+        check_text(get(another.ask("list"), {"rows"}), "[]", "databases are separate");
+        const uint64_t same = another.attach(place.root / "programs.rxt");
+        check_text(get(another.wait(same), {"mapping"}), "\"ambiguous\"",
+                   "a choice belongs to one database");
+        check_text(get(another.ask("status"), {"labels", "name"}), "\"Kept\"",
+                   "a name belongs to the recording");
+        another.ask("detach", same);
+        check_text(get(desk.ask("status", kept), {"mapping"}), "\"verified\"",
+                   "nothing changes for the first one");
+    }
+    const auto describe = [](Desk &desk)
+    {
+        const Value first = desk.wait(1);
+        desk.wait(2);
+        return rows(desk.ask("list"), {"name", "status", "mapping", "active", "file"}) + ' ' +
+               get(first, {"choice"}) + get(first, {"scope"}) + get(first, {"warnings"});
+    };
+    {
+        Desk desk(place, "/kept.i64");
+        check_text(describe(desk),
+                   "Kept ready verified no present, machine ready unmapped yes present "
+                   R"({"spaces":[2]}{"window":0}[])",
+                   "the next session");
+    }
+    // Who removes the cache does not lose this, and the program can move.
+    Cache::remove_all(place.cache());
+    {
+        Desk desk(place, "/kept.i64", 0x400000);
+        check_text(describe(desk),
+                   "Kept ready verified no present, machine ready unmapped yes present "
+                   R"({"spaces":[2]}{"window":0}[])",
+                   "a session without the cache");
+        check_text(rows(desk.ask("events", 1, R"({"address":"0x401003"})"), {"event"}), "13",
+                   "events at another address");
+        desk.program.image.base = 0x7000000;
+        desk.session.set_program(desk.program.image);
+        check_text(error_of(desk.ask("events", 1, R"({"address":"0x7001003"})")).substr(0, 9),
+                   "\"loading\"", "while it is mapped again");
+        desk.wait(1);
+        check_text(rows(desk.ask("events", 1, R"({"address":"0x7001003"})"),
+                        {"event", "database_address"}),
+                   "13 0x7001003", "events after the program was moved");
+        // Moved while it still loads.
+        desk.session.reload(1);
+        desk.program.image.base = 0x8000000;
+        desk.session.set_program(desk.program.image);
+        desk.wait(1);
+        check_text(rows(desk.ask("events", 1, R"({"address":"0x8001003"})"), {"event"}), "13",
+                   "a program that moves while the recording is loaded");
+    }
+    // The file can move, too.
+    fs::rename(place.root / "programs.rxt", place.root / "moved.rxt");
+    {
+        Desk desk(place, "/kept.i64");
+        const Value status = desk.wait(1);
+        check_text(get(status, {"status"}) + get(status, {"labels", "name"}),
+                   "\"failed\"\"programs\"", "a missing file");
+        const uint64_t moved = desk.attach(place.root / "moved.rxt");
+        const Value found = desk.wait(moved);
+        check_text(get(found, {"choice"}) + get(found, {"scope"}) + get(found, {"mapping"}) +
+                       get(found, {"labels", "name"}),
+                   R"({"spaces":[2]}{"window":0}"verified""Kept")", "the moved file has it all");
+        check_text(rows(desk.ask("list"), {"name", "active"}), "machine yes, Kept no",
+                   "the missing one is gone");
+        // The same contents at another place.
+        fs::copy_file(place.root / "moved.rxt", place.root / "copy.rxt");
+        const uint64_t copy = desk.attach(place.root / "copy.rxt");
+        const Value twin = desk.wait(copy);
+        check_text(get(twin, {"status"}) + get(twin, {"error"}),
+                   "\"failed\"\"this recording is attached already, as number " +
+                       std::to_string(moved) + "\"",
+                   "a second copy");
+        desk.ask("detach", copy);
+    }
+    // Somebody else has told the cache where another copy is.
+    make_old(place.root / "copy.rxt");
+    Cache::create(place.cache())->add(place.root / "copy.rxt");
+    fs::remove(place.root / "moved.rxt");
+    {
+        Desk desk(place, "/kept.i64");
+        const Value status = desk.wait(2);
+        check_text(get(status, {"status"}) + get(status, {"choice"}), R"("ready"{"spaces":[2]})",
+                   "a copy that the cache knows");
+        check(get(status, {"path"}).find("copy.rxt") != std::string::npos &&
+                  get(status, {"warnings"}).size() > 4,
+              "where the copy is");
+    }
+}
+
+void test_changes(const Place &place)
+{
+    // A trace without modules, so that somebody tells the address.
+    const fs::path path = place.root / "trace.txt";
+    write_trace(path, 100);
+    make_old(path);
+    Desk desk(place, "/changes.i64");
+    const uint64_t number = desk.attach(path);
+    check_text(get(desk.wait(number), {"mapping"}), "\"unmapped\"", "a trace without modules");
+    const Value chosen = desk.ask("select", 0, R"({"base":"0x401000"})");
+    check_text(get(chosen, {"mapping"}) + get(chosen, {"program", "address"}),
+               "\"manual\"\"0x401000\"", "the address of the program");
+    check_text(get(desk.ask("events", 0, R"({"address":"0x10100","count":true})"), {"count"}), "10",
+               "events at a chosen address");
+
+    fs::rename(path, place.root / "away.txt");
+    check_text(get(desk.ask("status"), {"file"}) + get(desk.ask("status"), {"mapping"}),
+               "\"missing\"\"manual\"", "what was loaded can be used without its file");
+    fs::rename(place.root / "away.txt", path);
+    check_text(get(desk.ask("status"), {"file"}), "\"present\"", "the file is back");
+
+    write_trace(path, 50);
+    const Value stale = desk.ask("status");
+    check_text(get(stale, {"file"}) + get(stale, {"mapping"}), "\"changed\"\"stale\"",
+               "a file that was changed");
+    check_text(error_of(desk.ask("events", 0, R"({"address":"0x10100"})")), "\"stale\"",
+               "addresses of the program mean nothing then");
+    check_text(get(desk.ask("events", 0, R"({"count":true})"), {"count"}), "100",
+               "what was loaded is still there");
+    check_text(error_of(desk.ask("select", 0, R"({"base":"0x401000"})")), "\"stale\"",
+               "a new choice does not hide it");
+    check(desk.attach(path) == number, "the same file has the same number");
+    const Value loaded = desk.wait(number);
+    check_text(get(loaded, {"status"}) + get(loaded, {"mapping"}) + get(loaded, {"choice"}),
+               // Such a trace does not tell whether it is complete.
+               R"("partial""unmapped"{})", "the new contents have no choice yet");
+    check(get(loaded, {"warnings"}).find("not the recording") != std::string::npos,
+          "the user is told");
+    check_text(get(desk.ask("events", 0, R"({"count":true})"), {"count"}), "50",
+               "the new contents");
+
+    // Only the cache still has it.
+    make_old(path);
+    desk.session.reload(uint32_t(number));
+    desk.wait(number);
+    fs::remove(path);
+    desk.session.reload(uint32_t(number));
+    const Value converted = desk.wait(number);
+    check_text(get(converted, {"status"}) + get(converted, {"file"}), "\"partial\"\"missing\"",
+               "a trace that only the cache has");
+
+    // Neither a place for the cache nor one for the workspace.
+    std::ofstream(place.root / "blocked") << "a file";
+    Program program(0x10000);
+    write_trace(path, 30);
+    Session poor("/poor.i64", program.image,
+                 Session::Places{place.root / "blocked", place.root / "blocked" / "traces.sqlite"});
+    const uint32_t attached = poor.attach(path, false);
+    while (poor.find(attached)->job)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        poor.update();
+    }
+    const Attachment &attachment = *poor.find(attached);
+    check(attachment.state == Attachment::State::ready && attachment.loaded &&
+              attachment.loaded->store().events() == 30 && attachment.warnings.size() == 1,
+          "a recording can be used without a cache");
+    check(!poor.problem().empty(), "that the session is lost is told");
+}
+
+void test_cancelling(const Place &place)
+{
+    const fs::path path = place.root / "long.txt";
+    write_trace(path, 3000000);
+    Desk desk(place, "/cancel.i64");
+    const uint64_t number = desk.attach(path);
+    check_text(get(desk.ask("status"), {"status"}), "\"loading\"", "a long trace");
+    check_text(error_of(desk.ask("events")), "\"loading\"", "events are not there yet");
+    const auto start = std::chrono::steady_clock::now();
+    check_text(get(desk.ask("cancel", number), {"was_loading"}), "true", "cancelling");
+    const Value status = desk.ask("status");
+    check(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(250),
+          "nobody waits for a cancelled job");
+    check_text(get(status, {"status"}), "\"cancelled\"", "it is cancelled");
+    check_text(get(desk.ask("cancel"), {"was_loading"}), "false", "nothing is left to cancel");
+    // It can be tried again, and thrown away in the middle.
+    check(desk.attach(path) == number, "the same number again");
+    check_text(get(desk.ask("status"), {"status"}), "\"loading\"", "the second try");
+    desk.ask("detach", number);
+    check_text(get(desk.ask("list"), {"rows"}), "[]", "detached while it was loaded");
+    // The session ends in the middle of a job.
+    desk.attach(path);
+}
+} // namespace
+
+int main(int argc, char **argv)
+{
+    if (argc != 3)
+    {
+        std::fprintf(stderr, "usage: %s FIXTURES DIRECTORY\n", argv[0]);
+        return 2;
+    }
+    const std::string folder = argv[1];
+    const fs::path root = argv[2];
+    test_json();
+    test_options();
+    test_workspace(root / "workspace");
+    test_answers(folder, Place(root / "answers"));
+    test_restoring(folder, Place(root / "restoring"));
+    test_changes(Place(root / "changes"));
+    test_cancelling(Place(root / "cancelling"));
+    fs::remove_all(root);
+    if (!failures)
+        std::printf("trace session tests passed\n");
+    return failures != 0;
+}

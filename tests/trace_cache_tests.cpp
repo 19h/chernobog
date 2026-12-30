@@ -227,16 +227,16 @@ void test_versions(const fs::path &work)
     check(!Cache::open(place.root), "an old cache is read");
     cache = Cache::create(place.root);
     check(cache->entries().empty() && Cache::open(place.root) &&
-              throws<CacheError>([&] { database.run("SELECT * FROM something"); }),
+              throws<StorageError>([&] { database.run("SELECT * FROM something"); }),
           "an old cache is replaced");
     cache->add(place.trace);
 
     // Nobody but a newer version may touch its cache.
     database.run("PRAGMA user_version = 1000");
     const std::string newer = read_file(file);
-    check(throws<CacheError>([&] { Cache::open(place.root); }) &&
-              throws<CacheError>([&] { Cache::create(place.root); }) &&
-              throws<CacheError>([&] { Cache::remove_all(place.root); }) &&
+    check(throws<StorageError>([&] { Cache::open(place.root); }) &&
+              throws<StorageError>([&] { Cache::create(place.root); }) &&
+              throws<StorageError>([&] { Cache::remove_all(place.root); }) &&
               read_file(file) == newer,
           "a cache of a newer version");
 }
@@ -252,9 +252,9 @@ void test_foreign(const fs::path &work)
         if (!is_database)
             write_file(file, std::string(5000, 'x'));
         const std::string before = read_file(file);
-        check(throws<CacheError>([&] { Cache::open(place.root); }) &&
-                  throws<CacheError>([&] { Cache::create(place.root); }) &&
-                  throws<CacheError>([&] { Cache::remove_all(place.root); }) &&
+        check(throws<StorageError>([&] { Cache::open(place.root); }) &&
+                  throws<StorageError>([&] { Cache::create(place.root); }) &&
+                  throws<StorageError>([&] { Cache::remove_all(place.root); }) &&
                   read_file(file) == before,
               "a file of the same name that is not a cache");
     }
@@ -294,7 +294,7 @@ void test_damage(const fs::path &work)
     std::string database = read_file(file);
     std::fill(database.begin() + 100, database.end(), '\xff');
     write_file(file, database);
-    check(throws<CacheError>(
+    check(throws<StorageError>(
               [&]
               {
                   if (const std::unique_ptr<Cache> damaged = Cache::open(place.root))

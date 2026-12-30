@@ -12,19 +12,20 @@ struct sqlite3_stmt;
 
 namespace chernobog::trace
 {
-// The cache cannot be used. Recordings can be read without it.
-struct CacheError : std::runtime_error
+// The cache or the workspace cannot be used. Recordings can be read without
+// them.
+struct StorageError : std::runtime_error
 {
     using std::runtime_error::runtime_error;
 };
 // The file of the database is damaged. It has to be deleted.
-struct DamagedCacheError : CacheError
+struct DamagedStorageError : StorageError
 {
-    using CacheError::CacheError;
+    using StorageError::StorageError;
 };
 
 // A prepared statement of SQL. Numbers keep their 64 bits, but SQL compares them
-// as signed ones. Every function throws CacheError.
+// as signed ones. Every function throws StorageError.
 class Statement
 {
   public:

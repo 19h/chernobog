@@ -4,6 +4,11 @@
 
 namespace chernobog::trace
 {
+// Identifies the contents of a file, wherever it is: the identity of a
+// recording, or SHA-256 of an older trace.
+std::string key_of(const Store &recording);
+std::string key_of(Bytes older_trace, Progress *progress = nullptr);
+
 // What was derived from recordings, so that it has to be made only once:
 // converted older traces and summaries. Everything in it can be made again, and
 // recordings themselves are only read, wherever they are.
@@ -16,11 +21,11 @@ class Cache
 {
   public:
     // The environment variable CHERNOBOG_TRACE_CACHE, or the place where the
-    // system keeps caches of this user. Throws CacheError when there is none.
+    // system keeps caches of this user. Throws StorageError when there is none.
     static std::filesystem::path default_root();
 
     // Reads a cache. Null when it does not exist or an older version made it.
-    // Throws CacheError when it cannot be used.
+    // Throws StorageError when it cannot be used.
     static std::unique_ptr<Cache> open(const std::filesystem::path &root);
     // Reads and extends a cache. Makes it when it does not exist, and empties
     // one that an older version made.
@@ -37,14 +42,18 @@ class Cache
     struct Added
     {
         OpenTrace trace;
-        // Identifies the contents of the file, wherever it is: the identity of
-        // a recording, or SHA-256 of an older trace.
+        // As `key_of` makes it.
         std::string key;
         // The parts that were made now. The others were there.
         std::vector<std::string> built;
     };
     // Makes everything for a file that is not in the cache yet.
     Added add(const std::filesystem::path &path, Progress *progress = nullptr);
+
+    // The key of the file that was added from there, whatever is there now.
+    std::optional<std::string> last_key(const std::filesystem::path &path);
+    // A file with these contents that was added and not changed since.
+    std::optional<std::filesystem::path> find_file(const std::string &key);
 
     enum class SourceState : uint8_t
     {

@@ -1,4 +1,5 @@
 #include "arguments.hpp"
+#include "trace/options.hpp"
 #include <iterator>
 #include <tuple>
 
@@ -90,26 +91,9 @@ namespace
 {
 uint64_t parse_number(const std::string &text, const std::string &option)
 {
-    const bool hexadecimal =
-        text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
-    const unsigned base = hexadecimal ? 16 : 10;
-    uint64_t value = 0;
-    bool valid = !text.empty();
-    for (size_t at = hexadecimal ? 2 : 0; valid && at < text.size(); ++at)
-    {
-        const char character = text[at];
-        const char lower = char(character | 0x20);
-        unsigned digit = base;
-        if (character >= '0' && character <= '9')
-            digit = unsigned(character - '0');
-        else if (lower >= 'a' && lower <= 'f')
-            digit = unsigned(lower - 'a' + 10);
-        valid = digit < base && value <= (~uint64_t(0) - digit) / base;
-        value = value * base + digit;
-    }
-    if (!valid)
-        throw UsageError(option + ": \"" + text + "\" is not a number");
-    return value;
+    if (const std::optional<uint64_t> number = trace::parse_number(text))
+        return *number;
+    throw UsageError(option + ": \"" + text + "\" is not a number");
 }
 
 // "A:B" without B.

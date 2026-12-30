@@ -19,6 +19,13 @@ struct DatabaseImage
     // Address of the first byte in the database, and the bytes from there to
     // the last one.
     uint64_t base = 0, size = 0;
+
+    bool operator==(const DatabaseImage &other) const
+    {
+        return format == other.format && name == other.name && digest == other.digest &&
+               identity == other.identity && isas == other.isas && base == other.base &&
+               size == other.size;
+    }
 };
 
 enum class MappingState : uint8_t
@@ -74,6 +81,12 @@ struct MappingChoice
     bool wants_all = false;
 
     bool is_manual() const { return !images.empty() || base; }
+    bool is_automatic() const { return *this == MappingChoice(); }
+    bool operator==(const MappingChoice &other) const
+    {
+        return images == other.images && base == other.base && spaces == other.spaces &&
+               wants_all == other.wants_all;
+    }
 };
 
 // Connects the addresses of a database with a recording. The store must outlive

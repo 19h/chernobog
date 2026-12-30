@@ -44,7 +44,8 @@ struct CoveredRange
 // loaded.
 std::vector<CoveredCode> find_code(const Store &store, const Filter &filter,
                                    Progress *progress = nullptr);
-// The same for each address.
+// The same for each address. The code must be in the order of its addresses.
+std::vector<CoveredAddress> join_code(const std::vector<CoveredCode> &code);
 std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filter,
                                           Progress *progress = nullptr);
 // Joins addresses to ranges. Where the sizes of instructions are not known, a

@@ -1,5 +1,6 @@
 #include "output.hpp"
 #include "trace/file.hpp"
+#include "trace/options.hpp"
 #include "trace/sha256.hpp"
 
 #include <algorithm>
@@ -26,9 +27,6 @@ enum Status
     unavailable = 4,
     interrupted = 130
 };
-constexpr uint64_t default_events = 100;
-// Rows are collected before they are printed.
-constexpr uint64_t max_rows = 1000000;
 
 Progress progress;
 
@@ -187,37 +185,15 @@ int run_import(const Arguments &arguments)
 // Checks what the command line says about the recording.
 void complete(Arguments &arguments, const Store &store)
 {
-    const rxt::Recording &recording = store.recording();
-    const Filter &filter = arguments.filter;
-    if (filter.lane && *filter.lane >= recording.lanes().size())
-        throw UsageError("--lane: there is no such lane");
-    const auto check = [](const std::vector<uint32_t> &numbers, size_t count, const char *error)
+    try
     {
-        for (const uint32_t number : numbers)
-            if (number >= count)
-                throw UsageError(error);
-    };
-    if (!filter.images.empty())
-        check(filter.images, store.history(&progress).images().size(),
-              "--module: there is no such module");
-    if (!filter.spaces.empty())
-        check(filter.spaces, store.history(&progress).spaces().size(),
-              "--space: there is no such address space");
-    const std::vector<rxt::Register> &registers = recording.config().architecture.registers;
-    for (const std::string &name : arguments.registers)
+        check_filter(store, arguments.filter, &progress);
+        for (const std::string &name : arguments.registers)
+            arguments.filter.registers.push_back(find_register(store, name));
+    }
+    catch (const std::invalid_argument &error)
     {
-        const auto found =
-            std::find_if(registers.begin(), registers.end(),
-                         [&](const rxt::Register &entry) { return entry.name == name; });
-        if (found == registers.end())
-        {
-            std::string names;
-            for (const rxt::Register &entry : registers)
-                names += (names.empty() ? "" : ", ") + entry.name;
-            throw UsageError("--changes: \"" + name + "\" is not one of " +
-                             (names.empty() ? "the registers, of which there are none" : names));
-        }
-        arguments.filter.registers.push_back(size_t(found - registers.begin()));
+        throw UsageError(error.what());
     }
 }
 
@@ -277,7 +253,7 @@ OpenTrace open_file(const Arguments &arguments)
         if (cache)
             return cache->open_trace(path, &progress);
     }
-    catch (const CacheError &error)
+    catch (const StorageError &error)
     {
         warn(error.what());
     }

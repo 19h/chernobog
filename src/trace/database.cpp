@@ -8,13 +8,20 @@ namespace
 // Another process holds the database only while it publishes something.
 constexpr int patience_in_milliseconds = 10000;
 
-[[noreturn]] void fail(sqlite3 *database, int status)
+[[noreturn]] void fail(const std::string &file, sqlite3 *database, int status)
 {
     const std::string reason = database ? sqlite3_errmsg(database) : sqlite3_errstr(status);
     const int kind = status & 0xff;
     if (kind == SQLITE_CORRUPT || kind == SQLITE_NOTADB)
-        throw DamagedCacheError("the cache is damaged: " + reason);
-    throw CacheError("the cache cannot be used: " + reason);
+        throw DamagedStorageError(file + " is damaged: " + reason);
+    throw StorageError(file + " cannot be used: " + reason);
+}
+
+// For a database that is open.
+[[noreturn]] void fail(sqlite3 *database, int status)
+{
+    const char *file = sqlite3_db_filename(database, "main");
+    fail(file ? file : "the database", database, status);
 }
 } // namespace
 
@@ -94,7 +101,7 @@ Database::Database(const std::filesystem::path &path, Access access)
     // There is an object even after most failures.
     handle_.reset(database);
     if (status != SQLITE_OK)
-        fail(database, status);
+        fail(path.u8string(), database, status);
     sqlite3_busy_timeout(database, patience_in_milliseconds);
     run("PRAGMA foreign_keys = ON");
 }
@@ -120,7 +127,7 @@ Transaction::~Transaction()
     {
         database_.run("ROLLBACK");
     }
-    catch (const CacheError &)
+    catch (const StorageError &)
     {
         // Some failures have already undone it.
     }

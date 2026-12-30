@@ -46,20 +46,25 @@ std::vector<CoveredCode> find_code(const Store &store, const Filter &filter, Pro
     return code;
 }
 
-std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filter,
-                                          Progress *progress)
+std::vector<CoveredAddress> join_code(const std::vector<CoveredCode> &code)
 {
     std::vector<CoveredAddress> addresses;
-    for (const CoveredCode &code : find_code(store, filter, progress))
+    for (const CoveredCode &entry : code)
     {
-        if (addresses.empty() || addresses.back().address != code.address)
-            addresses.push_back({code.address, 0, 0, 0});
+        if (addresses.empty() || addresses.back().address != entry.address)
+            addresses.push_back({entry.address, 0, 0, 0});
         CoveredAddress &covered = addresses.back();
-        covered.size = std::max(covered.size, uint32_t(code.form->bytes.size()));
-        covered.executions += code.executions;
+        covered.size = std::max(covered.size, uint32_t(entry.form->bytes.size()));
+        covered.executions += entry.executions;
         ++covered.versions;
     }
     return addresses;
+}
+
+std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filter,
+                                          Progress *progress)
+{
+    return join_code(find_code(store, filter, progress));
 }
 
 std::vector<CoveredRange> join_coverage(const std::vector<CoveredAddress> &addresses)
