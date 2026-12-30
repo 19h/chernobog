@@ -446,6 +446,7 @@ ida_add_plugin(
     src/trace/ida/function_reader.cpp
     src/trace/ida/instructions.cpp
     src/trace/ida/painter.cpp
+    src/trace/ida/prototype_reader.cpp
     src/trace/ida/pseudocode.cpp
     src/ida_analysis/forwarder_inline.cpp
     src/ida_analysis/analysis_config.cpp

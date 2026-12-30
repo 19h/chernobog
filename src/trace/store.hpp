@@ -8,6 +8,7 @@
 namespace chernobog::trace
 {
 class History;
+class Invocations;
 class StateReader;
 class Translations;
 
@@ -109,6 +110,8 @@ class Store
     // The event of an instruction of a lane, or nothing when the lane has fewer
     // instructions.
     std::optional<uint64_t> event_of(uint32_t lane, uint64_t instruction) const;
+    // The number of an event, which must exist, among the instructions of its lane.
+    uint64_t instruction_of(uint64_t event) const;
     // Nothing when the lane has no instructions.
     std::optional<uint64_t> last_event(uint32_t lane) const;
 
@@ -129,6 +132,9 @@ class Store
     const History &history(Progress *progress = nullptr) const;
     // Where the pages of a machine were, read in the same way.
     const Translations &translations(Progress *progress = nullptr) const;
+    // All calls, found in the same way. Throws UnavailableError when the recording
+    // does not tell which instructions follow each other.
+    const Invocations &invocations(Progress *progress = nullptr) const;
     // Restores registers and memory. It lives as long as the store.
     const StateReader &states() const { return *states_; }
 
@@ -171,6 +177,8 @@ class Store
     mutable std::shared_ptr<const History> history_;
     mutable std::mutex translations_mutex_;
     mutable std::shared_ptr<const Translations> translations_;
+    mutable std::mutex invocations_mutex_;
+    mutable std::shared_ptr<const Invocations> invocations_;
     std::shared_ptr<const StateReader> states_;
 };
 } // namespace chernobog::trace

@@ -16,6 +16,7 @@ class CurrentDatabase : public DatabaseReader
     DatabaseCode read(uint64_t address, size_t size) override;
     std::vector<DatabaseFunction> functions() override;
     std::string name(uint64_t address) override;
+    std::optional<Prototype> prototype(uint64_t address) override;
     FunctionText read_text(uint64_t address) override;
 
     // The file of the database.

@@ -143,6 +143,13 @@ class Mapping
     // The same for another address that means something to the instruction, such
     // as where it goes.
     std::optional<uint64_t> find_address(const Execution &execution, const Setting &setting,
+                                         uint64_t address) const
+    {
+        return find_address(execution.lane, execution.instruction, setting.space, address);
+    }
+    // The same for an instruction of a lane that runs in this space.
+    std::optional<uint64_t> find_address(uint32_t lane, uint64_t instruction,
+                                         const std::optional<uint32_t> &space,
                                          uint64_t address) const;
     // Where the instruction finds what the database has at an address. Nothing
     // when the program is not loaded there.

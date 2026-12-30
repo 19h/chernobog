@@ -1,5 +1,6 @@
 #include "calls.hpp"
 #include "happenings.hpp"
+#include "invocations.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -10,8 +11,6 @@ namespace
 // Nothing is known about what lies between two instructions around these.
 constexpr KindSet breaks{Kind::gap, Kind::window};
 constexpr KindSet interruptions{Kind::gap, Kind::window, Kind::exception};
-constexpr const char *left_out = "execution was left out in between";
-constexpr const char *not_clear = "it is not clear how execution came to the end of a call";
 
 bool is_call(rxt::Flow flow) { return flow == rxt::Flow::call || flow == rxt::Flow::indirect_call; }
 
@@ -117,64 +116,6 @@ std::optional<uint64_t> find_predecessor(const Store &store, const Execution &ex
     }
     return std::nullopt;
 }
-
-// The events of `kinds` in a chunk, by the instructions of the lane before which
-// they are. The kinds are no outcomes.
-std::vector<uint64_t> find_kinds(const Store &store, uint32_t segment, KindSet kinds)
-{
-    std::vector<uint64_t> found;
-    if (!store.history().chunk_kinds(segment).all().meets(kinds))
-        return found;
-    const rxt::Chunk chunk = store.chunk(segment);
-    for (const rxt::Event &event : chunk.events())
-    {
-        const std::optional<Kind> kind = kind_of(event);
-        if (kind && kinds.contains(*kind))
-            found.push_back(chunk.base() + event.position);
-    }
-    return found;
-}
-
-// Whether something of `kinds` happened between two instructions of a lane.
-bool happened_between(const Store &store, uint32_t lane, uint64_t first, uint64_t last,
-                      KindSet kinds)
-{
-    const rxt::Lane &chunks = store.recording().lanes()[lane];
-    for (size_t chunk = *chunks.chunk_of(first); chunk <= *chunks.chunk_of(last); ++chunk)
-        for (const uint64_t at : find_kinds(store, store.lane(lane).segments[chunk], kinds))
-            if (at > first && at <= last)
-                return true;
-    return false;
-}
-
-// The first instruction of a lane behind the break that follows an instruction.
-// The lane can end there.
-std::optional<uint64_t> find_next_break(const Store &store, const Execution &execution)
-{
-    const std::vector<uint32_t> &segments = store.lane(execution.lane).segments;
-    size_t chunk = *store.recording().lanes()[execution.lane].chunk_of(execution.instruction);
-    for (; chunk < segments.size(); ++chunk)
-        for (const uint64_t at : find_kinds(store, segments[chunk], breaks))
-            if (at > execution.instruction)
-                return at;
-    return std::nullopt;
-}
-
-// The same for the last break before the instruction.
-std::optional<uint64_t> find_last_break(const Store &store, const Execution &execution)
-{
-    const std::vector<uint32_t> &segments = store.lane(execution.lane).segments;
-    size_t chunk = *store.recording().lanes()[execution.lane].chunk_of(execution.instruction) + 1;
-    while (chunk-- > 0)
-    {
-        const std::vector<uint64_t> found = find_kinds(store, segments[chunk], breaks);
-        for (auto at = found.rbegin(); at != found.rend(); ++at)
-            if (*at <= execution.instruction)
-                return *at;
-    }
-    return std::nullopt;
-}
-
 } // namespace
 
 bool is_completed(const Execution &execution)
@@ -224,96 +165,6 @@ Arrival find_arrival(const Store &store, const Execution &execution)
     return arrival_after(previous.form->flow);
 }
 
-namespace
-{
-// Calls of a place and what comes behind them, seen by one context.
-class CallSite
-{
-  public:
-    // `target` is the address behind the calls.
-    CallSite(const Store &store, const Execution &execution, uint64_t target) : target_(target)
-    {
-        // Instructions of different sizes can end there.
-        constexpr uint64_t longest = 16;
-        const auto add = [&](size_t, const rxt::Form &form)
-        {
-            if (is_call(form.flow) && form.address + form.bytes.size() == target)
-                addresses_.push_back(form.address);
-        };
-        if (target)
-            store.lane(execution.lane)
-                .forms.each_at(target - std::min(target, longest), target - 1, add);
-        filter_.lane = execution.lane;
-        filter_.context = execution.context;
-        // The same address can have another meaning elsewhere.
-        if (const auto space = SettingReader(store).setting(execution.event).space)
-            filter_.spaces = {*space};
-        filter_.addresses = {{target, target}};
-        for (const uint64_t address : addresses_)
-            filter_.addresses.push_back({address, address});
-    }
-    // Whether the lane has any of the calls.
-    bool exists() const { return !addresses_.empty(); }
-    const Filter &filter() const { return filter_; }
-
-    bool is_call_at(const Execution &execution) const
-    {
-        return is_call(execution.form->flow) && is_completed(execution) &&
-               execution.form->address + execution.form->bytes.size() == target_;
-    }
-    bool is_target(const Execution &execution) const { return execution.form->address == target_; }
-
-  private:
-    uint64_t target_;
-    std::vector<uint64_t> addresses_;
-    Filter filter_;
-};
-
-// Whether an instruction of a machine has the lowest privilege. Only code with
-// a higher one can let a CPU go on with another thread.
-bool is_user_code(const Store &store, uint64_t event)
-{
-    const std::optional<uint64_t> privilege = SettingReader(store).setting(event).privilege;
-    switch (store.recording().config().architecture.isa)
-    {
-    case rxt::Isa::x86_64:
-        return privilege == 3;
-    case rxt::Isa::aarch32:
-        return privilege == 0x10;
-    case rxt::Isa::aarch64:
-    case rxt::Isa::riscv64:
-        return privilege == 0;
-    default:
-        return false;
-    }
-}
-
-// Whether a CPU can have run another thread between two instructions. The
-// contexts of a program are its threads, but those of a machine are CPUs.
-bool can_change_thread(const Store &store, const Execution &first, const Execution &last)
-{
-    return store.recording().config().has(rxt::Capability::domains) &&
-           (!is_user_code(store, first.event) ||
-            happened_between(store, first.lane, first.instruction, last.instruction,
-                             {Kind::privilege, Kind::translation, Kind::exception}));
-}
-
-CallEnd found_end(uint64_t event, bool is_uncertain)
-{
-    return {event, !is_uncertain,
-            is_uncertain ? "the CPU can have run another thread of the system in between" : ""};
-}
-CallEnd missing_end(const char *reason) { return {std::nullopt, false, reason}; }
-
-void check_transitions(const Store &store, const Execution &execution)
-{
-    if (!store.recording().config().has(rxt::Capability::transitions))
-        throw UnavailableError("the recording does not tell which instructions follow each other");
-    if (execution.context == rxt::unknown_context)
-        throw UnavailableError("the recording does not tell threads or CPUs apart");
-}
-} // namespace
-
 bool is_transfer(rxt::Flow flow)
 {
     return flow != rxt::Flow::unknown && flow != rxt::Flow::sequential && flow != rxt::Flow::system;
@@ -362,43 +213,45 @@ std::optional<Continuation> find_continuation(const Store &store, const Executio
     return std::nullopt;
 }
 
+namespace
+{
+CallEnd make_end(const Invocation &invocation, std::optional<uint64_t> event, const char *missing)
+{
+    if (!event)
+        return {std::nullopt, false, missing};
+    return {event, invocation.is_certain(), describe(invocation.doubt)};
+}
+
+void check_transitions(const Store &store, const Execution &execution)
+{
+    if (!store.recording().config().has(rxt::Capability::transitions))
+        throw UnavailableError("the recording does not tell which instructions follow each other");
+    if (execution.context == rxt::unknown_context)
+        throw UnavailableError("the recording does not tell threads or CPUs apart");
+}
+} // namespace
+
 CallEnd find_return(const Store &store, uint64_t call, Progress *progress)
 {
     const Execution start = store.execution(call);
     if (!is_call(start.form->flow) || !is_completed(start))
         throw std::invalid_argument("event " + std::to_string(call) + " is not a completed call");
     check_transitions(store, start);
-    store.history(progress);
-    const CallSite site(store, start, start.form->address + start.form->bytes.size());
-    Filter filter = site.filter();
-    filter.begin = call + 1;
-    const std::optional<uint64_t> end = find_next_break(store, start);
-    const std::optional<uint64_t> end_event = end ? store.event_of(start.lane, *end) : std::nullopt;
-    filter.end = end_event.value_or(filter.end);
-    const Query query(store, filter, progress);
-    // Calls that have not returned.
-    uint64_t depth = 1;
-    size_t batch = 1;
-    for (uint64_t from = call + 1;; batch = std::min<size_t>(batch * 4, 4096))
+    const Invocations &all = store.invocations(progress);
+    const Invocation invocation = all.get(all.begun_by(call).value());
+    switch (invocation.end)
     {
-        const std::vector<uint64_t> events = query.list(from, batch, progress);
-        for (const uint64_t event : events)
-        {
-            const Execution execution = store.execution(event);
-            if (site.is_call_at(execution))
-                ++depth;
-            if (!site.is_target(execution))
-                continue;
-            const Arrival arrival = find_arrival(store, execution);
-            if (arrival == Arrival::unclear || arrival == Arrival::unseen)
-                return missing_end(not_clear);
-            if (arrival == Arrival::returned && !--depth)
-                return found_end(event, can_change_thread(store, start, execution));
-        }
-        if (events.size() < batch)
-            return missing_end(end ? left_out
-                                   : "the recording does not show that the call returned");
-        from = events.back() + 1;
+    case Invocation::End::returned:
+        return make_end(invocation, all.came_back_at(invocation),
+                        "the thread was interrupted when the call had returned");
+    case Invocation::End::left:
+        return {std::nullopt, false, "execution went on elsewhere and did not come back"};
+    case Invocation::End::left_out:
+        return {std::nullopt, false, "execution was left out before the call returned"};
+    case Invocation::End::ended:
+        return {std::nullopt, false, "the program or its thread ended before the call returned"};
+    default:
+        return {std::nullopt, false, "the recording ends before the call returned"};
     }
 }
 
@@ -409,42 +262,16 @@ CallEnd find_call(const Store &store, uint64_t event, Progress *progress)
         throw std::invalid_argument("event " + std::to_string(event) +
                                     " is not a completed return");
     check_transitions(store, end);
-    store.history(progress);
-    const std::optional<Continuation> next = find_continuation(store, end);
-    if (!next)
-        return missing_end("the recording does not show where the return went");
-    const std::optional<uint64_t> begin = find_last_break(store, end);
-    const char *no_call = begin && *begin ? left_out : "the recording does not have the call";
-    const CallSite site(store, end, next->address);
-    if (!site.exists())
-        return missing_end(no_call);
-    Filter filter = site.filter();
-    if (begin)
-        filter.begin = *store.event_of(end.lane, *begin);
-    const Query query(store, filter, progress);
-    // Returns whose calls have not come yet.
-    uint64_t depth = 1;
-    size_t batch = 1;
-    for (uint64_t before = event + 1;; batch = std::min<size_t>(batch * 4, 4096))
-    {
-        const std::vector<uint64_t> events = query.list_before(before, batch, progress);
-        for (auto at = events.rbegin(); at != events.rend(); ++at)
-        {
-            const Execution execution = store.execution(*at);
-            if (site.is_call_at(execution) && !--depth)
-                return found_end(*at, can_change_thread(store, execution, end));
-            if (!site.is_target(execution))
-                continue;
-            const Arrival arrival = find_arrival(store, execution);
-            if (arrival == Arrival::unseen)
-                return missing_end(no_call);
-            if (arrival == Arrival::unclear)
-                return missing_end(not_clear);
-            depth += arrival == Arrival::returned;
-        }
-        if (events.size() < batch)
-            return missing_end(no_call);
-        before = events.front();
-    }
+    const Invocations &all = store.invocations(progress);
+    const std::optional<uint64_t> number = all.ended_by(event);
+    if (!number)
+        return {std::nullopt, false,
+                find_continuation(store, end)
+                    ? "the recording does not have the call"
+                    : "the recording does not show where the return went"};
+    const Invocation invocation = all.get(*number);
+    if (invocation.kind == Invocation::Kind::handler)
+        return {std::nullopt, false, "it ended a handler, which no instruction has called"};
+    return make_end(invocation, invocation.caller, "the recording does not have the call");
 }
 } // namespace chernobog::trace

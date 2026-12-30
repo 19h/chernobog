@@ -26,7 +26,9 @@ import ida_loader
 import ida_nalt
 import ida_pro
 import ida_segment
+import ida_typeinf
 import ida_ua
+import ida_xref
 import idautils
 import idc
 
@@ -171,10 +173,11 @@ def check_overlay(recording, counts):
 def check_calls(recording):
     """Compare calls and returns with the analysis of IDA."""
     returned = 0
-    # A CPU can have run another thread of the system in between, which a recording of a
-    # machine does not show.
-    listed = next(row for row in answer("list")["rows"] if row["recording"] == recording)
-    is_program = listed["mode"] == "user"
+    # A CPU can have run another thread of the system in between, which only the stack
+    # pointer shows.
+    details = answer("status", recording)["details"]
+    is_known = details["mode"] == "user"
+    can_be_known = is_known or "registers" in details["available"]
     calls = answer("events", recording, program=True, type="call", limit=200)["rows"]
     for call in calls:
         # Another program can have the address, or the code can have changed.
@@ -206,8 +209,8 @@ def check_calls(recording):
         returned += 1
         back = end["rows"][0]
         require(int(back["database_address"], 16) == address + size, "the return to %x" % address)
-        require(end["certain"] == is_program, "whether the return to %x is certain" % address)
-        require((end["reason"] is None) == is_program, "the reason: %s" % end["reason"])
+        require(is_known <= end["certain"] <= can_be_known, "a certain return to %x" % address)
+        require((end["reason"] is None) == end["certain"], "the reason: %s" % end["reason"])
         leaving = answer(
             "events",
             recording,
@@ -221,6 +224,82 @@ def check_calls(recording):
             require(start["rows"][0]["event"] == call["event"], "the call of a return")
     require(returned or not calls, "no call returned")
     return returned
+
+
+def check_invocations(recording):
+    """Compare invocations and counted calls with events and IDA; return their number."""
+    edges = all_rows("calls", recording, 0, count=True, site_program=True)
+    require(edges, "the program calls nothing")
+    require(edges == sorted(edges, key=lambda row: -row["count"]), "the most frequent calls first")
+    for edge in edges:
+        site = int(edge["database_site"], 16)
+        instruction = ida_ua.insn_t()
+        ida_ua.decode_insn(instruction, site)
+        if edge["indirect"] or not edge["database_address"] or instruction.itype == 0:
+            continue
+        target = int(edge["database_address"], 16)
+        references = [reference.to for reference in idautils.XrefsFrom(site, ida_xref.XREF_FAR)]
+        # Other code can have been there.
+        if ida_idp.is_call_insn(instruction):
+            require(target in references, "the call from %x to %x" % (site, target))
+    executed = answer("events", recording, program=True, type="call", count=True)["count"]
+    total = sum(edge["count"] for edge in edges)
+    require(0 < total <= executed, "%d calls of %d instructions" % (total, executed))
+
+    # The same calls between functions.
+    groups = all_rows("calls", recording, 0, count=True, site_program=True, functions=True)
+    require(sum(group["count"] for group in groups) == total, "calls between functions")
+    for group in groups:
+        for place in (group["database_caller"], group["database_address"]):
+            function = place and ida_funcs.get_func(int(place, 16))
+            require(not function or function.start_ea == int(place, 16), "a function at %s" % place)
+
+    rows = answer("calls", recording, program=True, limit=2000)["rows"]
+    entries = [row for row in rows if row["entered"] == "call" and row["database_address"]]
+    has_registers = "registers" in answer("status", recording)["details"]["available"]
+    values = 0
+    for row in entries[:: max(1, len(entries) // 40)]:
+        around = answer("calls", recording, at=row["first"], values=True)["rows"]
+        call = around[0]
+        require(call["invocation"] == row["invocation"], "the invocation at %d" % row["first"])
+        require([entry["depth"] for entry in around] == list(range(len(around)))[::-1], "depths")
+        for inner, outer in zip(around, around[1:]):
+            require(inner["caller"] == outer["invocation"], "the caller of %d" % row["first"])
+            require(outer["instructions"] >= inner["instructions"] + outer["own"], "instructions")
+        if len(around) > 1:
+            outer = around[1]["invocation"]
+            listed = all_rows("calls", recording, 0, by=outer)
+            require(row["invocation"] in [entry["invocation"] for entry in listed], "the calls")
+        if call["call"] is not None:
+            end = answer("events", recording, return_of=call["call"])["rows"]
+            require([entry["event"] for entry in end] == [call["next"]][: len(end)], "the return")
+        if call["arguments"] is None:
+            continue
+        address = int(call["database_address"], 16)
+        prototype = ida_typeinf.tinfo_t()
+        details = ida_typeinf.func_type_data_t()
+        if not ida_nalt.get_tinfo(prototype, address) or not prototype.get_func_details(details):
+            continue
+        require(len(call["arguments"]) == len(details), "arguments of %x" % address)
+        state = answer("registers", recording, event=row["first"]) if has_registers else None
+        for argument, wanted in zip(call["arguments"], details):
+            require((argument["name"] or "") == wanted.name, "the name of an argument")
+            require(argument["type"] == str(wanted.type), "the type of an argument")
+            if argument["value"] is None:
+                continue
+            known = [entry["before"] for entry in state["rows"] if entry["class"] == "scalar"]
+            size = wanted.type.get_size()
+            parts = [int(entry, 16) & ((1 << 8 * size) - 1) for entry in known if entry]
+            if wanted.argloc.is_reg1() and not wanted.type.is_floating():
+                require(int(argument["value"], 16) in parts, "the value of an argument")
+            values += 1
+        require(has_registers or not values, "values without registers")
+    require(error_of("calls", recording, at=1, by=1) == "invalid", "a wrong question")
+    print(
+        "[chernobog][trace] %d kinds of calls, %d invocations, %d arguments"
+        % (len(edges), len(entries), values)
+    )
+    return len(entries)
 
 
 def check_states(recording):
@@ -632,6 +711,8 @@ def main():
     states = check_states(recording)
     check_values(recording)
     read, texts = check_notes(recording, rows)
+    # The decompiler has found types for functions.
+    check_invocations(recording)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
     for address, lines in texts.items():

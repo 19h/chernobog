@@ -31,6 +31,29 @@ struct DatabaseFunction
     std::vector<AddressRange> areas;
 };
 
+// A value that a function is given, or that it gives back.
+struct Parameter
+{
+    std::string name, type;
+    NumberLook look;
+    // In bytes.
+    uint32_t size = 0;
+    // The register that has it, as `find_register` reads it.
+    std::string place;
+    // Where it is on the stack instead: bytes above the stack pointer from before
+    // the call. Both are missing when it is in several places.
+    std::optional<uint64_t> stack;
+};
+// What a database tells about the values of a function.
+struct Prototype
+{
+    std::vector<Parameter> arguments;
+    // Missing when it gives nothing back.
+    std::optional<Parameter> result;
+    // Whether there can be more arguments.
+    bool is_variadic = false;
+};
+
 // The database that a session belongs to. Only the thread that asks calls it.
 class DatabaseReader
 {
@@ -41,6 +64,8 @@ class DatabaseReader
     virtual std::vector<DatabaseFunction> functions() = 0;
     // What people call the code or data that starts at an address, or empty.
     virtual std::string name(uint64_t address);
+    // For the function that starts at an address. Nothing when its type is not known.
+    virtual std::optional<Prototype> prototype(uint64_t address);
     // What the decompiler shows for the function that has an address. Throws
     // UnavailableError with the reason when there is nothing.
     virtual FunctionText read_text(uint64_t address);

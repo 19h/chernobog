@@ -822,6 +822,88 @@ expect(2 "~values needs --of" values "${FIXTURES}/checkpoints.rxt" --address 0x1
 expect(2 "~the --address of one instruction" values "${FIXTURES}/checkpoints.rxt" --of x1)
 expect(2 "~--history does not fit events" events "${FIXTURES}/checkpoints.rxt" --history)
 
+# Calls
+set(calls calls "${FIXTURES}/calls.rxt")
+expect(0 "~\n1 +0 +start +unfinished +yes .* 24 +9 +5\n$" ${calls})
+expect(0 "~\n5 .* 10 .* 0x7f0000001000 +1 +0x1000 .*\n6 .*name=fill arguments=.*\n7 .* left "
+       ${calls} --by 4)
+expect(0 "~\n5 .*\n4 .*\n1 [^\n]*\n$" ${calls} --at 13)
+expect(
+    0
+    "~continue with --from 2"
+    ${calls}
+    --by
+    1
+    --limit
+    2)
+expect(
+    0
+    "~\n9 [^\n]*\n$"
+    ${calls}
+    --by
+    1
+    --from
+    4)
+expect(
+    0
+    "count  first  last  indirect  process  site            site_module  site_offset  address         module  offset
+2      1      5     no        7        0x558123401001  0            0x1001       0x558123401100  0       0x1100
+"
+    ${calls}
+    --count
+    --module
+    0
+    --address
+    0x1100)
+expect(
+    0
+    "~\n1 [^\n]* 0x120b [^\n]*\n$"
+    ${calls}
+    --count
+    --site-module
+    0
+    --site
+    0x120b)
+expect(
+    0
+    "~\n2 +call .*\n6 +call .*\n19 +jump "
+    ${calls}
+    --module
+    0
+    --address
+    0x1100)
+expect(
+    0
+    "~\n6 +call [^\n]*\n$"
+    ${calls}
+    --module
+    0
+    --address
+    0x1100
+    --events
+    5:10)
+expect(2 "~there is no event 24" ${calls} --at 24)
+expect(2 "~there is no invocation 10" ${calls} --by 10)
+expect(
+    2
+    "~--lane does not fit --at and --by"
+    ${calls}
+    --by
+    1
+    --lane
+    0)
+expect(
+    2
+    "~--at does not fit --by"
+    ${calls}
+    --at
+    1
+    --limit
+    3)
+expect(2 "~--space needs --address" ${calls} --space 0)
+expect(2 "~--site and --site-module need --count" ${calls} --site 1)
+expect(4 "~which instructions follow each other" calls "${FIXTURES}/x86_64.rxt")
+
 # Statistics
 string(
     CONCAT

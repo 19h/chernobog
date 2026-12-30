@@ -1,6 +1,7 @@
 #include "function_reader.hpp"
 #include "conditions.hpp"
 #include "instructions.hpp"
+#include "prototype_reader.hpp"
 #include "pseudocode.hpp"
 #include "../../common/warn_off.h"
 #include <bytes.hpp>
@@ -24,22 +25,6 @@ constexpr uint32_t no_line = UINT32_MAX;
 constexpr size_t widest_number = 8;
 // Characters of a label.
 constexpr size_t longest_label = 40;
-
-NumberLook look_of(const tinfo_t &type)
-{
-    NumberLook look;
-    if (type.is_ptr_or_array() || type.is_func())
-        look.kind = NumberLook::Kind::address;
-    else if (type.is_floating())
-        look.kind = NumberLook::Kind::floating;
-    else
-    {
-        look.is_signed = type.is_signed();
-        if (type.is_char() || type.is_uchar())
-            look.kind = NumberLook::Kind::character;
-    }
-    return look;
-}
 
 bool can_be_number(const tinfo_t &type)
 {

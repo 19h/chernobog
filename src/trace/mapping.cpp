@@ -307,12 +307,13 @@ std::optional<Filter> Mapping::filter(uint64_t first, uint64_t last) const
     return filter;
 }
 
-std::optional<uint64_t> Mapping::find_address(const Execution &execution, const Setting &setting,
+std::optional<uint64_t> Mapping::find_address(uint32_t lane, uint64_t instruction,
+                                              const std::optional<uint32_t> &space,
                                               uint64_t address) const
 {
     if (!is_usable())
         return std::nullopt;
-    if (depends_on_space_ && !is_selected_space(setting.space))
+    if (depends_on_space_ && !is_selected_space(space))
         return std::nullopt;
     if (choice_.base)
     {
@@ -320,8 +321,7 @@ std::optional<uint64_t> Mapping::find_address(const Execution &execution, const 
         return offset < database_.size ? std::optional<uint64_t>(database_.base + offset)
                                        : std::nullopt;
     }
-    const std::optional<uint32_t> image =
-        history_.find_image(execution.lane, execution.instruction, setting.space, address);
+    const std::optional<uint32_t> image = history_.find_image(lane, instruction, space, address);
     if (!image || !has(selected_images_, *image))
         return std::nullopt;
     return database_.base + (address - history_.images()[*image].module.base);

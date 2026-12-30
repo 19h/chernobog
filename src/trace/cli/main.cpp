@@ -1,5 +1,6 @@
 #include "output.hpp"
 #include "trace/file.hpp"
+#include "trace/invocation_report.hpp"
 #include "trace/options.hpp"
 #include "trace/sha256.hpp"
 #include "trace/state_report.hpp"
@@ -170,6 +171,43 @@ int run_state(const Store &store, const Arguments &arguments)
     const Value *complete = report.facts.find("complete");
     if (complete && !*complete->get_boolean())
         warn("the recording does not have everything that uses this memory");
+    return success;
+}
+
+Table describe_calls(const Store &store, const Arguments &arguments)
+{
+    const size_t limit =
+        size_t(std::min<uint64_t>(arguments.limit.value_or(default_calls), max_rows));
+    if (arguments.at)
+        return describe_calls_around(store, *arguments.at, &progress).table;
+    if (arguments.by)
+        return describe_calls_by(store, *arguments.by, arguments.from, limit, &progress).table;
+    const Filter &filter = arguments.filter;
+    if (arguments.count)
+    {
+        CallChoice choice;
+        choice.filter = choice.targets = filter;
+        choice.sites = arguments.sites;
+        check_filter(store, choice.sites, &progress);
+        return describe_call_counts(store, count_calls(store, choice, &progress), arguments.from,
+                                    limit, &progress);
+    }
+    const bool has_code = !filter.addresses.empty() || !filter.images.empty();
+    return (has_code ? describe_calls_of(store, filter, arguments.from, limit, &progress)
+                     : describe_first_calls(store, filter, arguments.from, limit, &progress))
+        .table;
+}
+
+int run_calls(const Store &store, const Arguments &arguments)
+{
+    try
+    {
+        print_table(describe_calls(store, arguments), arguments);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError(error.what());
+    }
     return success;
 }
 
@@ -415,6 +453,8 @@ int run(Arguments arguments)
         return run_state(store, arguments);
     case Command::values:
         return run_values(store, arguments);
+    case Command::calls:
+        return run_calls(store, arguments);
     case Command::exports:
         return run_export(trace, arguments);
     case Command::coverage:

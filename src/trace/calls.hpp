@@ -41,19 +41,12 @@ struct CallEnd
 {
     // Missing when it was not found. `reason` then tells why.
     std::optional<uint64_t> event;
-    // False when the CPU of a machine can have run other threads of its system
-    // in between, which a recording does not show.
     bool is_certain = false;
     // For people. Empty when it is certain.
     std::string reason;
 };
 // The instruction with which a context went on after a call had returned, and
-// the call from which a return came. They follow from the addresses of the call
-// and of the instruction behind it: every other call of the same place in
-// between must have returned, too. When a program leaves a call in another way,
-// for example with `longjmp`, its end is not found. If the function was
-// recursive, the end of an outer call of the same place can then take its place,
-// because the addresses alone do not tell them apart.
+// the call from which a return came, as `Invocations` has them.
 //
 // The event must exist. They throw std::invalid_argument when it is no call or
 // no return that was completed, UnavailableError and Cancelled.

@@ -1,6 +1,7 @@
 #include "arguments.hpp"
 #include "trace/options.hpp"
 #include <algorithm>
+#include <initializer_list>
 #include <iterator>
 #include <tuple>
 
@@ -24,6 +25,8 @@ Commands:
   registers            Registers before and after an event
   memory               Contents of memory at an event
   values               Values that a register or an access had at an instruction
+  calls                Calls of functions: the tree of them, how execution came
+                       to some code, or how often each call was made
   export [-o OUT]      All of them, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
@@ -136,6 +139,34 @@ also be unknown, because the recording does not have it or because several ones
 could be meant, or absent, because the instruction did nothing of this kind.
 `lowest` and `highest` are those of unsigned numbers.
 
+Options for calls:
+  --at N               What event N was in, the innermost call first
+  --by N               What the invocation with this number called, in its order
+  --address A[:B]      How execution came to this code: with a call, with a jump
+                       from other code, or because the recording begins there.
+                       With --count, only calls of this code.
+  --count              How often each instruction called each function, the most
+                       frequent ones first
+  --site A[:B]         Only calls that these instructions made,
+  --site-module N      or those of this image; addresses of --site are then
+                       offsets from its first byte (with --count)
+Without --at, --by, --address, --module and --count, the rows are the calls whose
+caller is not known: where threads began, or where the recording did. --module,
+--space and --process fit --address. --lane, --context, --window and --events fit
+--address and --count; the first two also fit rows without a caller. --from is a
+position in the list, but an event for --address.
+
+An invocation is a function from its call until execution came back behind it.
+`end` tells how it was over: returned; left, when execution went on elsewhere and
+never came back; left-out, when instructions are missing before it could; ended,
+together with its thread or process; or unfinished, when the recording ended. It
+is not `certain` when the recording allows something else, for the `reason` in the
+row. `mixed` tells that something returned to a place in it from which nothing is
+known to have been called. `call` is the event of the call, `first` and `last` are
+those of its first and last instruction, and `next` is where the caller went on.
+`own` counts its instructions without those of what it called, and `calls` what
+it called itself. `reached` is where it jumped at once, as import stubs do.
+
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
                        variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
@@ -203,7 +234,7 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 
 // By `Command`.
 constexpr const char *command_names[] = {
-    "inspect",  "stats",    "verify", "events",  "registers", "memory", "values", "export",
+    "inspect",  "stats",    "verify", "events",  "registers", "memory", "values", "calls", "export",
     "coverage", "contexts", "spaces", "modules", "windows",   "import", "index",  "cache"};
 // Bytes of memory when only the first address is named.
 constexpr uint64_t default_memory = 16;
@@ -245,6 +276,8 @@ AddressRange parse_memory(const std::string &text, const std::string &option)
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
 constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
                                only(Command::coverage) | only(Command::values);
+// They have a filter for code and for parts of the recording.
+constexpr unsigned placing = selecting | only(Command::calls);
 constexpr unsigned everywhere = ~0u;
 constexpr unsigned caching = everywhere & ~only(Command::import);
 constexpr unsigned reading = caching & ~only(Command::index) & ~only(Command::cache);
@@ -261,7 +294,7 @@ struct Option
 };
 
 const Option options[] = {
-    {"--address", selecting | only(Command::memory),
+    {"--address", placing | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
          arguments.filter.addresses.push_back(parse_address(value, option));
@@ -292,27 +325,39 @@ const Option options[] = {
     {"--accesses", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.accesses.push_back({parse_address(value, option), true, true}); }},
-    {"--module", selecting,
+    {"--at", only(Command::calls),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.at = parse_number(value, option); }},
+    {"--by", only(Command::calls),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.by = parse_number(value, option); }},
+    {"--site", only(Command::calls),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.sites.addresses.push_back(parse_address(value, option)); }},
+    {"--site-module", only(Command::calls),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.sites.images.push_back(parse_index(value, option)); }},
+    {"--module", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.images.push_back(parse_index(value, option)); }},
-    {"--space", selecting,
+    {"--space", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.spaces.push_back(parse_index(value, option)); }},
-    {"--process", selecting,
+    {"--process", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.names.processes.push_back(parse_number(value, option)); }},
     {"--type", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.names.types.push_back(value); }},
-    {"--lane", selecting,
+    {"--lane", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.lane = parse_index(value, option); }},
-    {"--context", selecting,
+    {"--context", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.context = parse_number(value, option); }},
-    {"--window", selecting,
+    {"--window", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.window = parse_number(value, option); }},
-    {"--events", selecting,
+    {"--events", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
          const std::optional<std::pair<uint64_t, uint64_t>> range = parse_events(value);
@@ -320,7 +365,7 @@ const Option options[] = {
              throw UsageError(option + ": \"" + value + "\" is not a range of events");
          std::tie(arguments.filter.begin, arguments.filter.end) = *range;
      }},
-    {"--from", selecting | only(Command::memory),
+    {"--from", placing | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.from = parse_number(value, option); }},
     {"--of", only(Command::values),
@@ -332,10 +377,10 @@ const Option options[] = {
      { arguments.before = parse_number(value, option); }},
     {"--limit",
      only(Command::events) | only(Command::coverage) | only(Command::values) |
-         only(Command::memory),
+         only(Command::calls) | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
-    {"--count", only(Command::events), nullptr, &Arguments::count},
+    {"--count", only(Command::events) | only(Command::calls), nullptr, &Arguments::count},
     {"--return-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.return_of = parse_number(value, option); }},
@@ -371,6 +416,35 @@ const Option &find_option(std::string name)
         if (name == option.name)
             return option;
     throw UsageError("unknown option " + name);
+}
+
+void check_calls(const Arguments &arguments, const std::vector<const Option *> &used)
+{
+    const auto uses = [&](std::initializer_list<const char *> names)
+    {
+        for (const Option *option : used)
+            for (const char *const name : names)
+                if (std::string(option->name) == name)
+                    return option->name;
+        return static_cast<const char *>(nullptr);
+    };
+    if (arguments.at || arguments.by)
+    {
+        if (const char *const other =
+                uses({"--address", "--module", "--space", "--process", "--lane", "--context",
+                      "--window", "--events", "--count", "--site", "--site-module"}))
+            throw UsageError(std::string(other) + " does not fit --at and --by");
+        if (arguments.at && uses({"--by", "--from", "--limit"}))
+            throw UsageError("--at does not fit --by, --from and --limit");
+        return;
+    }
+    if (arguments.count)
+        return;
+    if (uses({"--site", "--site-module"}))
+        throw UsageError("--site and --site-module need --count");
+    if (!uses({"--address", "--module"}))
+        if (const char *const other = uses({"--space", "--process", "--window", "--events"}))
+            throw UsageError(std::string(other) + " needs --address, --module or --count");
 }
 
 void check_combination(const Arguments &arguments, const std::vector<const Option *> &used)
@@ -413,6 +487,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         if (arguments.before && !arguments.history)
             throw UsageError("--before needs --history");
     }
+    if (command == Command::calls)
+        check_calls(arguments, used);
     if (arguments.before && (arguments.count || arguments.from))
         throw UsageError("--before does not fit --from and --count");
     const int removals =
@@ -428,7 +504,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
                           (command == Command::cache && !removals) || command == Command::exports ||
                           command == Command::coverage || command == Command::contexts ||
                           command == Command::spaces || command == Command::modules ||
-                          command == Command::windows || command == Command::values || is_state;
+                          command == Command::windows || command == Command::values ||
+                          command == Command::calls || is_state;
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");
 }

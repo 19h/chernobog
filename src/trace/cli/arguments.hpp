@@ -21,6 +21,7 @@ enum class Command : uint8_t
     registers,
     memory,
     values,
+    calls,
     exports,
     coverage,
     contexts,
@@ -72,7 +73,11 @@ struct Arguments
     // are printed one after the other.
     std::vector<std::string> places;
     bool history = false;
-    // Print only the number of events.
+    // The event whose callers are wanted, or the invocation of which the calls are.
+    std::optional<uint64_t> at, by;
+    // Where counted calls are made.
+    Filter sites;
+    // Print only the number of events, or how often each call was made.
     bool count = false;
     bool ranges = false;
     // Print the first event of each address.

@@ -1,5 +1,6 @@
 #include "requests.hpp"
 #include "bookmark_request.hpp"
+#include "call_request.hpp"
 #include "coverage_request.hpp"
 #include "note_request.hpp"
 #include "overlay_request.hpp"
@@ -515,7 +516,7 @@ const std::map<std::string, Handler> handlers = {
     {"known", ask_known},         {"cache", ask_cache},         {"bookmarks", ask_bookmarks},
     {"overlay", ask_overlay},     {"registers", ask_registers}, {"memory", ask_memory},
     {"values", ask_values},       {"notes", ask_notes},         {"annotations", ask_annotations},
-    {"variables", ask_variables},
+    {"variables", ask_variables}, {"calls", ask_calls},
 };
 
 } // namespace

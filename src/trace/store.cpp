@@ -1,5 +1,6 @@
 #include "store.hpp"
 #include "history.hpp"
+#include "invocations.hpp"
 #include "state.hpp"
 #include "translations.hpp"
 #include <algorithm>
@@ -143,6 +144,12 @@ std::optional<uint64_t> Store::event_of(uint32_t lane, uint64_t instruction) con
                                            : std::nullopt;
 }
 
+uint64_t Store::instruction_of(uint64_t event) const
+{
+    const Segment &segment = segments_[segment_of(event)];
+    return recording_.lanes()[segment.lane].chunks[segment.chunk].base + (event - segment.first);
+}
+
 std::optional<uint64_t> Store::last_event(uint32_t lane) const
 {
     const std::vector<uint32_t> &segments = lanes_[lane].segments;
@@ -190,6 +197,14 @@ const Translations &Store::translations(Progress *progress) const
     if (!translations_)
         translations_ = std::make_shared<Translations>(*this, progress);
     return *translations_;
+}
+
+const Invocations &Store::invocations(Progress *progress) const
+{
+    const std::lock_guard<std::mutex> lock(invocations_mutex_);
+    if (!invocations_)
+        invocations_ = std::make_shared<Invocations>(*this, progress);
+    return *invocations_;
 }
 
 std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const

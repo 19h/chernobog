@@ -1,6 +1,7 @@
 #include "database.hpp"
 #include "decompiler.hpp"
 #include "function_reader.hpp"
+#include "prototype_reader.hpp"
 #include "../identity.hpp"
 #include "../../common/warn_off.h"
 #include <pro.h>
@@ -159,6 +160,11 @@ std::string CurrentDatabase::name(uint64_t address)
     if (get_ea_name(&name, ea_t(address), GN_VISIBLE | GN_SHORT | GN_DEMANGLED) <= 0)
         return "";
     return name.c_str();
+}
+
+std::optional<Prototype> CurrentDatabase::prototype(uint64_t address)
+{
+    return read_prototype(ea_t(address));
 }
 
 FunctionText CurrentDatabase::read_text(uint64_t address)

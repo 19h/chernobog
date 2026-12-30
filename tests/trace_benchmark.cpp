@@ -6,6 +6,7 @@
 #include "trace/coverage.hpp"
 #include "trace/effects.hpp"
 #include "trace/import.hpp"
+#include "trace/invocations.hpp"
 #include "trace/query.hpp"
 #include "trace/rxt/replay.hpp"
 
@@ -157,6 +158,33 @@ void run(const std::string &name)
                            Query(*store, filter).count();
                        }),
                0);
+    if (recording.config().has(rxt::Capability::transitions))
+    {
+        std::unique_ptr<const Invocations> calls;
+        report("find all calls",
+               measure(3, [&] { calls = std::make_unique<const Invocations>(*store); }), 0);
+        report("callers of an event",
+               measure(rounds,
+                       [&]
+                       {
+                           uint64_t number = calls->at(some_event());
+                           for (int depth = 0; number && depth < 100; ++depth)
+                               number = calls->get(number).parent;
+                       }),
+               100);
+        report("100 calls of a function",
+               measure(rounds,
+                       [&]
+                       {
+                           const uint64_t number = 1 + random.below(calls->size());
+                           calls->called_by(calls->get(number).parent ? calls->get(number).parent
+                                                                      : number,
+                                            0, 100);
+                       }),
+               100);
+        std::printf("  %llu invocations, %zu kinds of calls\n",
+                    static_cast<unsigned long long>(calls->size()), calls->edges().size());
+    }
     // All registers and accesses of all instructions, on one core.
     constexpr double least_speed = 50;
     const double restored = milliseconds_for(

@@ -1,9 +1,8 @@
 #include "notes.hpp"
 #include "observation.hpp"
 #include "report_parts.hpp"
+#include "value_text.hpp"
 #include <algorithm>
-#include <cstdio>
-#include <cstring>
 
 namespace chernobog::trace
 {
@@ -33,41 +32,6 @@ std::string count_text(uint64_t count, const std::string &one, const std::string
 }
 
 std::string event_text(uint64_t event) { return '#' + count_text(event); }
-
-std::string hexadecimal(uint64_t number) { return *Value::address(number).get_text(); }
-
-std::string signed_text(int64_t number)
-{
-    // Larger numbers are rarely amounts.
-    constexpr int64_t most = int64_t(1) << 32;
-    return number > -most && number < most ? std::to_string(number) : hexadecimal(uint64_t(number));
-}
-
-int64_t extend_sign(uint64_t number, size_t size)
-{
-    const unsigned unused = size < 8 ? unsigned(64 - 8 * size) : 0;
-    return int64_t(number << unused) >> unused;
-}
-
-std::string float_text(const ObservedValue &value)
-{
-    double number = 0;
-    if (value.bytes.size() == sizeof(float))
-    {
-        const uint32_t bits = uint32_t(value.number());
-        float narrow = 0;
-        std::memcpy(&narrow, &bits, sizeof narrow);
-        number = double(narrow);
-    }
-    else
-    {
-        const uint64_t bits = value.number();
-        std::memcpy(&number, &bits, sizeof number);
-    }
-    char text[40];
-    std::snprintf(text, sizeof text, "%.6g", number);
-    return text;
-}
 
 std::string join(const std::vector<std::string> &parts)
 {
@@ -211,11 +175,7 @@ class NoteWriter
     // Where the program goes, or an address that something has.
     std::string address_text(const SeenValue &seen)
     {
-        const uint64_t number = seen.address.value_or(seen.value.number());
-        const std::string name = seen.address ? database_.name(number) : "";
-        if (!name.empty())
-            return name;
-        return !seen.address && seen.value.is_relative ? "elsewhere" : hexadecimal(number);
+        return trace::address_text(seen.value, seen.address, database_);
     }
 
     void write_call(const Site &site, const SiteFacts &facts)
@@ -246,29 +206,7 @@ class NoteWriter
 
     std::string value_text(const SeenValue &seen, const NumberLook &look)
     {
-        const size_t size = seen.value.bytes.size();
-        if (size > 8 || (look.kind == NumberLook::Kind::floating && size != 4 && size != 8))
-            return wide_number({seen.value.bytes.begin(), seen.value.bytes.end()});
-        const uint64_t number = seen.value.number();
-        switch (look.kind)
-        {
-        case NumberLook::Kind::floating:
-            return float_text(seen.value);
-        case NumberLook::Kind::address:
-            return number ? address_text(seen) : "0";
-        case NumberLook::Kind::character:
-            if (number >= ' ' && number <= '~')
-                return std::to_string(number) + " '" + char(number) + '\'';
-            break;
-        default:
-            // Its type can be wrong.
-            if (seen.address && number >> 32)
-                return address_text(seen);
-            break;
-        }
-        return look.is_signed ? signed_text(extend_sign(number, size))
-               : number >> 32 ? hexadecimal(number)
-                              : std::to_string(number);
+        return trace::value_text(seen.value, seen.address, look, database_);
     }
 
     // Whether people learn something from the values without asking for more. An

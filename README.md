@@ -206,7 +206,7 @@ Applied after microcode optimization for additional cleanup:
 - **String Decryption** - Decrypts strings visible only at Ctree maturity
 
 ### Scripting
-- **IDC Orchestration** - 110 `chernobog_*` functions registered in IDA's IDC
+- **IDC Orchestration** - 111 `chernobog_*` functions registered in IDA's IDC
   interpreter cover the whole plugin: introspection, runtime options,
   analysis-only detection, per-function and database-wide deobfuscation,
   pseudocode extraction, the native pre-lifting passes, bounded rax
@@ -467,6 +467,9 @@ chernobog-trace memory run.rxt --event 1200 --address 0x7ff0:0x8000 --uses write
     --before 1200 --limit 1                          # what wrote to it last
 chernobog-trace values run.rxt --address 0x401200 --of eax
                                                      # what EAX had there, and how often
+chernobog-trace calls run.rxt --at 1200              # the callers of event 1200
+chernobog-trace calls run.rxt --address 0x401200     # how execution came to a function
+chernobog-trace calls run.rxt --count                # how often each call was made
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
 chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
 chernobog-trace coverage run.rxt --first             # with the first event of each
@@ -656,6 +659,7 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event), with their `parts` |
 | `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"`. `pointers`: which numbers of 4 or 8 bytes lead to the database. Or `uses`, with `from` or `before`, and `limit`: what used it |
 | `chernobog_trace_values(recording, options)` | `address` or `recorded_address` of an instruction, and `of`: what has the [values](#observed-values); or `places`, a list of such pairs. Filters. `from`, `limit`; or `history` with `from` or `before`, and `limit` |
+| `chernobog_trace_calls(recording, options)` | `at`: the [callers](#recorded-calls) of an event. `by`: what the invocation with this number called. `address`, `recorded_address`, `program` or `module`: how execution came to this code. `count`: how often each call was made, with `functions` between functions of the database, and with `site`, `recorded_site`, `site_program` or `site_module` for where the calls are. `values`: also arguments and results. `from`, `limit` |
 | `chernobog_trace_annotations(recording, options)` | Shows [notes in the pseudocode](#notes-in-the-pseudocode). `mode`, `filter`, and `event` for the mode `historical`. Without options, it only answers what is shown |
 | `chernobog_trace_notes(recording, options)` | `function`: an address in it. `mode`, `filter`, `event`: the same notes as text |
 | `chernobog_trace_variables(recording, options)` | `function`: its variables, and where their values can be observed |
@@ -848,6 +852,53 @@ the variables of a function with their `location` and their `definitions`. Each 
 them has the instruction at which the variable gets a value, and `of` for
 `chernobog_trace_values()`, or a `problem` that tells why this value cannot be
 observed. With `address_taken`, other code can change the variable, too.
+
+#### Recorded calls
+
+`chernobog-trace calls` and `chernobog_trace_calls()` tell which functions called
+each other:
+
+```python
+trace("calls", 0)["rows"]                          # where threads began
+trace("calls", 0, at=1200, values=True)["rows"]    # the callers of event 1200
+trace("calls", 0, by=17, limit=50)["rows"]         # what invocation 17 called
+trace("calls", 0, address=here())["rows"]          # how execution came to this address
+trace("calls", 0, count=True, functions=True)["rows"]          # the call graph
+trace("calls", 0, count=True, address=here())["rows"]          # its callers
+```
+
+An *invocation* is a function from its call until execution came back behind the
+call. Each one has a number that the same recording always gives it, the event of the
+call, of its `first` and `last` instruction, and of the `next` one of its caller. It
+counts all its `instructions`, its `own` ones without those of what it called, and
+the `calls` that it made. `kind` is `call`; `start` when the recording does not have
+the call; `system` for a call of the system of a machine that is not an exception;
+or `handler` for signals, exceptions and interrupts. When a function jumps to another
+one at its end, that is still the same invocation, and `address` shows it as
+`entered` with a `jump`. `reached` is where a call went on with one of its first
+instructions, as import stubs do.
+
+| `end` | How the invocation was over |
+|---|---|
+| `returned` | Execution came back behind the call |
+| `left` | It went on elsewhere and never came back, as after `longjmp` |
+| `left-out` | Instructions are missing in the recording before it could come back |
+| `ended` | The thread or process ended, or it ran another program |
+| `unfinished` | The recording ended |
+
+All of this follows from the addresses to which execution came, and from the stack
+pointer where the recording has registers. When it allows more than one explanation,
+the invocation is not `certain` and `reason` tells why. Without registers this is so
+for the calls of a system that switches between threads. `mixed` means that something
+in the invocation returned to a place from which nothing is known to have been
+called. A recording must tell which instructions followed each other, which those
+from `--record` do and older traces do not.
+
+With `values`, rows have the `arguments` and the `result` that the type of the
+function in the database describes, as far as they are in one register or on the
+stack and the recording has them. A function that the emulator carried out itself has
+its name in `emulated`. `count` has the instructions that made calls, and what they
+called. Observed calls are never added to the cross-references of the database.
 
 #### Coverage of several recordings
 
@@ -1339,6 +1390,7 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_registers(recording, options)` | Registers before and after an event |
 | `chernobog_trace_memory(recording, options)` | Contents of memory at an event, and what tells them |
 | `chernobog_trace_values(recording, options)` | Values that registers, accesses and targets had at instructions, and how often |
+| `chernobog_trace_calls(recording, options)` | Which functions called each other, with their arguments, or how often they did |
 | `chernobog_trace_variables(recording, options)` | Variables of a decompiled function, and where their values can be observed |
 | `chernobog_trace_notes(recording, options)` | What a recording tells about each line of a decompiled function |
 | `chernobog_trace_annotations(recording, options)` | Show these notes in the pseudocode, or none |

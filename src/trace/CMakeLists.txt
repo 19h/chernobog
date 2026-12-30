@@ -94,6 +94,11 @@ add_library(
     bookmark_request.cpp
     bytes.cpp
     cache.cpp
+    call_entries.cpp
+    call_marks.cpp
+    call_request.cpp
+    call_values.cpp
+    call_walk.cpp
     calls.cpp
     colors.cpp
     coverage.cpp
@@ -104,6 +109,8 @@ add_library(
     happenings.cpp
     history.cpp
     identity.cpp
+    invocation_report.cpp
+    invocations.cpp
     json.cpp
     kinds.cpp
     mapping.cpp
@@ -139,6 +146,7 @@ add_library(
     value_place.cpp
     value_report.cpp
     value_request.cpp
+    value_text.cpp
     values.cpp
     workspace.cpp
     import/importer.cpp
@@ -218,6 +226,9 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_flow_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_flow COMMAND chernobog_trace_flow_tests
                                                "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_call_tests "${_trace_root}/tests/trace_call_tests.cpp")
+    target_link_libraries(chernobog_trace_call_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_call COMMAND chernobog_trace_call_tests)
     add_executable(chernobog_trace_mapping_tests "${_trace_root}/tests/trace_mapping_tests.cpp")
     target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_mapping COMMAND chernobog_trace_mapping_tests
@@ -234,6 +245,12 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.trace_cache
              COMMAND chernobog_trace_cache_tests "${_trace_root}/tests/fixtures/trace"
                      "${CMAKE_CURRENT_BINARY_DIR}/trace-cache-test")
+    add_executable(chernobog_trace_call_report_tests
+                   "${_trace_root}/tests/trace_call_report_tests.cpp")
+    target_link_libraries(chernobog_trace_call_report_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_call_report
+             COMMAND chernobog_trace_call_report_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-call-report-test")
     add_executable(chernobog_trace_session_tests "${_trace_root}/tests/trace_session_tests.cpp")
     target_link_libraries(chernobog_trace_session_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_session

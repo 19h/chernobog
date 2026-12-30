@@ -284,6 +284,8 @@ struct Step
     std::vector<Note> notes;
     // Of a call: where the caller went on after it. Of a return: its call.
     std::optional<size_t> end;
+    // Of a return: the address to which it went.
+    uint64_t target = 0;
     // Whether calls of this place ended in an order that addresses do not show.
     bool is_ambiguous = false;
 
@@ -370,10 +372,7 @@ class LaneModel
     // The address behind a call, or to which a return went.
     uint64_t place_of(const Step &entry) const
     {
-        const Step *call = &entry;
-        if (entry.flow == Flow::ret && entry.end)
-            call = &steps[*entry.end];
-        return call->address + call->size;
+        return entry.flow == Flow::ret ? entry.target : entry.address + entry.size;
     }
 
     void note(Kind kind, uint16_t code, std::initializer_list<uint64_t> fields,
@@ -387,7 +386,25 @@ class LaneModel
         process_ = process_of(current_);
         note(Kind::process, rxt::system_code::process, {process_, process_});
     }
-    // Things without consequences.
+    // A thread ends, or another one starts with its number. Mostly this happens to
+    // threads that never run here.
+    void change_thread(bool is_end)
+    {
+        uint64_t context = 100 + random_.below(3);
+        if (!random_.below(12))
+        {
+            context = first_context + random_.below(3);
+            Thread &thread = threads_.at(context);
+            forget(thread);
+            thread = Thread();
+            thread.pc = random_function();
+        }
+        if (is_end)
+            note(Kind::thread_ended, rxt::system_code::thread, {context, 1, 0}, context);
+        else
+            note(Kind::thread_started, rxt::system_code::thread, {context, 0}, context);
+    }
+    // Mostly things without consequences.
     void talk()
     {
         const uint64_t context = first_context + random_.below(3);
@@ -400,10 +417,10 @@ class LaneModel
             note(Kind::system_return, rxt::system_code::returned, {context, 1, 5, 0, 9}, context);
             break;
         case 2:
-            note(Kind::thread_started, rxt::system_code::thread, {context, 0}, context);
+            change_thread(false);
             break;
         case 3:
-            note(Kind::thread_ended, rxt::system_code::thread, {context, 1, 0}, context);
+            change_thread(true);
             break;
         case 4:
             note(Kind::unmapped, rxt::system_code::unmapped, {0x1000, 0x1000});
@@ -616,7 +633,7 @@ class LaneModel
             thread.done = frame;
             return;
         }
-        thread.pc = frame.target;
+        steps[number].target = thread.pc = frame.target;
         if (!frame.call)
             return;
         steps[number].end = frame.call;
@@ -887,7 +904,7 @@ struct Tally
 };
 
 // Compares the ends of all calls with the stacks of the model.
-void test_calls(const Store &store, const Recorded &recorded, bool can_be_unclear, Tally &tally,
+void test_calls(const Store &store, const Recorded &recorded, bool leaves_calls, Tally &tally,
                 const std::string &name)
 {
     for (uint64_t event = 0; event < recorded.events.size(); ++event)
@@ -912,15 +929,14 @@ void test_calls(const Store &store, const Recorded &recorded, bool can_be_unclea
             const std::optional<uint64_t> wanted =
                 step.end ? store.event_of(lane, *step.end) : std::nullopt;
             tally.expected += wanted.has_value();
-            tally.found += end.event.has_value();
-            // After a signal or an indirect jump, it is not clear why a thread is
-            // where it is.
-            const bool is_unclear =
-                can_be_unclear && !end.event && end.reason.find("not clear") != std::string::npos;
-            check(end.event == wanted || is_unclear,
+            tally.found += wanted && end.event == wanted && end.is_certain;
+            // A jump out of a function can look like its return.
+            const bool can_be_wrong = leaves_calls && end.event && !end.is_certain;
+            check(end.event == wanted || can_be_wrong,
                   title + " has the other end of its call; " +
                       (end.event ? "found " + std::to_string(*end.event) : end.reason));
-            check(end.is_certain == end.event.has_value() && end.reason.empty() == end.is_certain,
+            check((end.is_certain == end.event.has_value() || can_be_wrong) &&
+                      end.reason.empty() == end.is_certain,
                   title + " tells whether it is certain");
         }
     }
@@ -974,7 +990,7 @@ void test_random(uint32_t chunk_instructions, Behaviour behaviour, uint64_t seed
     }
     test_rows(store, recorded, neighbours, name);
     test_types(store, recorded, neighbours, random, name);
-    test_calls(store, recorded, behaviour.has_signals || behaviour.leaves_calls, tally, name);
+    test_calls(store, recorded, behaviour.leaves_calls, tally, name);
 }
 
 void test_programs()
