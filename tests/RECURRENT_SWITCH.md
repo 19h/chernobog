@@ -162,12 +162,11 @@ subinstructions receive
 again, and commits. Original instruction addresses remain unchanged. The SDK
 API provides unique fictional addresses and reverse native provenance, as
 documented in the [primary `mba_t` API](https://cpp.docs.hex-rays.com/classmba__t.html).
-The linked online reference identifies SDK 9.2; the compiled target and local
-header/implementation checked for this change are SDK 9.4.
-The local primary implementation in `plugins/vd/switch.cpp` identifies
-duplicate copied definition addresses as a cause of `INTERR 50342`; the
-reference corpus reproduced that failure until its copies received distinct
-addresses. No verifier assertion or flag was disabled.
+The linked online reference identifies SDK 9.2; the compiled target and the
+header checked for this change are SDK 9.4.
+On the reference corpus, the released decompiler stopped with `INTERR 50342`
+until the copies received distinct addresses. No verifier assertion or flag was
+disabled.
 
 Rollback restores the CFG, block metadata, and instruction contents. The SDK
 fictional-address pool is private, monotonic, and has no public undo API.

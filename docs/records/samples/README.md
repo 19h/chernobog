@@ -2,9 +2,9 @@
 
 # Sample records
 
-Binaries that chernobog was measured on, and what those runs showed. The binaries are
-not in this repository. Where a source exists, the record names the build that
-produced the pair.
+Binaries that chernobog was measured on, and what those runs showed. The five supplied
+binaries are in `samples/`, the others are not in this repository. Where a source exists,
+the record names the build that produced the pair.
 
 ## Corpora
 
@@ -13,9 +13,17 @@ produced the pair.
 | [VMP_PAIRED_CORPUS](VMP_PAIRED_CORPUS.md) | x64 Mach-O: one original, nine protected variants |
 | [VMP_ELF32_CORPUS](VMP_ELF32_CORPUS.md) | The same for i386 ELF |
 | [VMP_PROCESS_TERMINATION](VMP_PROCESS_TERMINATION.md) | How the runner ends a process |
+| [PROTECTED_SAMPLE_CORPUS](PROTECTED_SAMPLE_CORPUS.md) | Identities of the supplied binaries, and what is not known about them |
 | [VMP_SUPPLIED_SAMPLES](VMP_SUPPLIED_SAMPLES.md) | Inventory of the supplied binaries |
 | [VMP_PROTECTED_INDIRECT_CENSUS](VMP_PROTECTED_INDIRECT_CENSUS.md) | Indirect jumps in the supplied x86-64 binaries |
+
+## Hikari
+
+| Record | Subject |
+|---|---|
 | [VMP_HIKARI_ENTRY_CONTROL](VMP_HIKARI_ENTRY_CONTROL.md) | Entry of a Hikari arm64 binary |
+| [INDIRECT_TARGETS](INDIRECT_TARGETS.md) | Computed jumps that remain in the demo programs |
+| [TABLE_ARGUMENTS](TABLE_ARGUMENTS.md) | Call arguments from tables, for every input |
 
 ## VMP hello
 

@@ -113,7 +113,7 @@ the lagging cfunc field suppresses it. This is an observed IDA 9.4 lifecycle
 behavior, not an assumed ordering for every SDK.
 
 The installed IDAPython source
-`/Users/int/dev/ida-sdk/src/plugins/idapython/swig/hexrays.i:526` implements
+`$IDASDK/src/plugins/idapython/swig/hexrays.i:526` implements
 `cfunc_t.__str__` using `print_func(qstring_printer_t)`. It prints the ctree
 directly and omits the `sv` decoration added by `hxe_func_printed`.
 `get_pseudocode()` returns that rendered line collection. The probe therefore
