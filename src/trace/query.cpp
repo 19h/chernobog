@@ -8,8 +8,6 @@ namespace chernobog::trace
 {
 namespace
 {
-constexpr unsigned page_bits = 12;
-
 rxt::Capability capability_of(rxt::RegisterClass kind)
 {
     switch (kind)
@@ -169,25 +167,33 @@ void Query::keep_changing(const Store::LaneData &data, std::vector<uint32_t> &fo
 
 // The chunks in which the wanted memory was accessed, and those that do not
 // tell.
-rxt::ChunkSet Query::select_by_access(const rxt::Index &group) const
+rxt::ChunkSet Query::select_by_access(uint32_t lane, size_t number) const
 {
+    const rxt::Index &group = store_.lane(lane).index[number];
+    std::shared_ptr<const rxt::UsedBytes> used;
     rxt::ChunkSet chunks;
     for (size_t chunk = 0; chunk < group.chunks.size(); ++chunk)
         if (group.chunks[chunk].barrier)
             chunks.insert(chunk);
     for (const AccessRange &range : filter_.accesses)
     {
-        const uint64_t last = range.addresses.last >> page_bits;
-        auto page = std::lower_bound(group.pages.begin(), group.pages.end(),
-                                     range.addresses.first >> page_bits,
-                                     [](const rxt::Index::PageEntry &entry, uint64_t wanted)
-                                     { return entry.number < wanted; });
-        for (; page != group.pages.end() && page->number <= last; ++page)
+        const uint64_t first = range.addresses.first >> rxt::page_bits;
+        const uint64_t last = range.addresses.last >> rxt::page_bits;
+        for (size_t at = group.page_from(first);
+             at < group.pages.size() && group.pages[at].number <= last; ++at)
         {
-            if (range.reads)
-                chunks = chunks | page->reads;
-            if (range.writes)
-                chunks = chunks | page->changes;
+            const rxt::Index::PageEntry &page = group.pages[at];
+            const rxt::ChunkSet none;
+            const rxt::ChunkSet users =
+                (range.reads ? page.reads : none) | (range.writes ? page.changes : none);
+            const size_t begin =
+                page.number == first ? size_t(range.addresses.first % rxt::page_size) : 0;
+            const size_t end = page.number == last
+                                   ? size_t(range.addresses.last % rxt::page_size) + 1
+                                   : rxt::page_size;
+            if (!used)
+                used = store_.used_bytes(lane, number);
+            chunks = chunks | used->select(at, users, begin, end);
         }
     }
     return chunks;
@@ -238,7 +244,7 @@ Query::Selection Query::select(uint32_t lane) const
             chunks = entry ? chunks & entry->chunks : rxt::ChunkSet();
         }
         if (!filter_.accesses.empty())
-            chunks = chunks & select_by_access(group);
+            chunks = chunks & select_by_access(lane, selection.chunks.size());
         if (!filter_.kinds.empty())
             chunks = chunks & select_by_type(data, selection.chunks.size());
         selection.chunks.push_back(chunks);

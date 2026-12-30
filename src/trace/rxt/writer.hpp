@@ -109,6 +109,13 @@ class LaneWriter
         uint32_t executions = 0;
         std::vector<StoredValues> slots;
     };
+    // What happened to a memory page in the current chunk.
+    struct PageUse
+    {
+        // See `MemoryPage`.
+        uint8_t uses = 0;
+        PageBits bytes{};
+    };
 
     std::string form_key(uint32_t site) const;
     uint32_t find_form(uint32_t site);
@@ -116,6 +123,8 @@ class LaneWriter
     // Makes events of the accesses of the next instruction.
     void transfer_accesses();
     void use_pages(uint64_t address, uint64_t length, uint8_t uses);
+    // The same for contents that are not known, so that the range can be long.
+    void use_unknown_pages(uint64_t address, uint64_t length, uint8_t uses);
     void flush();
     // Returns the local number of every form that occurs.
     std::unordered_map<uint32_t, uint32_t> put_path(PageBuilder &page) const;
@@ -148,7 +157,7 @@ class LaneWriter
     std::vector<uint32_t> path_;
     std::vector<Use> uses_;
     std::vector<PendingEvent> events_;
-    std::map<uint64_t, uint8_t> pages_;
+    std::map<uint64_t, PageUse> pages_;
     bool barrier_ = false;
     size_t weight_ = 0;
     Shadow shadow_;

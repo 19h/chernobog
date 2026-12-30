@@ -1,9 +1,7 @@
 #pragma once
-#include "trace/bytes.hpp"
-#include <array>
+#include "spans.hpp"
 #include <memory>
 #include <optional>
-#include <vector>
 
 namespace chernobog::trace::rxt
 {
@@ -55,10 +53,22 @@ class Shadow
             return std::nullopt;
         return uint8_t(value);
     }
+    // Calls `visit` with the number of each page, and its bytes that were known
+    // at any time since everything was cleared.
+    template <typename Visit> void each_page(Visit visit) const
+    {
+        for (const Entry &entry : table_)
+        {
+            if (!entry.page)
+                continue;
+            PageBits used = entry.page->forgotten;
+            for (size_t word = 0; word < used.size(); ++word)
+                used[word] |= entry.page->known[word];
+            visit(entry.number, used);
+        }
+    }
 
   private:
-    static constexpr unsigned page_bits = 12;
-    static constexpr size_t page_size = size_t(1) << page_bits;
     static constexpr size_t recent_size = 16;
     // No page has this number, because page numbers have 52 bits.
     static constexpr uint64_t no_page = ~uint64_t(0);
@@ -66,8 +76,9 @@ class Shadow
     struct Page
     {
         uint8_t bytes[page_size];
-        // One bit for every byte.
-        uint64_t known[page_size / 64];
+        PageBits known;
+        // Bytes that were known and are not any more.
+        PageBits forgotten;
     };
     struct Entry
     {

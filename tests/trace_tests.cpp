@@ -1,5 +1,6 @@
 #include "trace/rxt/replay.hpp"
 #include "trace/rxt/transcript.hpp"
+#include "trace/state.hpp"
 #include "trace/wide.hpp"
 
 #include <algorithm>
@@ -70,6 +71,43 @@ File read_file(const std::string &path)
     return File(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
 }
 
+// The digest of what an instruction finds: its context, its registers, and the
+// memory at an address, as far as the recording tells them.
+std::string find_state(const File &file, uint32_t lane, uint64_t instruction, uint64_t address,
+                       uint64_t length)
+{
+    const Store store(nullptr, view(file));
+    const uint64_t event = store.event_of(lane, instruction).value();
+    const RegisterState registers = store.states().registers(event);
+    Output found;
+    found.varint(registers.context);
+    for (const Cells &cells : registers.before)
+        for (const std::optional<uint64_t> &cell : cells)
+        {
+            found.u8(cell.has_value());
+            if (cell)
+                found.sized(*cell, 8);
+        }
+    const MemoryState memory = store.states().memory(event, Moment::before, address, length);
+    for (const MemoryPart &part : memory.parts)
+    {
+        // What the instruction and later ones read is not told by what precedes them.
+        const bool is_earlier = part.evidence == Evidence::change ||
+                                (part.evidence != Evidence::later_read && part.event != event);
+        const bool is_told = !part.bytes.empty() && part.is_certain && is_earlier;
+        for (uint64_t at = 0; at < part.size; ++at)
+        {
+            found.u8(is_told);
+            if (is_told)
+                found.u8(part.bytes[size_t(at)]);
+        }
+    }
+    const std::vector<uint8_t> bytes = found.take();
+    Sha256 digest;
+    digest.update({bytes.data(), bytes.size()});
+    return hex(digest.finish(), 8);
+}
+
 // Recordings that every reader has to understand in the same way. Each line of
 // `vectors.txt` names a file, a change to it, and what must be found.
 void test_vector(const std::string &folder, const std::string &line)
@@ -98,6 +136,13 @@ void test_vector(const std::string &folder, const std::string &line)
         fields >> page >> offset >> mask >> expected;
         found = outcome(flip(file, page, offset, uint8_t(mask)));
     }
+    else if (kind == "state")
+    {
+        uint32_t lane = 0;
+        uint64_t instruction = 0, address = 0, length = 0;
+        fields >> lane >> instruction >> address >> length >> expected;
+        found = find_state(file, lane, instruction, address, length);
+    }
     check(!expected.empty() && found == expected, line + " but found " + found);
 }
 
@@ -107,7 +152,7 @@ void test_vectors(const std::string &folder)
     std::vector<std::string> lines;
     for (std::string line; std::getline(list, line);)
         lines.push_back(line);
-    check(lines.size() >= 1999, "the list of vectors is complete");
+    check(lines.size() >= 2408, "the list of vectors is complete");
     std::atomic<size_t> next{0};
     std::vector<std::thread> threads;
     for (unsigned count = std::min(8u, std::max(1u, std::thread::hardware_concurrency())); count;
@@ -300,6 +345,75 @@ void test_partial_knowledge(const std::string &folder)
           "a write without contents makes memory unknown");
 }
 
+// Lists of the bytes of a memory page.
+void test_spans()
+{
+    using rxt::ByteSpan;
+    const auto bits_of = [](const std::vector<ByteSpan> &spans)
+    {
+        rxt::PageBits bits{};
+        for (const ByteSpan &span : spans)
+            rxt::mark(bits, span.begin, span.end);
+        return bits;
+    };
+    const std::vector<std::vector<ByteSpan>> lists{
+        {}, {{0, 1}}, {{0, 4096}}, {{63, 65}, {127, 128}, {192, 256}, {300, 700}, {4095, 4096}}};
+    rxt::SpanLists stored;
+    for (const std::vector<ByteSpan> &spans : lists)
+    {
+        check(rxt::list_spans(bits_of(spans)) == spans, "the spans of a page");
+        stored.push(spans);
+    }
+    // Every second byte, except in two places.
+    rxt::PageBits many{};
+    for (size_t at = 0; at < rxt::page_size; at += 2)
+        if (at / 1000 != 1 && at / 100 != 30)
+            rxt::mark(many, at, at + 1);
+    const std::vector<ByteSpan> joined = rxt::list_spans(many);
+    check(joined == std::vector<ByteSpan>{{0, 999}, {2000, 2999}, {3100, 4095}},
+          "the spans of a page that is used all over");
+    stored.push(joined);
+    Output out;
+    stored.encode(out);
+    const std::vector<uint8_t> bytes = out.take();
+    Cursor cursor({bytes.data(), bytes.size()});
+    const rxt::SpanLists read = rxt::SpanLists::decode(cursor, stored.size());
+    cursor.finish();
+    for (size_t list = 0; list < stored.size(); ++list)
+        check(std::equal(read.get(list).begin(), read.get(list).end(), stored.get(list).begin(),
+                         stored.get(list).end()),
+              "lists of spans are read as they were written");
+    check(read.get(0).covers(many) && read.get(4).covers(many) && !read.get(3).covers(many),
+          "a list without spans has every byte");
+    check(read.get(0).meets(5, 6) && read.get(3).meets(700, 4096) && !read.get(3).meets(700, 4095),
+          "a list has some of the bytes");
+}
+
+// The index tells which bytes a chunk has used, even if a recording is older.
+void test_used_bytes(const std::string &folder)
+{
+    for (const char *name : {"memory.rxt", "x86_64.rxt"})
+    {
+        const File file = read_file(folder + "/" + name);
+        const Store store(nullptr, view(file));
+        const rxt::Index &index = store.lane(0).index[0];
+        const auto used = store.used_bytes(0, 0);
+        const bool has_lists = std::string(name) == "memory.rxt";
+        size_t lists = 0;
+        for (size_t page = 0; page < index.pages.size(); ++page)
+        {
+            const rxt::ChunkSet chunks = index.pages[page].reads | index.pages[page].changes;
+            for (std::optional<size_t> chunk = chunks.next(0); chunk;
+                 chunk = chunks.next(*chunk + 1))
+                lists += used->get(page, *chunk).size() != 0;
+            const rxt::ChunkSet some = used->select(page, chunks, 0, 1);
+            check((some | chunks) == chunks && (has_lists || some == chunks),
+                  "chunks that can have used a byte");
+        }
+        check(has_lists ? lists > 20 : !lists, "lists of used bytes");
+    }
+}
+
 void test_chunk_sets()
 {
     rxt::ChunkSet set;
@@ -312,6 +426,8 @@ void test_chunk_sets()
     check(set.previous(256) == 255u && set.previous(255) == 200u && set.previous(64) == 3u &&
               !set.previous(3) && !set.previous(0),
           "the previous chunk of a set");
+    check(!set.rank(3) && set.rank(4) == 1 && set.rank(64) == 1 && set.rank(255) == 3,
+          "the chunks of a set below another one");
 }
 } // namespace
 
@@ -327,6 +443,8 @@ int main(int argc, char **argv)
     test_text();
     test_wide_numbers();
     test_chunk_sets();
+    test_spans();
+    test_used_bytes(argv[1]);
     test_queries(argv[1]);
     test_partial_knowledge(argv[1]);
     test_vectors(argv[1]);

@@ -16,7 +16,8 @@ enum : uint16_t
     page_read_stream = 6,
     page_change_stream = 7,
     context_stream = 8,
-    context_chunk_stream = 9
+    context_chunk_stream = 9,
+    page_span_stream = 10
 };
 // Encodings of a set. Smaller codes are the length of a list.
 enum : uint8_t
@@ -53,12 +54,12 @@ const Entry *find(const std::vector<Entry> &entries, Key Entry::*member, Key key
     return found != entries.end() && (*found).*member == key ? &*found : nullptr;
 }
 
-template <typename Map, typename Entry, typename Key>
-void move_sorted(Map &map, std::vector<Entry> &entries, Key Entry::*member)
+template <typename Map, typename Entry, typename Base, typename Key>
+void move_sorted(Map &map, std::vector<Entry> &entries, Key Base::*member)
 {
     entries.reserve(map.size());
-    for (const auto &entry : map)
-        entries.push_back(entry.second);
+    for (auto &entry : map)
+        entries.push_back(std::move(entry.second));
     map.clear();
     std::sort(entries.begin(), entries.end(), [member](const Entry &first, const Entry &second)
               { return first.*member < second.*member; });
@@ -71,6 +72,15 @@ size_t ChunkSet::size() const
     for (const uint64_t word : words_)
         count += size_t(simd::popcount64(word));
     return count;
+}
+
+size_t ChunkSet::rank(size_t chunk) const
+{
+    size_t count = 0;
+    for (size_t word = 0; word < chunk / 64; ++word)
+        count += size_t(simd::popcount64(words_[word]));
+    const uint64_t below = (uint64_t(1) << (chunk % 64)) - 1;
+    return count + size_t(simd::popcount64(words_[chunk / 64] & below));
 }
 
 std::optional<size_t> ChunkSet::next(size_t from) const
@@ -225,6 +235,14 @@ const Index::ContextEntry *Index::find_context(uint64_t context) const
     return find(contexts, &ContextEntry::context, context);
 }
 
+size_t Index::page_from(uint64_t number) const
+{
+    const auto found = std::lower_bound(pages.begin(), pages.end(), number,
+                                        [](const PageEntry &entry, uint64_t wanted)
+                                        { return entry.number < wanted; });
+    return size_t(found - pages.begin());
+}
+
 Index Index::decode(const Page &page)
 {
     Index index;
@@ -273,6 +291,21 @@ Index Index::decode(const Page &page)
     return index;
 }
 
+SpanLists Index::decode_spans(const Page &page) const
+{
+    const Stream bytes = page.stream(page_span_stream);
+    Cursor cursor = bytes.cursor();
+    // The first recorders did not write them.
+    if (cursor.empty())
+        return {};
+    size_t lists = 0;
+    for (const PageEntry &entry : pages)
+        lists += (entry.reads | entry.changes).size();
+    SpanLists result = SpanLists::decode(cursor, lists);
+    cursor.finish();
+    return result;
+}
+
 PageBuilder Index::encode(uint32_t lane) const
 {
     PageBuilder page(PageKind::index, lane, first);
@@ -314,6 +347,9 @@ PageBuilder Index::encode(uint32_t lane) const
     page.stream(page_stream, std::move(page_numbers));
     page.stream(page_read_stream, std::move(reads));
     page.stream(page_change_stream, std::move(changes));
+    Output lists;
+    spans.encode(lists);
+    page.stream(page_span_stream, std::move(lists));
 
     Output context_numbers, context_chunks;
     next = 0;
@@ -326,6 +362,31 @@ PageBuilder Index::encode(uint32_t lane) const
     page.stream(context_stream, std::move(context_numbers));
     page.stream(context_chunk_stream, std::move(context_chunks));
     return page;
+}
+
+UsedBytes::UsedBytes(const Index &index, SpanLists spans) : spans_(std::move(spans))
+{
+    if (!spans_.size())
+        return;
+    pages_.reserve(index.pages.size());
+    size_t first = 0;
+    for (const Index::PageEntry &entry : index.pages)
+    {
+        const ChunkSet chunks = entry.reads | entry.changes;
+        pages_.push_back({chunks, first});
+        first += chunks.size();
+    }
+}
+
+ChunkSet UsedBytes::select(size_t page, const ChunkSet &chunks, size_t begin, size_t end) const
+{
+    if (pages_.empty() || (!begin && end == page_size))
+        return chunks;
+    ChunkSet selected;
+    for (std::optional<size_t> chunk = chunks.next(0); chunk; chunk = chunks.next(*chunk + 1))
+        if (get(page, *chunk).meets(begin, end))
+            selected.insert(*chunk);
+    return selected;
 }
 
 ChunkFacts ChunkFacts::read(const Chunk &chunk)
@@ -349,14 +410,19 @@ void IndexBuilder::add(const ChunkFacts &chunk)
         entry.executions += count.executions;
         entry.chunks.insert(at);
     }
-    for (const MemoryPage &page : chunk.pages)
+    has_spans_ |= !chunk.spans.empty();
+    for (size_t number = 0; number < chunk.pages.size(); ++number)
     {
-        Index::PageEntry &entry = pages_[page.number];
+        const MemoryPage &page = chunk.pages[number];
+        PageFacts &entry = pages_[page.number];
         entry.number = page.number;
         if (page.uses & MemoryPage::read)
             entry.reads.insert(at);
         if (page.uses & MemoryPage::changed)
             entry.changes.insert(at);
+        if (page.uses)
+            entry.spans.push_back(chunk.spans.empty() ? std::vector<ByteSpan>()
+                                                      : chunk.spans[number]);
     }
     for (const uint64_t context : chunk.contexts)
     {
@@ -374,7 +440,14 @@ Index IndexBuilder::finish()
     first_ += chunks_.size();
     index.chunks.swap(chunks_);
     move_sorted(forms_, index.forms, &Index::FormEntry::form);
-    move_sorted(pages_, index.pages, &Index::PageEntry::number);
+    std::vector<PageFacts> pages;
+    move_sorted(pages_, pages, &PageFacts::number);
+    index.pages.assign(pages.begin(), pages.end());
+    if (has_spans_)
+        for (const PageFacts &page : pages)
+            for (const std::vector<ByteSpan> &spans : page.spans)
+                index.spans.push(spans);
+    has_spans_ = false;
     move_sorted(contexts_, index.contexts, &Index::ContextEntry::context);
     return index;
 }

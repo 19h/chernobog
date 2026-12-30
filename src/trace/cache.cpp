@@ -23,7 +23,7 @@ constexpr uint64_t tables_version = 1;
 // become different, for example after a correction of an importer. Only this
 // part and those that are made from it are then made again.
 constexpr const char *recording_part = "recording";
-constexpr uint64_t recording_version = 3;
+constexpr uint64_t recording_version = 4;
 constexpr const char *summary_part = "summary";
 constexpr uint64_t summary_version = 1;
 

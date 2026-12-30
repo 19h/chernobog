@@ -143,6 +143,7 @@ add_library(
     rxt/replay.cpp
     rxt/rule.cpp
     rxt/shadow.cpp
+    rxt/spans.cpp
     rxt/system.cpp
     rxt/transcript.cpp
     rxt/writer.cpp

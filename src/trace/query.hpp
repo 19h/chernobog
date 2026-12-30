@@ -141,7 +141,7 @@ class Query
     // Leaves only those that change a wanted register and have a wanted flow.
     void keep_wanted(const Store::LaneData &data, std::vector<uint32_t> &forms) const;
     void keep_changing(const Store::LaneData &data, std::vector<uint32_t> &forms) const;
-    rxt::ChunkSet select_by_access(const rxt::Index &group) const;
+    rxt::ChunkSet select_by_access(uint32_t lane, size_t group) const;
     // For a filter with kinds.
     rxt::ChunkSet select_by_type(const Store::LaneData &data, size_t group) const;
     bool is_wanted_space(const std::optional<uint32_t> &space) const;

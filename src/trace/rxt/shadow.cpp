@@ -42,7 +42,8 @@ Shadow::Page &Shadow::add(uint64_t number)
     if (used_ == pages_.size())
         pages_.push_back(std::make_unique<Page>());
     Page &page = *pages_[used_++];
-    std::fill(std::begin(page.known), std::end(page.known), 0);
+    page.known.fill(0);
+    page.forgotten.fill(0);
     const Entry entry{number, &page};
     probe(number) = entry;
     recent_[number % recent_size] = entry;
@@ -94,10 +95,15 @@ void Shadow::forget(uint64_t address, uint64_t length)
         const uint64_t base = entry.number << page_bits;
         const uint64_t end =
             std::min(last, base > ~uint64_t(page_size) ? ~uint64_t(0) : base + page_size);
-        for (uint64_t at = std::max(address, base); at < end; ++at)
+        const uint64_t begin = std::max(address, base);
+        if (begin >= end)
+            continue;
+        PageBits range{};
+        mark(range, size_t(begin - base), size_t(end - base));
+        for (size_t word = 0; word < range.size(); ++word)
         {
-            const size_t offset = size_t(at - base);
-            entry.page->known[offset / 64] &= ~(uint64_t(1) << (offset % 64));
+            entry.page->forgotten[word] |= entry.page->known[word] & range[word];
+            entry.page->known[word] &= ~range[word];
         }
     }
 }

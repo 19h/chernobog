@@ -338,6 +338,13 @@ std::vector<Index> Recording::index(const Lane &lane) const
     return groups;
 }
 
+UsedBytes Recording::used_bytes(const Lane &lane, size_t group, const Index &index) const
+{
+    if (group >= lane.indexes.size())
+        return {};
+    return {index, index.decode_spans(load(lane.indexes[group]))};
+}
+
 bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
 {
     Sha256 identity;
@@ -352,6 +359,8 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
     for (const Lane &lane : lanes_)
     {
         const std::vector<Form> forms = this->forms(lane);
+        const std::vector<Index> groups = index(lane);
+        UsedBytes used;
         IndexBuilder builder(0);
         std::vector<Index> derived;
         uint64_t base = 0;
@@ -366,6 +375,18 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
             while (replay.step(step))
                 ;
             replay.finish();
+            const size_t group = number / index_group;
+            if (number % index_group == 0)
+                used = used_bytes(lane, group, groups[group]);
+            replay.shadow().each_page(
+                [&](uint64_t page, const PageBits &bytes)
+                {
+                    const Index::PageEntry *entry = groups[group].find_page(page);
+                    const size_t at = number % index_group;
+                    if (!entry || !(entry->reads | entry->changes).contains(at) ||
+                        !used.get(size_t(entry - groups[group].pages.data()), at).covers(bytes))
+                        fail_invalid("index that does not match its chunks");
+                });
             builder.add(ChunkFacts::read(chunk));
             if (builder.size() == index_group)
                 derived.push_back(builder.finish());
@@ -375,7 +396,7 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
         }
         if (builder.size())
             derived.push_back(builder.finish());
-        if (!(derived == index(lane)))
+        if (!(derived == groups))
             fail_invalid("index that does not match its chunks");
         if (lane.end && (lane.end->instructions != base || lane.end->chunks != lane.chunks.size() ||
                          lane.end->forms != forms.size()))

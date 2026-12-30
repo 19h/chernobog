@@ -558,8 +558,9 @@ int main(int argc, char **argv)
     test_combinations();
     test_limits(folder);
     test_unavailable(folder);
-    for (const char *name : {"x86_64.rxt", "aarch64.rxt", "riscv64.rxt", "aarch32.rxt",
-                             "groups.rxt", "contexts.rxt", "partial.rxt", "rules-x86.rxt"})
+    for (const char *name :
+         {"x86_64.rxt", "aarch64.rxt", "riscv64.rxt", "aarch32.rxt", "groups.rxt", "contexts.rxt",
+          "partial.rxt", "rules-x86.rxt", "memory.rxt"})
         test_recording(folder, name);
     return failures ? 1 : 0;
 }

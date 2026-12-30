@@ -157,7 +157,7 @@ void LaneWriter::memory_unknown(uint64_t address, uint64_t length)
     if (address + length < address)
         fail_invalid("size of a memory access");
     shadow_.forget(address, length);
-    use_pages(address, length, MemoryPage::changed);
+    use_unknown_pages(address, length, MemoryPage::changed);
     Output payload;
     payload.varint(address);
     payload.varint(length);
@@ -271,21 +271,22 @@ void LaneWriter::transfer_accesses()
 {
     for (const Access &access : accesses_)
     {
+        const uint8_t uses = access.write ? MemoryPage::changed : MemoryPage::read;
         Output payload;
         payload.varint(access.address);
         if (access.known)
         {
             payload.sized(access.value, size_t(access.length));
             shadow_.store(access.address, unsigned(access.length), access.value);
+            use_pages(access.address, access.length, uses);
         }
         else
         {
             payload.varint(access.length);
             if (access.write)
                 shadow_.forget(access.address, access.length);
+            use_unknown_pages(access.address, access.length, uses);
         }
-        use_pages(access.address, access.length,
-                  access.write ? MemoryPage::changed : MemoryPage::read);
         const EventCode known = access.write ? EventCode::transfer_write : EventCode::transfer_read;
         const EventCode unknown =
             access.write ? EventCode::transfer_unknown_write : EventCode::transfer_unknown_read;
@@ -298,12 +299,23 @@ void LaneWriter::use_pages(uint64_t address, uint64_t length, uint8_t uses)
 {
     if (!length)
         return;
-    const uint64_t first = address >> 12, last = (address + length - 1) >> 12;
-    if (last - first >= max_unknown_pages)
+    const uint64_t last_address = address + length - 1;
+    const uint64_t first = address >> page_bits, last = last_address >> page_bits;
+    for (uint64_t number = first; number <= last; ++number)
+    {
+        PageUse &page = pages_[number];
+        page.uses |= uses;
+        mark(page.bytes, number == first ? address % page_size : 0,
+             number == last ? last_address % page_size + 1 : page_size);
+    }
+}
+
+void LaneWriter::use_unknown_pages(uint64_t address, uint64_t length, uint8_t uses)
+{
+    if (length >> page_bits >= max_unknown_pages)
         barrier_ = true;
     else
-        for (uint64_t page = first; page <= last; ++page)
-            pages_[page] |= uses;
+        use_pages(address, length, uses);
 }
 
 void LaneWriter::instruction(uint32_t site)
@@ -479,9 +491,9 @@ void LaneWriter::put_pages(PageBuilder &page) const
 {
     Output pages;
     uint64_t next = 0;
-    for (const auto &[number, uses] : pages_)
+    for (const auto &[number, use] : pages_)
     {
-        pages.varint((number - next) << 2 | uses);
+        pages.varint((number - next) << 2 | use.uses);
         next = number + 1;
     }
     page.stream(chunk_stream::memory_pages, std::move(pages));
@@ -522,8 +534,11 @@ void LaneWriter::flush()
     put_values(page, local_forms);
     put_pages(page);
     const std::vector<uint8_t> bytes = file_.append(page);
-    index_.add(ChunkFacts::read(
-        Chunk::parse(Page::parse({bytes.data(), bytes.size()}), file_.config().architecture)));
+    ChunkFacts facts = ChunkFacts::read(
+        Chunk::parse(Page::parse({bytes.data(), bytes.size()}), file_.config().architecture));
+    for (const auto &entry : pages_)
+        facts.spans.push_back(list_spans(entry.second.bytes));
+    index_.add(facts);
     ++chunks_;
     if (index_.size() == index_group)
         file_.append(index_.finish().encode(lane_));

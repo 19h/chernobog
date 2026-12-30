@@ -50,6 +50,7 @@ class Replay
     }
     // The byte at an address, when the chunk has shown it.
     std::optional<uint8_t> memory(uint64_t address) { return shadow_.byte(address); }
+    const Shadow &shadow() const { return shadow_; }
 
     // Checks after the last instruction that nothing is left over.
     void finish();

@@ -2,19 +2,11 @@
 #include "accesses.hpp"
 #include "query.hpp"
 #include <algorithm>
-#include <array>
 
 namespace chernobog::trace
 {
 namespace
 {
-constexpr unsigned page_bits = 12, part_bits = 6;
-constexpr uint64_t parts_per_page = 64;
-static_assert(uint64_t(1) << (page_bits - part_bits) == parts_per_page);
-// Most used parts that are kept. They take 16 bytes each.
-constexpr size_t most_kept_parts = size_t(1) << 22;
-// A longer access is an error of the recorder, or the recording is damaged.
-constexpr uint64_t longest_access = uint64_t(1) << 32;
 // Most chunks that are restored at the same time.
 constexpr size_t largest_batch = 32;
 // Instructions that are worth more than one thread.
@@ -45,66 +37,18 @@ struct Touch
     // Null when they were not observed.
     const uint8_t *bytes = nullptr;
 };
-
-// The parts of pages that instructions use.
-class PartCollector
-{
-  public:
-    void add(uint64_t address, uint64_t size)
-    {
-        if (size > longest_access)
-        {
-            is_complete_ = false;
-            return;
-        }
-        for (uint64_t part = address >> part_bits, last = (address + size - 1) >> part_bits;;
-             part = (part + 1) & (~uint64_t(0) >> part_bits))
-        {
-            find(part / parts_per_page) |= uint64_t(1) << (part % parts_per_page);
-            if (part == last)
-                break;
-        }
-    }
-    // Nothing when they are not known.
-    std::optional<std::vector<std::pair<uint64_t, uint64_t>>> finish() const
-    {
-        if (!is_complete_)
-            return std::nullopt;
-        std::vector<std::pair<uint64_t, uint64_t>> parts(pages_.begin(), pages_.end());
-        std::sort(parts.begin(), parts.end());
-        return parts;
-    }
-
-  private:
-    struct Recent
-    {
-        uint64_t page = ~uint64_t(0);
-        uint64_t *parts = nullptr;
-    };
-
-    uint64_t &find(uint64_t page)
-    {
-        Recent &recent = recent_[page % recent_.size()];
-        if (recent.page != page)
-            recent = {page, &pages_[page]};
-        return *recent.parts;
-    }
-
-    std::unordered_map<uint64_t, uint64_t> pages_;
-    std::array<Recent, 16> recent_;
-    bool is_complete_ = true;
-};
 } // namespace
 
 // Looks for the contents of memory at one time of a lane.
 class StateReader::Search
 {
   public:
-    Search(const StateReader &reader, uint64_t event, Moment moment, uint64_t address,
-           uint64_t size, Progress *progress)
-        : reader_(reader), store_(reader.store_), history_(store_.history(progress)),
-          progress_(progress), event_(event), address_(address), bytes_(size_t(size))
+    Search(const Store &store, uint64_t event, Moment moment, uint64_t address, uint64_t size,
+           Progress *progress)
+        : store_(store), history_(store_.history(progress)), progress_(progress), event_(event),
+          address_(address), bytes_(size_t(size)), open_((bytes_.size() + 63) / 64)
     {
+        find_open();
         const size_t segment = store_.segment_of(event);
         const Store::Segment &place = store_.segments()[segment];
         lane_ = place.lane;
@@ -175,17 +119,19 @@ class StateReader::Search
     // How the chunk has to be searched, or nothing when it is not about the
     // wanted memory.
     std::optional<Scan> plan(uint32_t chunk) const;
-    bool uses_range(size_t segment) const;
+    // Updates `open_`.
+    void find_open();
     bool has_open() const
     {
-        return std::any_of(bytes_.begin(), bytes_.end(),
-                           [](const Found &byte) { return byte.status == Status::open; });
+        return std::any_of(open_.begin(), open_.end(), [](uint64_t bits) { return bits != 0; });
     }
+    // Whether one of the bytes of a memory page from `begin` to before `end` is
+    // still open.
+    bool has_open(uint64_t page, size_t begin, size_t end) const;
     // Whether others can change the memory at an address without an event.
     bool is_shared(uint64_t address) const;
     MemoryState describe() const;
 
-    const StateReader &reader_;
     const Store &store_;
     const History &history_;
     Progress *const progress_;
@@ -199,7 +145,37 @@ class StateReader::Search
     // Whether the recording has everything that changes memory.
     bool has_changes_ = false;
     std::vector<Found> bytes_;
+    // One bit for each byte that is open.
+    std::vector<uint64_t> open_;
 };
+
+void StateReader::Search::find_open()
+{
+    std::fill(open_.begin(), open_.end(), 0);
+    for (size_t at = 0; at < bytes_.size(); ++at)
+        open_[at / 64] |= uint64_t(bytes_[at].status == Status::open) << (at % 64);
+}
+
+bool StateReader::Search::has_open(uint64_t page, size_t begin, size_t end) const
+{
+    const uint64_t base = page << rxt::page_bits;
+    const uint64_t first_address = std::max(base + begin, address_);
+    const uint64_t last_address = std::min(base + (end - 1), address_ + (bytes_.size() - 1));
+    if (first_address > last_address)
+        return false;
+    const size_t first = size_t(first_address - address_), last = size_t(last_address - address_);
+    for (size_t word = first / 64; word <= last / 64; ++word)
+    {
+        uint64_t wanted = ~uint64_t(0);
+        if (word == first / 64)
+            wanted &= ~uint64_t(0) << (first % 64);
+        if (word == last / 64)
+            wanted &= ~uint64_t(0) >> (63 - last % 64);
+        if (open_[word] & wanted)
+            return true;
+    }
+    return false;
+}
 
 void StateReader::Search::apply(Scan &scan, const Touch &touch, size_t &open) const
 {
@@ -316,13 +292,9 @@ void StateReader::Search::run_scan(Scan &scan) const
     }
     const std::vector<rxt::Form> &forms = store_.lane(lane_).forms;
     rxt::Replay replay(chunk, forms, store_.recording().config().architecture);
-    PartCollector parts;
     uint32_t position = 0;
     const auto visit = [&](bool write, uint64_t address, uint64_t size, const uint8_t *bytes)
     {
-        if (!size)
-            return;
-        parts.add(address, size);
         const bool is_near = address - address_ < bytes_.size() || address_ - address < size;
         if (is_near && setting.space == space_)
             apply(scan,
@@ -347,30 +319,6 @@ void StateReader::Search::run_scan(Scan &scan) const
         replay.step(step);
         visit_accesses(forms[chunk.forms()[step.local_form]], step.values, visit);
     }
-    if (auto found = parts.finish())
-        reader_.keep_parts(scan.segment, std::move(*found));
-}
-
-bool StateReader::Search::uses_range(size_t segment) const
-{
-    const std::shared_ptr<const UsedParts> parts = reader_.find_parts(segment);
-    if (!parts)
-        return true;
-    const uint64_t first = address_ >> part_bits;
-    const uint64_t last = (address_ + bytes_.size() - 1) >> part_bits;
-    auto page = std::lower_bound(parts->begin(), parts->end(),
-                                 std::make_pair(first / parts_per_page, uint64_t(0)));
-    for (; page != parts->end() && page->first <= last / parts_per_page; ++page)
-    {
-        uint64_t wanted = ~uint64_t(0);
-        if (page->first == first / parts_per_page)
-            wanted &= ~uint64_t(0) << (first % parts_per_page);
-        if (page->first == last / parts_per_page)
-            wanted &= ~uint64_t(0) >> (parts_per_page - 1 - last % parts_per_page);
-        if (page->second & wanted)
-            return true;
-    }
-    return false;
 }
 
 std::optional<StateReader::Search::Scan> StateReader::Search::plan(uint32_t chunk) const
@@ -380,17 +328,27 @@ std::optional<StateReader::Search::Scan> StateReader::Search::plan(uint32_t chun
     const size_t number = chunk % rxt::index_group;
     Scan scan;
     scan.segment = lane.segments[chunk];
+    std::shared_ptr<const rxt::UsedBytes> used;
     bool is_used = false;
-    const uint64_t last = (address_ + bytes_.size() - 1) >> page_bits;
-    for (auto page = std::lower_bound(group.pages.begin(), group.pages.end(), address_ >> page_bits,
-                                      [](const rxt::Index::PageEntry &entry, uint64_t wanted)
-                                      { return entry.number < wanted; });
-         page != group.pages.end() && page->number <= last && !is_used; ++page)
-        is_used = page->reads.contains(number) || page->changes.contains(number);
+    const uint64_t last = (address_ + bytes_.size() - 1) >> rxt::page_bits;
+    for (size_t at = group.page_from(address_ >> rxt::page_bits);
+         at < group.pages.size() && group.pages[at].number <= last && !is_used; ++at)
+    {
+        const rxt::Index::PageEntry &page = group.pages[at];
+        if (!page.reads.contains(number) && !page.changes.contains(number))
+            continue;
+        if (!used)
+            used = store_.used_bytes(lane_, chunk / rxt::index_group);
+        const rxt::SpanLists::List spans = used->get(at, number);
+        is_used = spans.size()
+                      ? std::any_of(spans.begin(), spans.end(), [&](const rxt::ByteSpan &span)
+                                    { return has_open(page.number, span.begin, span.end); })
+                      : has_open(page.number, 0, rxt::page_size);
+    }
     if (is_used)
     {
         const std::optional<std::optional<uint32_t>> space = history_.only_space(scan.segment);
-        scan.has_accesses = (!space || *space == space_) && uses_range(scan.segment);
+        scan.has_accesses = !space || *space == space_;
     }
     else if (group.chunks[number].barrier)
         scan.has_accesses = false;
@@ -419,17 +377,17 @@ void StateReader::Search::run_scans(std::vector<Scan> &scans)
         for_each_parallel(scans.size(), [&](size_t number) { run_scan(scans[number]); });
     for (const Scan &scan : scans)
         merge(scan);
+    find_open();
     scans.clear();
 }
 
 void StateReader::Search::search_event()
 {
-    constexpr uint64_t page_size = uint64_t(1) << page_bits;
     // After the event, its own accesses are the last ones in any case.
     const bool is_before = time_ % 2 != 0;
     bool is_reliable = has_changes_ && !is_shared(address_);
-    for (uint64_t next = page_size - address_ % page_size; next < bytes_.size() && is_reliable;
-         next += page_size)
+    for (uint64_t next = rxt::page_size - address_ % rxt::page_size;
+         next < bytes_.size() && is_reliable; next += rxt::page_size)
         is_reliable = !is_shared(address_ + next);
     if (!is_before || is_reliable)
         return;
@@ -443,6 +401,7 @@ void StateReader::Search::search_event()
     for (size_t at = 0; at < bytes_.size(); ++at)
         if (scan->bytes[at].status == Status::known)
             bytes_[at] = scan->bytes[at];
+    find_open();
 }
 
 void StateReader::Search::search_back()
@@ -472,6 +431,7 @@ void StateReader::Search::search_ahead()
     std::vector<Found> found = bytes_;
     for (Found &byte : bytes_)
         byte.status = byte.status == Status::known ? Status::done : Status::open;
+    find_open();
     if (!has_open())
     {
         bytes_ = std::move(found);
@@ -515,7 +475,7 @@ MemoryState StateReader::Search::describe() const
     {
         const Found &byte = bytes_[at];
         const uint64_t address = address_ + at;
-        if (!at || !(address & ((uint64_t(1) << page_bits) - 1)))
+        if (!at || address % rxt::page_size == 0)
             is_page_shared = has_changes_ && is_shared(address);
         const bool is_known = byte.status == Status::known;
         const std::optional<uint64_t> event =
@@ -547,22 +507,6 @@ MemoryState StateReader::Search::describe() const
         state.parts.push_back(std::move(part));
     }
     return state;
-}
-
-std::shared_ptr<const StateReader::UsedParts> StateReader::find_parts(size_t segment) const
-{
-    const std::lock_guard<std::mutex> lock(mutex_);
-    const auto found = parts_.find(segment);
-    return found == parts_.end() ? nullptr : found->second;
-}
-
-void StateReader::keep_parts(size_t segment, UsedParts parts) const
-{
-    const std::lock_guard<std::mutex> lock(mutex_);
-    if (kept_parts_ + parts.size() > most_kept_parts || parts_.count(segment))
-        return;
-    kept_parts_ += parts.size();
-    parts_.emplace(segment, std::make_shared<const UsedParts>(std::move(parts)));
 }
 
 RegisterState StateReader::registers(uint64_t event) const
@@ -613,6 +557,6 @@ MemoryState StateReader::memory(uint64_t event, Moment moment, uint64_t address,
     const rxt::Config &config = store_.recording().config();
     if (!config.has(Capability::reads) && !config.has(Capability::writes))
         throw UnavailableError("the recording has no memory accesses");
-    return Search(*this, event, moment, address, size, progress).run();
+    return Search(store_, event, moment, address, size, progress).run();
 }
 } // namespace chernobog::trace

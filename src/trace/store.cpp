@@ -7,6 +7,12 @@
 
 namespace chernobog::trace
 {
+namespace
+{
+// Most memory for lists of used bytes that are kept.
+constexpr size_t most_used_bytes = size_t(64) << 20;
+} // namespace
+
 // The runs of instructions between switches, windows and gaps.
 Spans find_spans(const rxt::Chunk &chunk)
 {
@@ -231,6 +237,31 @@ rxt::Chunk Store::chunk(size_t segment) const
     if (!forms.empty() && forms.back() >= lanes_[place.lane].forms.size())
         fail_invalid("form that is not defined");
     return chunk;
+}
+
+std::shared_ptr<const rxt::UsedBytes> Store::used_bytes(uint32_t lane, size_t group) const
+{
+    // Others wait, because they usually want the same.
+    const std::lock_guard<std::mutex> lock(used_mutex_);
+    const auto found = std::find_if(used_.begin(), used_.end(), [&](const UsedEntry &entry)
+                                    { return entry.lane == lane && entry.group == group; });
+    if (found != used_.end())
+    {
+        used_.splice(used_.begin(), used_, found);
+        return found->bytes;
+    }
+    const rxt::Lane &place = recording_.lanes()[lane];
+    auto bytes = std::make_shared<const rxt::UsedBytes>(
+        recording_.used_bytes(place, group, lanes_[lane].index[group]));
+    used_.push_front({lane, group, bytes});
+    size_t weight = 0;
+    for (auto entry = used_.begin(); entry != used_.end();)
+    {
+        weight += entry->bytes->weight();
+        entry = weight > most_used_bytes && entry != used_.begin() ? used_.erase(entry)
+                                                                   : std::next(entry);
+    }
+    return bytes;
 }
 
 std::shared_ptr<const Section> Store::read_section(size_t segment) const

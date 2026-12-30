@@ -114,6 +114,9 @@ class Recording
     // The indexes of a lane. Chunks that an interrupted recorder has not
     // indexed are read instead.
     std::vector<Index> index(const Lane &lane) const;
+    // The bytes that the chunks of an index of the lane have used. `group` is
+    // its number.
+    UsedBytes used_bytes(const Lane &lane, size_t group, const Index &index) const;
 
     // Checks every digest and restores every instruction. `progress` gets the
     // number of restored instructions and returns whether to go on. Returns

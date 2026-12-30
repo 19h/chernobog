@@ -118,6 +118,9 @@ class Store
     // A walk over many segments sets `keep` to false. It then leaves those in
     // the cache that others are using.
     std::shared_ptr<const Section> section(size_t segment, bool keep = true) const;
+    // What the chunks of an index of a lane have used, see `LaneData::index`.
+    // They are read when they are needed for the first time.
+    std::shared_ptr<const rxt::UsedBytes> used_bytes(uint32_t lane, size_t group) const;
     // An event that exists.
     Execution execution(uint64_t event) const;
     Execution execution(size_t segment, const Section &section, uint32_t position) const;
@@ -139,6 +142,12 @@ class Store
         size_t bytes = 0;
         std::list<size_t>::iterator use;
     };
+    struct UsedEntry
+    {
+        uint32_t lane = 0;
+        size_t group = 0;
+        std::shared_ptr<const rxt::UsedBytes> bytes;
+    };
 
     void number_events();
     std::shared_ptr<const Section> read_section(size_t segment) const;
@@ -153,6 +162,9 @@ class Store
     mutable std::unordered_map<size_t, Entry> cache_;
     mutable std::list<size_t> uses_;
     mutable size_t cached_bytes_ = 0;
+    mutable std::mutex used_mutex_;
+    // The one that was used last comes first.
+    mutable std::list<UsedEntry> used_;
     mutable std::mutex history_mutex_;
     mutable std::shared_ptr<const History> history_;
     std::shared_ptr<const StateReader> states_;

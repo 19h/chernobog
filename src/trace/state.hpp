@@ -1,7 +1,6 @@
 #pragma once
 #include "effects.hpp"
 #include "history.hpp"
-#include <unordered_map>
 
 // Registers and memory at a point of the execution. They are restored from what
 // the instructions around it did, so everything can be unknown.
@@ -98,18 +97,6 @@ class StateReader
   private:
     class Search;
 
-    // The parts of memory pages that a chunk uses: the number of the page, and
-    // one bit for each of its `parts_per_page` parts.
-    using UsedParts = std::vector<std::pair<uint64_t, uint64_t>>;
-
-    std::shared_ptr<const UsedParts> find_parts(size_t segment) const;
-    void keep_parts(size_t segment, UsedParts parts) const;
-
     const Store &store_;
-    // They make it unnecessary to restore a chunk again that has nothing to
-    // tell. By segment.
-    mutable std::mutex mutex_;
-    mutable std::unordered_map<size_t, std::shared_ptr<const UsedParts>> parts_;
-    mutable size_t kept_parts_ = 0;
 };
 } // namespace chernobog::trace

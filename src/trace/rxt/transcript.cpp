@@ -66,8 +66,9 @@ class Transcript
             form(entry);
         for (size_t number = 0; number < lane.chunks.size(); ++number)
             chunk(recording.chunk(lane, number), forms, recording.config().architecture);
-        for (const Index &entry : recording.index(lane))
-            index(entry);
+        const std::vector<Index> groups = recording.index(lane);
+        for (size_t group = 0; group < groups.size(); ++group)
+            index(groups[group], recording.used_bytes(lane, group, groups[group]));
         tag('Z');
         number(lane.end.has_value());
         if (lane.end)
@@ -242,7 +243,7 @@ class Transcript
         }
     }
 
-    void index(const Index &index)
+    void index(const Index &index, const UsedBytes &used)
     {
         tag('X');
         number(index.first);
@@ -262,11 +263,24 @@ class Transcript
             set(entry.chunks);
         }
         number(index.pages.size());
-        for (const Index::PageEntry &entry : index.pages)
+        for (size_t page = 0; page < index.pages.size(); ++page)
         {
+            const Index::PageEntry &entry = index.pages[page];
             number(entry.number);
             set(entry.reads);
             set(entry.changes);
+            const ChunkSet chunks = entry.reads | entry.changes;
+            for (std::optional<size_t> chunk = chunks.next(0); chunk;
+                 chunk = chunks.next(*chunk + 1))
+            {
+                const SpanLists::List spans = used.get(page, *chunk);
+                number(spans.size());
+                for (const ByteSpan &span : spans)
+                {
+                    number(span.begin);
+                    number(span.end);
+                }
+            }
         }
         number(index.contexts.size());
         for (const Index::ContextEntry &entry : index.contexts)
