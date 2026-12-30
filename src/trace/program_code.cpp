@@ -3,6 +3,14 @@
 
 namespace chernobog::trace
 {
+CodeMatch compare_code(const rxt::Form &form, const DatabaseCode &code)
+{
+    const auto end = std::find(code.is_known.begin(), code.is_known.end(), false);
+    const ptrdiff_t known = end - code.is_known.begin();
+    return compare_code(form.bytes, {code.bytes.begin(), code.bytes.begin() + known},
+                        code.is_fixed);
+}
+
 CodeMatch CodeComparer::compare(uint64_t address, const rxt::Form &form)
 {
     read(address, form.bytes.size());

@@ -15,12 +15,6 @@ constexpr const char *not_clear = "it is not clear how execution came to the end
 
 bool is_call(rxt::Flow flow) { return flow == rxt::Flow::call || flow == rxt::Flow::indirect_call; }
 
-// Whether the instruction had all its effects.
-bool is_completed(const Execution &execution)
-{
-    return !execution.outcome || *execution.outcome == rxt::Outcome::emulated;
-}
-
 // The chunks of the lane in which a context runs.
 class Walk
 {
@@ -181,16 +175,32 @@ std::optional<uint64_t> find_last_break(const Store &store, const Execution &exe
     return std::nullopt;
 }
 
-// How execution came to an instruction.
-enum class Arrival : uint8_t
+} // namespace
+
+bool is_completed(const Execution &execution)
 {
-    // Because something returned to it.
-    returned,
-    other,
-    // What the context did before it is not recorded.
-    unseen,
-    unclear
-};
+    return !execution.outcome || *execution.outcome == rxt::Outcome::emulated;
+}
+
+Arrival arrival_after(rxt::Flow flow)
+{
+    switch (flow)
+    {
+    case rxt::Flow::ret:
+    // The emulator can carry out a whole function at its first instruction, or
+    // instead of it.
+    case rxt::Flow::system:
+    case rxt::Flow::call:
+    case rxt::Flow::indirect_call:
+        return Arrival::returned;
+    case rxt::Flow::sequential:
+    case rxt::Flow::jump:
+    case rxt::Flow::conditional_jump:
+        return Arrival::other;
+    default:
+        return Arrival::unclear;
+    }
+}
 
 Arrival find_arrival(const Store &store, const Execution &execution)
 {
@@ -211,24 +221,11 @@ Arrival find_arrival(const Store &store, const Execution &execution)
         // Its effects were undone, and it runs again.
         return previous.form->address == execution.form->address ? Arrival::other
                                                                  : Arrival::unclear;
-    switch (previous.form->flow)
-    {
-    case rxt::Flow::ret:
-    // The emulator can carry out a whole function at its first instruction, or
-    // instead of it.
-    case rxt::Flow::system:
-    case rxt::Flow::call:
-    case rxt::Flow::indirect_call:
-        return Arrival::returned;
-    case rxt::Flow::sequential:
-    case rxt::Flow::jump:
-    case rxt::Flow::conditional_jump:
-        return Arrival::other;
-    default:
-        return Arrival::unclear;
-    }
+    return arrival_after(previous.form->flow);
 }
 
+namespace
+{
 // Calls of a place and what comes behind them, seen by one context.
 class CallSite
 {

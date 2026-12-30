@@ -13,6 +13,8 @@ struct DatabaseCode
     // Whether the loader changes it, as for `compare_code`.
     std::vector<bool> is_fixed;
 };
+// Compares an instruction with the code from its address on.
+CodeMatch compare_code(const rxt::Form &form, const DatabaseCode &code);
 
 // A function of a database.
 struct DatabaseFunction

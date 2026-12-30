@@ -23,6 +23,7 @@ Commands:
   events               Executed instructions in their order
   registers            Registers before and after an event
   memory               Contents of memory at an event
+  values               Values that a register or an access had at an instruction
   export [-o OUT]      All of them, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
@@ -35,7 +36,7 @@ Commands:
                        cache, so that they start faster
   cache                List what is in the cache, or remove it
 
-Options for events, export and coverage:
+Options for events, export, coverage and values:
   --address A[:B]      Only instructions at A, or from A up to but not
                        including B
   --changes REGISTER   Only instructions that change this register
@@ -64,9 +65,12 @@ Options for events, export and coverage:
   --window N           Only this recording window
   --events A:B         Only events from A up to but not including B. One of them
                        can be left out.
-  --from N             Start at this event, or at this address for coverage
-  --before N           The last events before this one (events)
-  --limit N            Print at most N rows (events: 100, coverage: all)
+  --from N             Start at this event, at this address for coverage, or at
+                       this position in the list of values, counted from 0
+  --before N           The last events before this one (events, and values with
+                       --history)
+  --limit N            Print at most N rows (events and values: 100, coverage:
+                       all), or the values of at most N events
   --count              Print only the number of events (events)
   --return-of N        The event with which execution went on after the call at
                        event N had returned (events). No filter fits this one
@@ -99,6 +103,28 @@ machine, the recording may also not tell where the page is (no-page), or somethi
 else than memory answers there (device). Bytes are not `certain` when something
 that the recording does not have can have changed them in the meantime. One
 question can be about at most 65536 bytes.
+
+Options for values:
+  --address A          The instruction. It must be given.
+  --of PLACE           What has the values. It must be given. The values of several
+                       places are counted together. PLACE is one of these:
+                         eax             a register, or a part of one, when the
+                                         instruction starts
+                         eax:after       when it has completed
+                         eax:returned    when a call has just returned to it
+                         read, write     the only read or write of memory
+                         read:1          the second one; they count from 0
+                         read-address, write-address, read-address:1
+                                         where that is
+                         read[rbp-8,4]   the memory at an address, with its size,
+                         write[rbp-8,4]  as far as the instruction uses it
+                         next            the address of the next instruction
+  --history            The values one after the other instead of how often each
+                       occurred
+Numbers above the rows tell how many executions had a known value. The value can
+also be unknown, because the recording does not have it or because several ones
+could be meant, or absent, because the instruction did nothing of this kind.
+`lowest` and `highest` are those of unsigned numbers.
 
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
@@ -166,9 +192,9 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 }
 
 // By `Command`.
-constexpr const char *command_names[] = {"inspect", "stats",   "verify",   "events",   "registers",
-                                         "memory",  "export",  "coverage", "contexts", "spaces",
-                                         "modules", "windows", "import",   "index",    "cache"};
+constexpr const char *command_names[] = {
+    "inspect",  "stats",    "verify", "events",  "registers", "memory", "values", "export",
+    "coverage", "contexts", "spaces", "modules", "windows",   "import", "index",  "cache"};
 // Bytes of memory when only the first address is named.
 constexpr uint64_t default_memory = 16;
 
@@ -207,8 +233,8 @@ AddressRange parse_memory(const std::string &text, const std::string &option)
 }
 
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
-constexpr unsigned selecting =
-    only(Command::events) | only(Command::exports) | only(Command::coverage);
+constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
+                               only(Command::coverage) | only(Command::values);
 constexpr unsigned everywhere = ~0u;
 constexpr unsigned caching = everywhere & ~only(Command::import);
 constexpr unsigned reading = caching & ~only(Command::index) & ~only(Command::cache);
@@ -283,10 +309,14 @@ const Option options[] = {
     {"--from", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.from = parse_number(value, option); }},
-    {"--before", only(Command::events),
+    {"--of", only(Command::values),
+     [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.places.push_back(value); }},
+    {"--history", only(Command::values), nullptr, &Arguments::history},
+    {"--before", only(Command::events) | only(Command::values),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.before = parse_number(value, option); }},
-    {"--limit", only(Command::events) | only(Command::coverage),
+    {"--limit", only(Command::events) | only(Command::coverage) | only(Command::values),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
     {"--count", only(Command::events), nullptr, &Arguments::count},
@@ -350,6 +380,16 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         throw UsageError(std::string(command_names[size_t(command)]) + " needs --event");
     if (command == Command::memory && arguments.memory.size() != 1)
         throw UsageError("memory needs one --address or --physical-address");
+    if (command == Command::values)
+    {
+        const std::vector<AddressRange> &addresses = arguments.filter.addresses;
+        if (addresses.size() != 1 || addresses.front().first != addresses.front().last)
+            throw UsageError("values needs the --address of one instruction");
+        if (arguments.places.empty())
+            throw UsageError("values needs --of, which tells what has the values");
+        if (arguments.before && !arguments.history)
+            throw UsageError("--before needs --history");
+    }
     if (arguments.before && (arguments.count || arguments.from))
         throw UsageError("--before does not fit --from and --count");
     const int removals =
@@ -365,7 +405,7 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
                           (command == Command::cache && !removals) || command == Command::exports ||
                           command == Command::coverage || command == Command::contexts ||
                           command == Command::spaces || command == Command::modules ||
-                          command == Command::windows || is_state;
+                          command == Command::windows || command == Command::values || is_state;
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");
 }

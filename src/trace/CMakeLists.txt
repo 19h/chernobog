@@ -115,6 +115,7 @@ add_library(
     program_code.cpp
     progress.cpp
     query.cpp
+    register_part.cpp
     report.cpp
     report_parts.cpp
     request_parts.cpp
@@ -129,6 +130,10 @@ add_library(
     summary.cpp
     translations.cpp
     value.cpp
+    value_place.cpp
+    value_report.cpp
+    value_request.cpp
+    values.cpp
     workspace.cpp
     import/importer.cpp
     import/machine_text.cpp
@@ -196,6 +201,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_machine_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_machine COMMAND chernobog_trace_machine_tests
                                                   "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_value_tests "${_trace_root}/tests/trace_value_tests.cpp")
+    target_link_libraries(chernobog_trace_value_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_value COMMAND chernobog_trace_value_tests
+                                                "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_flow_tests "${_trace_root}/tests/trace_flow_tests.cpp")
     target_link_libraries(chernobog_trace_flow_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_flow COMMAND chernobog_trace_flow_tests

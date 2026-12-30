@@ -19,6 +19,22 @@ std::optional<Continuation> find_continuation(const Store &store, const Executio
 // Whether an instruction can go on elsewhere than behind itself. Those that
 // call the system are not included.
 bool is_transfer(rxt::Flow flow);
+// Whether the instruction had all its effects.
+bool is_completed(const Execution &execution);
+
+// How a context came to an instruction.
+enum class Arrival : uint8_t
+{
+    // Because something returned to it.
+    returned,
+    other,
+    // What the context did before it is not recorded.
+    unseen,
+    unclear
+};
+Arrival find_arrival(const Store &store, const Execution &execution);
+// The same when an instruction with this flow was completed directly before it.
+Arrival arrival_after(rxt::Flow flow);
 
 // The other end of a call.
 struct CallEnd

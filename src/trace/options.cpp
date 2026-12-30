@@ -1,5 +1,6 @@
 #include "options.hpp"
 #include "json.hpp"
+#include "register_part.hpp"
 #include <algorithm>
 
 namespace chernobog::trace
@@ -59,20 +60,17 @@ void add_type(const std::string &name, Filter &filter)
     refuse_name(name, event_types());
 }
 
-// Position in `rxt::Architecture::registers`.
-size_t find_register(const Store &store, const std::string &name)
+// Adds the registers that have the one with this name.
+void add_register(const Store &store, const std::string &name, Filter &filter)
 {
-    const std::vector<rxt::Register> &registers = store.recording().config().architecture.registers;
-    std::vector<std::string> names;
-    for (const rxt::Register &entry : registers)
+    const rxt::Architecture &architecture = store.recording().config().architecture;
+    const RegisterPart part = find_register(architecture, name);
+    for (size_t number = 0; number < architecture.registers.size(); ++number)
     {
-        if (entry.name == name)
-            return size_t(&entry - registers.data());
-        names.push_back(entry.name);
+        const rxt::Register &entry = architecture.registers[number];
+        if (entry.cell < part.end_cell() && part.cell < entry.cell + entry.cells())
+            filter.registers.push_back(number);
     }
-    if (names.empty())
-        names.push_back("the registers, of which there are none");
-    refuse_name(name, names);
 }
 
 // The address spaces of a process. It gets another one for each program that it
@@ -369,7 +367,7 @@ void complete_filter(const Store &store, const FilterNames &names, Filter &filte
 {
     check_filter(store, filter, progress);
     for (const std::string &name : names.registers)
-        filter.registers.push_back(find_register(store, name));
+        add_register(store, name, filter);
     for (const std::string &name : names.types)
         add_type(name, filter);
     if (names.processes.empty())

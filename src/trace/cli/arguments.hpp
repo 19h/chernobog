@@ -20,6 +20,7 @@ enum class Command : uint8_t
     events,
     registers,
     memory,
+    values,
     exports,
     coverage,
     contexts,
@@ -48,7 +49,8 @@ struct Arguments
     Filter filter;
     // They belong to the filter.
     FilterNames names;
-    // Number of an event, or an address for coverage.
+    // Number of an event, an address for coverage, or a position in the list of
+    // different values.
     uint64_t from = 0;
     // Print the last events before this one.
     std::optional<uint64_t> before;
@@ -62,6 +64,10 @@ struct Arguments
     // addresses.
     std::vector<AddressRange> memory;
     bool is_physical = false;
+    // What has the wanted values at the address of the filter, and whether they
+    // are printed one after the other.
+    std::vector<std::string> places;
+    bool history = false;
     // Print only the number of events.
     bool count = false;
     bool ranges = false;

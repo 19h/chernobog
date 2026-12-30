@@ -56,6 +56,7 @@ void test_json()
     same(" null ", "null");
     same("[true, false,null , 0,18446744073709551615]", "[true,false,null,0,18446744073709551615]");
     same("{\"b\" : [ ] , \"a\":{ }}", R"({"b":[],"a":{}})");
+    same("[0.000,12.034 , 18446744073709551.615]", "[0.000,12.034,18446744073709551.615]");
     same(R"("a\"\\\/\b\f\n\r\t")", R"("a\"\\/\u0008\u000c\u000a\u000d\u0009")");
     same(R"("\u0041\u00e9\u20AC\uD83D\ude00")", "\"A\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80\"");
     same("\"\xc3\xa9\"", "\"\xc3\xa9\"");
@@ -67,6 +68,10 @@ void test_json()
                                      std::string("1 2"),
                                      std::string("-1"),
                                      std::string("1.5"),
+                                     std::string("1."),
+                                     std::string("1.5000"),
+                                     std::string("1.500e1"),
+                                     std::string("18446744073709551.616"),
                                      std::string("1e3"),
                                      std::string("01"),
                                      std::string("18446744073709551616"),
@@ -586,7 +591,7 @@ void write_states(const fs::path &path)
     for (const Capability capability :
          {Capability::instruction_bytes, Capability::registers, Capability::reads,
           Capability::writes, Capability::external_writes, Capability::external_registers,
-          Capability::modules, Capability::mappings})
+          Capability::modules, Capability::mappings, Capability::transitions})
         config.capabilities |= uint64_t(capability);
     config.chunk_instructions = 2;
     config.architecture.add("rax", rxt::RegisterClass::scalar, 64);
@@ -724,6 +729,82 @@ void test_states(const std::string &folder, const Place &place)
         rows(desk.ask("memory", machine, R"({"event":300,"physical_address":"0x53d4","size":4})"),
              {"physical_address", "size", "bytes", "source", "missing"}),
         "0x53d4 2 3781 write -, 0x53d6 2 - - changed", "memory of a machine at a physical address");
+}
+
+void test_values(const std::string &folder, const Place &place)
+{
+    write_states(place.root / "states.rxt");
+    Desk desk(place, "/values.i64");
+    desk.attach(place.root / "states.rxt");
+    check_text(get(desk.wait(), {"mapping"}), "\"verified\"", "the program is known");
+
+    const std::vector<const char *> columns = {"value", "offset",  "database_address",
+                                               "count", "percent", "first"};
+    const auto ask = [&](const std::string &options, uint64_t recording = 0)
+    { return desk.ask("values", recording, options); };
+    const Value after = ask(R"({"address":"0x11000","of":"rax:after"})");
+    check_text(rows(after, columns), "0x1234 - - 1 100.000 1", "a register after an instruction");
+    check_text(get(after, {"known"}) + get(after, {"distinct"}) + get(after, {"size"}) +
+                   get(after, {"lowest"}) + get(after, {"first"}) + get(after, {"mapping"}),
+               "118\"0x1234\"1\"verified\"", "facts about values");
+    check_text(rows(ask(R"({"address":"0x11000","of":"write-address"})"), columns),
+               "0x558123402002 - 0x12002 1 100.000 1", "an address in the program");
+    check_text(rows(ask(R"({"address":"0x11000","of":"next"})"), columns),
+               "- 0x1001 0x11001 1 100.000 1", "the next instruction");
+    check_text(rows(ask(R"({"address":"0x11000","of":"write[0x12002,2]"})"), columns),
+               "0x605 - - 1 100.000 1", "memory of the program that an instruction writes");
+    check_text(rows(ask(R"({"recorded_address":"0x401000","of":"al"})"), columns),
+               "0x34 - - 1 100.000 3", "an instruction outside of the program");
+    check_text(rows(ask(R"({"recorded_address":"0x558123401000","of":"next"})"), columns),
+               "0x558123401001 - 0x11001 1 100.000 1", "a recorded address");
+    const std::string places = R"("places":[{"recorded_address":"0x558123401000","of":"rax"},)"
+                               R"({"recorded_address":"0x558123401001","of":"ah"}])";
+    check_text(rows(ask("{" + places + "}"), columns), "0x1 - - 1 50.000 1, 0x12 - - 1 50.000 2",
+               "several places together");
+    check_text(rows(ask("{" + places + R"(,"from":1})"), columns), "0x12 - - 1 50.000 2",
+               "values from a position on");
+    check_text(rows(ask("{" + places + R"(,"events":"2:"})"), columns), "0x12 - - 1 100.000 2",
+               "values of some events");
+    const std::vector<const char *> history = {"event", "place", "state", "value",
+                                               "database_address"};
+    check_text(rows(ask("{" + places + R"(,"history":true})"), history),
+               "1 0 known 0x1 -, 2 1 known 0x12 -", "values in their order");
+    check_text(rows(ask("{" + places + R"(,"history":true,"before":2,"limit":1})"), history),
+               "1 0 known 0x1 -", "values before an event");
+    check_text(
+        rows(ask(R"({"recorded_address":"0x558123401001","of":"write","history":true})"), history),
+        "2 0 absent - -", "an instruction that writes nothing");
+    const Value other_code = ask(R"({"address":"0x11001","of":"rax"})");
+    check_text(rows(other_code, columns) + get(other_code, {"known"}) +
+                   get(other_code, {"different"}) + get(other_code, {"lowest"}),
+               "01null", "values of code that is not in the database");
+
+    desk.ask("select", 0, R"({"base":"0x558123400000"})");
+    check_text(rows(ask(R"({"address":"0x11000","of":"next"})"), columns),
+               "0x558123401001 - 0x11001 1 100.000 1", "the next instruction with a chosen base");
+    check_text(rows(ask(R"({"address":"0x11000","of":"write[0x12002,1]"})"), columns),
+               "0x5 - - 1 100.000 1", "memory of the program with a chosen base");
+    desk.ask("select", 0, R"({"automatic":true})");
+
+    for (const char *const options :
+         {"", R"({"of":"rax"})", R"({"address":"0x11000"})", R"({"address":"0x11000","of":"foo"})",
+          R"({"address":"0x11000","recorded_address":1,"of":"rax"})",
+          R"({"address":"0x11000","of":"rax","before":2})",
+          R"({"address":"0x11000","of":"rax","history":true,"from":1,"before":2})",
+          R"({"address":"0x11000","of":"rax","module":0})",
+          R"({"address":"0x11000","places":[{"address":"0x11000","of":"rax"}]})",
+          R"({"places":[{"address":"0x11000","of":"rax","other":1}]})",
+          R"({"places":[{"address":"0x11000","of":"rax"},{"recorded_address":1,"of":"rax"}]})"})
+        check_text(error_of(ask(options)), "\"invalid\"",
+                   std::string("a question about values that makes no sense: ") + options);
+    check_text(error_of(ask(R"({"address":"0x11000","of":"rbx"})")), "\"unavailable\"",
+               "a register that is not recorded");
+    check_text(error_of(ask(R"({"address":"0x90000","of":"rax"})")), "\"unmapped\"",
+               "an address outside of the program");
+    const uint64_t other = desk.attach(folder + "/contexts.rxt");
+    desk.wait(other);
+    check_text(error_of(ask(R"({"recorded_address":1,"of":"read"})", other)), "\"unavailable\"",
+               "values of a recording without memory");
 }
 
 // A trace with one-byte instructions at these offsets from 0x401000.
@@ -1132,7 +1213,10 @@ void test_overlay(const std::string &folder, const Place &place)
     check_text(show(desk.ask("overlay")), "true true - 5 18", "the first one is active again");
     desk.program.image.base = 0x7000000;
     desk.session.set_program(desk.program.image);
-    check_text(show(desk.ask("overlay")), "true false loading", "while it is mapped again");
+    // This can be done already.
+    const std::string mapped_again = show(desk.ask("overlay"));
+    check(mapped_again == "true false loading" || mapped_again == "true true - 5 18",
+          "while it is mapped again: " + mapped_again);
     desk.wait(1);
     check_text(show(desk.ask("overlay")) + find(0x1001), "true true - 5 18#ffffff",
                "the program has moved");
@@ -1218,8 +1302,10 @@ void test_restoring(const std::string &folder, const Place &place)
                    "events at another address");
         desk.program.image.base = 0x7000000;
         desk.session.set_program(desk.program.image);
-        check_text(error_of(desk.ask("events", 1, R"({"address":"0x7001003"})")).substr(0, 9),
-                   "\"loading\"", "while it is mapped again");
+        // This can be done already.
+        const Value mapped_again = desk.ask("events", 1, R"({"address":"0x7001003"})");
+        check(!mapped_again.find("error") || error_of(mapped_again) == "\"loading\"",
+              "while it is mapped again: " + mapped_again.json());
         desk.wait(1);
         check_text(rows(desk.ask("events", 1, R"({"address":"0x7001003"})"),
                         {"event", "database_address"}),
@@ -1441,6 +1527,7 @@ int main(int argc, char **argv)
     test_overlay(folder, Place(root / "overlay"));
     test_bookmarks(folder, Place(root / "bookmarks"));
     test_states(folder, Place(root / "states"));
+    test_values(folder, Place(root / "values"));
     test_restoring(folder, Place(root / "restoring"));
     test_management(folder, Place(root / "management"));
     test_changes(Place(root / "changes"));

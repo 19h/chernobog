@@ -1,5 +1,4 @@
 #include "state_request.hpp"
-#include "state_report.hpp"
 #include <stdexcept>
 
 namespace chernobog::trace
@@ -17,13 +16,6 @@ uint64_t read_event(Options &options)
     return *event;
 }
 
-Value finish_state(Value start, StateReport report)
-{
-    for (const auto &fact : *report.facts.members())
-        start.set(fact.first, fact.second);
-    return finish_answer(std::move(start), std::move(report.table));
-}
-
 // The recorded address of the program in the database at an event.
 uint64_t find_recorded(const LoadedRecording &recording, const Execution &execution,
                        const Setting &setting, uint64_t address)
@@ -37,6 +29,13 @@ uint64_t find_recorded(const LoadedRecording &recording, const Execution &execut
 }
 } // namespace
 
+Value finish_answer(Value start, StateReport report)
+{
+    for (const auto &fact : *report.facts.members())
+        start.set(fact.first, fact.second);
+    return finish_answer(std::move(start), std::move(report.table));
+}
+
 Value ask_registers(const Context &context, Options &options)
 {
     const Attachment &attachment = find_loaded(context);
@@ -46,7 +45,7 @@ Value ask_registers(const Context &context, Options &options)
     Value start = start_answer(attachment);
     StateReport report;
     context.run([&](Progress *) { report = describe_registers(loaded->store(), event); });
-    return finish_state(std::move(start), std::move(report));
+    return finish_answer(std::move(start), std::move(report));
 }
 
 Value ask_memory(const Context &context, Options &options)
@@ -90,6 +89,6 @@ Value ask_memory(const Context &context, Options &options)
                 row.set("database_address", place ? Value::address(*place) : Value());
             }
         });
-    return finish_state(std::move(start), std::move(report));
+    return finish_answer(std::move(start), std::move(report));
 }
 } // namespace chernobog::trace

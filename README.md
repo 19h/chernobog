@@ -206,7 +206,7 @@ Applied after microcode optimization for additional cleanup:
 - **String Decryption** - Decrypts strings visible only at Ctree maturity
 
 ### Scripting
-- **IDC Orchestration** - 104 `chernobog_*` functions registered in IDA's IDC
+- **IDC Orchestration** - 105 `chernobog_*` functions registered in IDA's IDC
   interpreter cover the whole plugin: introspection, runtime options,
   analysis-only detection, per-function and database-wide deobfuscation,
   pseudocode extraction, the native pre-lifting passes, bounded rax
@@ -463,6 +463,8 @@ chernobog-trace events run.rxt --return-of 1200      # where the call at event 1
 chernobog-trace registers run.rxt --event 1200       # registers before and after it
 chernobog-trace memory run.rxt --event 1200 --address 0x7ff0:0x8000
                                                      # what this memory had before it
+chernobog-trace values run.rxt --address 0x401200 --of eax
+                                                     # what EAX had there, and how often
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
 chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
 chernobog-trace coverage run.rxt --first             # with the first event of each
@@ -505,7 +507,8 @@ The filters by registers and memory (`--changes`, `--reads`, `--writes`,
 with their own exit status instead of finding nothing. The same holds for a
 `--type` that the recording does not tell, for `--module` and `--space` when it does
 not have modules or address spaces, and for `--process` when it does not have the
-processes of an emulated operating system.
+processes of an emulated operating system. Registers can have any of their usual
+names. That of a part, such as `eax`, stands for the whole register here.
 
 `flow` is the type of an instruction. For a branch, `target` is where it really
 went, and `taken` tells whether a conditional one jumped. `before` and `after`
@@ -650,6 +653,7 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. `functions`: the [functions of the database](#coverage-of-functions) instead of addresses, with `unobserved` also those that did not run. Several recordings can be [put together](#coverage-of-several-recordings) |
 | `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event) |
 | `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"` |
+| `chernobog_trace_values(recording, options)` | `address` or `recorded_address` of an instruction, and `of`: what has the [values](#observed-values); or `places`, a list of such pairs. Filters. `from`, `limit`; or `history` with `from` or `before`, and `limit` |
 | `chernobog_trace_overlay(recording, options)` | Shows coverage as [colors in the windows](#show-coverage-in-the-windows-of-ida) of this database. `coverage`: an object with the options of `chernobog_trace_coverage` for the choice of recordings and executions. `colors`, `palette`, `opacity`, `unobserved`, `views`, `background`; `off` |
 | `chernobog_trace_bookmarks(recording, options)` | `set`: an event or a list, with `name`, `note`, `color` (`"#80c0ff"`) and `group`; `remove`: events; `remove_group`. `export` adds an object that `import` takes for the same recording, also on another computer. An event that has another bookmark already keeps it, unless there is `replace` |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
@@ -720,6 +724,43 @@ recording has everything that changes memory. That is not so for memory that oth
 processes share, for recordings without `external-writes` among the contents that
 `inspect` lists, and for traces that were imported. For registers, `certain` is
 about all of them. Memory is that of the address space in which the instruction ran.
+
+#### Observed values
+
+`chernobog-trace values` and `chernobog_trace_values()` tell which values something
+had whenever an instruction ran, and how often each of them occurred:
+
+```python
+trace("values", 0, address=here(), of="eax")["rows"]        # value, count, percent, first
+trace("values", 0, address=here(), of="next")               # where a jump or call went
+trace("values", 0, address=here(), of="read[rbp-8,4]", history=True)  # event by event
+trace("values", 0, places=[{"address": 0x401200, "of": "rdi"},
+                           {"address": 0x401380, "of": "rdi"}])       # counted together
+```
+
+| `of` | What has the value |
+|---|---|
+| `eax` | A register, or a part of one, when the instruction starts |
+| `eax:after` | The same when the instruction has completed |
+| `eax:returned` | The same when a call has just returned to the instruction, so that this is a result of the call in front of it |
+| `read`, `write` | The only read or write of the instruction. `read:1` is the second one; they count from 0. |
+| `read-address`, `write-address` | Where this memory is, also with a number |
+| `read[rbp-8,4]`, `write[0x404040,4]` | Memory with this address and size, as far as the instruction uses it. The register has the value that the instruction finds. An address without a register is one of the database, like `address`. |
+| `next` | The address of the next instruction of the thread or CPU |
+
+Not every execution has a known value, so the answer counts four cases. `known`
+values are in the rows, and percentages are shares of them. `unknown` ones existed,
+but the recording does not have them, or the instruction has several such accesses
+and nothing tells which one is meant. In `absent` cases the instruction did nothing
+of the kind, for example because it faulted. `different` counts executions of other
+code than the database has at the address; their values are not used.
+
+`lowest` and `highest` compare the values as unsigned numbers, `lowest_signed` and
+`highest_signed` as signed ones of `size` bytes. `distinct` is missing when there
+are more than 65536 different values. They are not listed then, but everything else
+is still right. `database_address` is the address in the database when the value is
+one of the program. In the image of the program, targets of `next` are an `offset`
+from its first byte, so that they are the same wherever it was loaded.
 
 #### Coverage of several recordings
 
@@ -1157,6 +1198,7 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_coverage(recording, options)` | Executed addresses or functions with counts |
 | `chernobog_trace_registers(recording, options)` | Registers before and after an event |
 | `chernobog_trace_memory(recording, options)` | Contents of memory at an event, and what tells them |
+| `chernobog_trace_values(recording, options)` | Values that registers, accesses and targets had at instructions, and how often |
 | `chernobog_trace_overlay(recording, options)` | Show coverage as colors in the windows of the database |
 | `chernobog_trace_known()` | Recordings that this or other databases have used |
 | `chernobog_trace_bookmarks(recording, options)` | Marked events of a recording, with names, notes, colors and groups |

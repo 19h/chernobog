@@ -686,6 +686,78 @@ expect(
     --address
     1)
 
+# Values
+set(values values "${FIXTURES}/checkpoints.rxt" --address 0x104 --of)
+expect(
+    0
+    "known: 51
+unknown: 1
+absent: 0
+different: 0
+distinct: 6
+size: 8
+lowest: 0x100
+highest: 0x114
+lowest_signed: 0x100
+highest_signed: 0x114
+first: 2
+last: 292
+value  count  percent  first
+0x114  11     21.568   5
+0x100  9      17.647   3
+"
+    ${values}
+    next
+    --limit
+    2)
+expect(
+    0
+    "value,offset,count,percent,first\n0x110,,6,11.764,24\n"
+    ${values}
+    next
+    --from
+    5
+    --format
+    csv)
+expect(
+    0
+    "event,place,state,value,offset\n2,0,known,0x0,\n2,1,absent,,\n"
+    ${values}
+    x1
+    --of
+    write:1
+    --history
+    --limit
+    1
+    --format
+    csv)
+expect(
+    0
+    "~\"rows\":.{\"event\":3,\"place\":0,\"state\":\"known\",\"value\":\"0x0\",\"offset\":null}.,\"next\":3}"
+    ${values}
+    ra
+    --history
+    --before
+    5
+    --limit
+    1
+    --format
+    json)
+expect(
+    4
+    "~which instructions follow each other"
+    values
+    "${FIXTURES}/x86_64.rxt"
+    --address
+    0x4010c3
+    --of
+    next)
+expect(2 "~\"x1:x\" is neither" ${values} x1:x)
+expect(2 "~--before needs --history" ${values} x1 --before 5)
+expect(2 "~values needs --of" values "${FIXTURES}/checkpoints.rxt" --address 0x104)
+expect(2 "~the --address of one instruction" values "${FIXTURES}/checkpoints.rxt" --of x1)
+expect(2 "~--history does not fit events" events "${FIXTURES}/checkpoints.rxt" --history)
+
 # Statistics
 string(
     CONCAT
@@ -852,6 +924,9 @@ expect(
     2)
 expect(2 "~--limit does not fit export" export "${WORK}/user.txt" --limit 1)
 expect(2 "~--count has no value" events "${WORK}/user.txt" --count=1)
-expect(2 "~\"eax\" is not one of rax, " events "${WORK}/machine.txt" --changes eax)
+expect(2 "~there is no register \"foo\"" events "${WORK}/machine.txt" --changes foo)
+execute_process(COMMAND ${TOOL} events "${WORK}/machine.txt" --changes rax OUTPUT_VARIABLE rows)
+expect(0 "${rows}" events "${WORK}/machine.txt" --changes EAX)
+expect(4 "~does not have the register \"r9\"" events "${WORK}/machine.txt" --changes r9)
 expect(0 "~Usage: chernobog-trace COMMAND FILE" --help)
 expect(0 "~recording format: 0.1\nresult schema: 1" --version)

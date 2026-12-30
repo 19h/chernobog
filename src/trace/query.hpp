@@ -80,6 +80,12 @@ class Query
     // `History::spaces`. The last number is for those without one.
     std::vector<uint64_t> count_by_space(Progress *progress = nullptr) const;
 
+    // The segments that can have wanted events, and the positions of these events
+    // in one of them. Both ascend.
+    std::vector<size_t> segments() const;
+    std::vector<uint32_t> positions(size_t segment,
+                                    const std::shared_ptr<const Section> &section) const;
+
   private:
     // An image that is wanted, with ascending numbers of the forms in it.
     struct ImagePart

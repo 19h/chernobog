@@ -3,6 +3,7 @@
 #include "coverage_request.hpp"
 #include "overlay_request.hpp"
 #include "state_request.hpp"
+#include "value_request.hpp"
 #include <algorithm>
 #include <map>
 #include <stdexcept>
@@ -512,6 +513,7 @@ const std::map<std::string, Handler> handlers = {
     {"windows", ask_windows}, {"events", ask_events},       {"coverage", ask_coverage},
     {"known", ask_known},     {"cache", ask_cache},         {"bookmarks", ask_bookmarks},
     {"overlay", ask_overlay}, {"registers", ask_registers}, {"memory", ask_memory},
+    {"values", ask_values},
 };
 
 } // namespace

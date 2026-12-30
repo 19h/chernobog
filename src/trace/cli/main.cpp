@@ -3,6 +3,7 @@
 #include "trace/options.hpp"
 #include "trace/sha256.hpp"
 #include "trace/state_report.hpp"
+#include "trace/value_report.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -153,6 +154,56 @@ int run_state(const Store &store, const Arguments &arguments)
     const Value *certain = report.facts.find("certain");
     if (certain && !*certain->get_boolean())
         warn("the recording does not have everything that changes registers");
+    return success;
+}
+
+// Prints the values that something had at an instruction.
+int run_values(const Store &store, const Arguments &arguments)
+{
+    const rxt::Config &config = store.recording().config();
+    std::vector<ValuePlace> places;
+    try
+    {
+        for (const std::string &place : arguments.places)
+            places.push_back(parse_place(config.architecture, place));
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError(error.what());
+    }
+    check_places(config, places);
+    Filter filter = arguments.filter;
+    std::vector<Probe> probes;
+    for (const ValuePlace &place : places)
+        probes.push_back({filter.addresses.front().first, place});
+    filter.addresses.clear();
+    const bool has_images = !filter.images.empty();
+    if (arguments.history)
+    {
+        const size_t limit = size_t(std::min(arguments.limit.value_or(default_events), max_rows));
+        const ValueList list =
+            arguments.before
+                ? list_values_before(store, filter, probes, *arguments.before, limit, &progress)
+                : list_values(store, filter, probes, arguments.from, limit, &progress);
+        print_table(describe_values(list, has_images), arguments);
+        return success;
+    }
+    const ValueStatistics statistics =
+        count_values(store, filter, probes, 1, usual_values, &progress).front();
+    const StateReport report =
+        describe_values(statistics, has_images, arguments.from,
+                        size_t(std::min(arguments.limit.value_or(default_values), max_rows)));
+    if (arguments.format == Format::json)
+    {
+        print(report.value().json() + '\n');
+        return success;
+    }
+    if (arguments.format == Format::text)
+        print(render(report.facts, arguments.format));
+    if (!statistics.values)
+        warn("there are more than " + std::to_string(usual_values) +
+             " different values, which are not listed");
+    print_table(report.table, arguments);
     return success;
 }
 
@@ -346,6 +397,8 @@ int run(Arguments arguments)
     case Command::registers:
     case Command::memory:
         return run_state(store, arguments);
+    case Command::values:
+        return run_values(store, arguments);
     case Command::exports:
         return run_export(trace, arguments);
     case Command::coverage:

@@ -272,6 +272,47 @@ def check_states(recording):
     return checked
 
 
+def check_values(recording):
+    """Check the values of some instructions of the program; return their number."""
+    available = answer("status", recording)["details"]["available"]
+    rows = answer("events", recording, program=True, limit=3000)["rows"]
+    if "transitions" in available:
+        for row in [row for row in rows if row["database_target"]][:200:20]:
+            history = answer(
+                "values",
+                recording,
+                address=row["database_address"],
+                of="next",
+                history=True,
+                **{"from": row["event"], "limit": 1},
+            )
+            require(
+                [entry["database_address"] for entry in history["rows"]]
+                == [row["database_target"]],
+                "the target of event %d" % row["event"],
+            )
+    if "registers" not in available:
+        return 0
+    checked = 0
+    for address in sorted({row["database_address"] for row in rows})[::40]:
+        register = answer("registers", recording, event=rows[0]["event"])["rows"][checked % 4]
+        name = register["register"]
+        values = answer("values", recording, address=address, of=name)
+        counted = [values[state] for state in ("known", "unknown", "absent", "different")]
+        require(
+            sum(counted) == answer("events", recording, address=address, count=True)["count"],
+            "the executions of %s" % address,
+        )
+        require(sum(row["count"] for row in values["rows"]) <= counted[0], "how often values are")
+        for row in values["rows"][:3]:
+            state = answer("registers", recording, event=row["first"])
+            found = next(entry for entry in state["rows"] if entry["register"] == name)
+            require(found["before"] == row["value"], "%s at event %d" % (name, row["first"]))
+        checked += 1
+    print("[chernobog][trace] values of %d instructions" % checked)
+    return checked
+
+
 def check_bookmarks(recording, rows):
     """Mark the first events of some addresses, and take the marks to another place."""
     first = {row["first"]: row["address"] for row in rows[:5]}
@@ -379,6 +420,7 @@ def main():
     require(answer("list")["problem"] is None, "the workspace")
     check_bookmarks(recording, rows)
     states = check_states(recording)
+    check_values(recording)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
     require(database_digest() == before, "the database was changed")

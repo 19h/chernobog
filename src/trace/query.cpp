@@ -484,6 +484,27 @@ Query::Choice Query::choose(size_t number, const std::shared_ptr<const Section> 
     return choice;
 }
 
+std::vector<size_t> Query::segments() const
+{
+    std::vector<size_t> found;
+    for (size_t segment = 0; segment < store_.segments().size(); ++segment)
+        if (may_match(segment))
+            found.push_back(segment);
+    return found;
+}
+
+std::vector<uint32_t> Query::positions(size_t segment,
+                                       const std::shared_ptr<const Section> &section) const
+{
+    std::vector<uint32_t> found;
+    const Choice choice = choose(segment, section);
+    for (const Run &run : runs(segment, *section))
+        for (uint32_t position = run.begin; position < run.end; ++position)
+            if (choice.has(position))
+                found.push_back(position);
+    return found;
+}
+
 std::vector<uint64_t> Query::list(uint64_t event, size_t limit, const Progress *progress) const
 {
     std::vector<uint64_t> events;
@@ -779,10 +800,7 @@ std::vector<std::vector<uint64_t>> Query::executions(Progress *progress) const
 std::vector<uint64_t> Query::count_by_space(Progress *progress) const
 {
     const History &history = store_.history(progress);
-    std::vector<size_t> segments;
-    for (size_t segment = 0; segment < store_.segments().size(); ++segment)
-        if (may_match(segment))
-            segments.push_back(segment);
+    const std::vector<size_t> segments = this->segments();
     if (progress)
         progress->start(segments.size());
     std::vector<uint64_t> counts(history.spaces().size() + 1);

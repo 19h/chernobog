@@ -64,7 +64,7 @@ class Parser
         if (first == '"')
             return Value::text(read_text());
         if (first >= '0' && first <= '9')
-            return Value::number(read_number());
+            return read_number();
         if (first == '-')
             fail("numbers cannot be negative");
         if (take_word("true"))
@@ -113,23 +113,35 @@ class Parser
         return list;
     }
 
-    uint64_t read_number()
+    Value read_number()
     {
         const bool starts_with_zero = peek() == '0';
         const size_t begin = at_;
         uint64_t value = 0;
-        for (; peek() >= '0' && peek() <= '9'; ++at_)
+        const auto read_digits = [&]
         {
-            const uint64_t digit = uint64_t(peek() - '0');
-            if (value > (~uint64_t(0) - digit) / 10)
-                fail("the number is too large");
-            value = value * 10 + digit;
-        }
+            for (; peek() >= '0' && peek() <= '9'; ++at_)
+            {
+                const uint64_t digit = uint64_t(peek() - '0');
+                if (value > (~uint64_t(0) - digit) / 10)
+                    fail("the number is too large");
+                value = value * 10 + digit;
+            }
+        };
+        read_digits();
         if (starts_with_zero && at_ - begin > 1)
             fail("a number starts with zero");
-        if (peek() == '.' || peek() == 'e' || peek() == 'E')
-            fail("numbers must be whole");
-        return value;
+        const bool is_whole = peek() != '.';
+        if (!is_whole)
+        {
+            const size_t point = at_++;
+            read_digits();
+            if (at_ - point != 4)
+                fail("numbers must be whole or have three decimal places");
+        }
+        if (peek() == 'e' || peek() == 'E')
+            fail("numbers cannot have an exponent");
+        return is_whole ? Value::number(value) : Value::thousandths(value);
     }
 
     unsigned read_hex()

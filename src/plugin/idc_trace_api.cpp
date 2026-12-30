@@ -130,6 +130,11 @@ error_t idaapi idc_trace_memory(idc_value_t *arguments, idc_value_t *result)
     return ask_about("memory", arguments, true, result);
 }
 
+error_t idaapi idc_trace_values(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("values", arguments, true, result);
+}
+
 error_t idaapi idc_trace_bookmarks(idc_value_t *arguments, idc_value_t *result)
 {
     return ask_about("bookmarks", arguments, true, result);
@@ -186,6 +191,9 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_memory", idc_trace_memory, args_recording_options,
      "chernobog_trace_memory(recording, options)",
      "Contents of memory at an event of a recording, and what tells them", true},
+    {"chernobog_trace_values", idc_trace_values, args_recording_options,
+     "chernobog_trace_values(recording, options)",
+     "Values that registers, accesses and targets had at instructions, and how often", true},
     {"chernobog_trace_bookmarks", idc_trace_bookmarks, args_recording_options,
      "chernobog_trace_bookmarks(recording, options)",
      "Marked events of a recording, which can be changed, exported and imported", true},
