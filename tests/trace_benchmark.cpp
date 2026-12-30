@@ -9,6 +9,7 @@
 #include "trace/invocations.hpp"
 #include "trace/query.hpp"
 #include "trace/rxt/replay.hpp"
+#include "trace/text_uses.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -184,6 +185,26 @@ void run(const std::string &name)
                100);
         std::printf("  %llu invocations, %zu kinds of calls\n",
                     static_cast<unsigned long long>(calls->size()), calls->edges().size());
+    }
+    if (recording.config().has(rxt::Capability::reads) ||
+        recording.config().has(rxt::Capability::writes))
+    {
+        std::unique_ptr<const Texts> texts;
+        report("find all texts", measure(3, [&] { texts = std::make_unique<const Texts>(*store); }),
+               0);
+        store->texts();
+        report("texts that 1000 events used",
+               measure(rounds,
+                       [&]
+                       {
+                           TextChoice choice;
+                           const uint64_t first = some_event();
+                           choice.filter.begin = first;
+                           choice.filter.end = first + 1000;
+                           const TextUses uses(*store, choice);
+                       }),
+               100);
+        std::printf("  %zu texts\n", texts->list().size());
     }
     // All registers and accesses of all instructions, on one core.
     constexpr double least_speed = 50;

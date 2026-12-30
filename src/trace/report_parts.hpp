@@ -24,6 +24,10 @@ Value describe_register(const rxt::Register &entry, const Cells &cells);
 // Adds "address", "size", "access", "shared", "offset" and "name" of a mapping
 // with these rights.
 void set_mapping(Value &row, const rxt::MapEvent &mapping, uint8_t rights);
+// The same for mapped memory that an instruction of a lane found, with the first
+// event that finds it like this as "from", and the first one that does not as
+// "until".
+Value describe_mapped(const Store &store, uint32_t lane, const MappedMemory &memory);
 // Adds how a thread or a process ended.
 void set_ending(Value &row, const std::optional<rxt::Ending> &ending);
 // An object for each of them with "kind", which is the name of the kind, and what

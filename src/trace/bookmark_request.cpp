@@ -30,11 +30,11 @@ std::string check_color(const std::string &text)
 }
 
 // Texts that are not there leave the bookmark as it is.
-struct Texts
+struct Labels
 {
     std::optional<std::string> name, note, color, group;
 
-    explicit Texts(Options &options)
+    explicit Labels(Options &options)
         : name(options.text("name")), note(options.text("note")), color(options.text("color")),
           group(options.text("group"))
     {
@@ -72,7 +72,7 @@ Bookmarks read_portable(Options &portable, const LoadedRecording &recording)
         if (address && recording.store().execution(*event).form->address != *address)
             throw std::invalid_argument("event " + std::to_string(*event) +
                                         " has another address than its bookmark");
-        Texts(entry).apply(bookmarks[*event]);
+        Labels(entry).apply(bookmarks[*event]);
         entry.finish();
     }
     portable.finish();
@@ -142,7 +142,7 @@ Value ask_bookmarks(const Context &context, Options &options)
     const std::optional<std::string> unwanted_group = options.text("remove_group");
     std::optional<Options> portable = options.object("import");
     const bool replaces = options.flag("replace"), exports = options.flag("export");
-    const Texts texts(options);
+    const Labels texts(options);
     options.finish();
     if (!wanted.empty() + !unwanted.empty() + unwanted_group.has_value() + portable.has_value() > 1)
         throw std::invalid_argument("only one of \"set\", \"remove\", \"remove_group\" and "

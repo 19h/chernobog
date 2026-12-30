@@ -35,6 +35,7 @@ StateReport describe_memory_uses(const Store &store, uint64_t event, const Addre
                                  Progress *progress = nullptr);
 // The most rows of the function above when nobody says how many.
 constexpr size_t default_uses = 100;
+const char *name_of(MemoryUse::Kind kind);
 // Makes only these kinds of uses wanted, or every kind for "all". Throws
 // std::invalid_argument for another name.
 void choose_uses(MemoryUseOrder &order, const std::vector<std::string> &names);

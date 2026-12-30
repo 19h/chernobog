@@ -54,6 +54,43 @@ void append_csv(const std::string &text, std::string &out)
     out += '"';
 }
 
+// A table shows only so many characters of a recorded text.
+constexpr size_t most_characters = 100;
+
+bool is_inside_character(char byte) { return (uint8_t(byte) & 0xc0) == 0x80; }
+
+// The number of characters in UTF-8.
+size_t width_of(const std::string &text)
+{
+    return text.size() - size_t(std::count_if(text.begin(), text.end(), is_inside_character));
+}
+
+// Something for one line of a terminal. Control characters, which can come from a
+// recorded program, have no effect there.
+std::string shown(const std::string &text, size_t limit)
+{
+    const char digits[] = "0123456789abcdef";
+    std::string out;
+    size_t count = 0;
+    for (size_t at = 0; at < text.size(); ++at)
+    {
+        const uint8_t byte = uint8_t(text[at]);
+        if (!is_inside_character(text[at]) && count++ == limit)
+            return out + "...";
+        // The controls behind ASCII have two bytes.
+        const bool is_wide_control =
+            byte == 0xc2 && at + 1 < text.size() && uint8_t(text[at + 1]) < 0xa0;
+        const uint8_t code = is_wide_control ? uint8_t(text[++at]) : byte;
+        if (byte == '\n' || byte == '\r' || byte == '\t')
+            out += byte == '\n' ? "\\n" : byte == '\r' ? "\\r" : "\\t";
+        else if (byte < 0x20 || byte == 0x7f || is_wide_control)
+            out += {'\\', 'x', digits[code >> 4], digits[code & 15]};
+        else
+            out += text[at];
+    }
+    return out;
+}
+
 // Whether there is something to show.
 bool has_content(const Value &value)
 {
@@ -76,11 +113,12 @@ std::string render_columns(const Table &table)
     {
         std::vector<std::string> &line = lines.emplace_back();
         for (const std::string &column : columns)
-            line.push_back(cell(row, column, "-"));
+            line.push_back(
+                shown(cell(row, column, "-"), column == "text" ? most_characters : ~size_t(0)));
     }
     for (const std::vector<std::string> &line : lines)
         for (size_t at = 0; at < line.size(); ++at)
-            widths[at] = std::max(widths[at], line[at].size());
+            widths[at] = std::max(widths[at], width_of(line[at]));
     std::string out;
     for (const std::vector<std::string> &line : lines)
     {
@@ -93,7 +131,7 @@ std::string render_columns(const Table &table)
                 out += line[at];
                 spaces = 0;
             }
-            spaces += widths[at] - line[at].size() + 2;
+            spaces += widths[at] - width_of(line[at]) + 2;
         }
         out += '\n';
     }

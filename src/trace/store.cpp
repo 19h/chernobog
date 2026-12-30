@@ -2,6 +2,7 @@
 #include "history.hpp"
 #include "invocations.hpp"
 #include "state.hpp"
+#include "text_uses.hpp"
 #include "translations.hpp"
 #include <algorithm>
 #include <tuple>
@@ -12,6 +13,8 @@ namespace
 {
 // Most memory for lists of used bytes that are kept.
 constexpr size_t most_used_bytes = size_t(64) << 20;
+// For so many choices of instructions, the texts that they used are kept.
+constexpr size_t most_text_uses = 8;
 } // namespace
 
 // The runs of instructions between switches, windows and gaps.
@@ -205,6 +208,30 @@ const Invocations &Store::invocations(Progress *progress) const
     if (!invocations_)
         invocations_ = std::make_shared<Invocations>(*this, progress);
     return *invocations_;
+}
+
+const Texts &Store::texts(Progress *progress) const
+{
+    const std::lock_guard<std::mutex> lock(texts_mutex_);
+    if (!texts_)
+        texts_ = std::make_shared<Texts>(*this, progress);
+    return *texts_;
+}
+
+std::shared_ptr<const TextUses> Store::text_uses(const TextChoice &choice, Progress *progress) const
+{
+    texts(progress);
+    const std::lock_guard<std::mutex> lock(text_uses_mutex_);
+    const auto known = std::find_if(text_uses_.begin(), text_uses_.end(),
+                                    [&](const std::shared_ptr<const TextUses> &uses)
+                                    { return uses->choice() == choice; });
+    if (known != text_uses_.end())
+        text_uses_.splice(text_uses_.begin(), text_uses_, known);
+    else
+        text_uses_.push_front(std::make_shared<TextUses>(*this, choice, progress));
+    if (text_uses_.size() > most_text_uses)
+        text_uses_.pop_back();
+    return text_uses_.front();
 }
 
 std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const

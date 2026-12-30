@@ -1,6 +1,7 @@
 #pragma once
 #include "history.hpp"
 #include <stdexcept>
+#include <tuple>
 
 namespace chernobog::trace
 {
@@ -16,6 +17,11 @@ struct AccessRange
 {
     AddressRange addresses;
     bool reads = true, writes = true;
+
+    bool operator==(const AccessRange &other) const
+    {
+        return addresses == other.addresses && reads == other.reads && writes == other.writes;
+    }
 };
 
 // Which events are wanted. Everything that is set must apply.
@@ -45,6 +51,17 @@ struct Filter
     std::optional<uint64_t> context, window;
     // Numbers of events. `end` is not included.
     uint64_t begin = 0, end = ~uint64_t(0);
+
+    bool operator==(const Filter &other) const
+    {
+        const auto members = [](const Filter &filter)
+        {
+            return std::tie(filter.addresses, filter.registers, filter.accesses, filter.images,
+                            filter.spaces, filter.flows, filter.kinds, filter.lane, filter.context,
+                            filter.window, filter.begin, filter.end);
+        };
+        return members(*this) == members(other);
+    }
 };
 
 // Finds events. The store must outlive the query. An operation throws Cancelled

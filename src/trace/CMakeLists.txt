@@ -101,6 +101,7 @@ add_library(
     call_walk.cpp
     calls.cpp
     colors.cpp
+    context_ranges.cpp
     coverage.cpp
     coverage_request.cpp
     database.cpp
@@ -140,6 +141,12 @@ add_library(
     statements.cpp
     store.cpp
     summary.cpp
+    text_finder.cpp
+    text_report.cpp
+    text_request.cpp
+    text_rules.cpp
+    text_uses.cpp
+    texts.cpp
     translations.cpp
     value.cpp
     value_mapper.cpp
@@ -229,6 +236,9 @@ if(BUILD_TESTING)
     add_executable(chernobog_trace_call_tests "${_trace_root}/tests/trace_call_tests.cpp")
     target_link_libraries(chernobog_trace_call_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_call COMMAND chernobog_trace_call_tests)
+    add_executable(chernobog_trace_text_tests "${_trace_root}/tests/trace_text_tests.cpp")
+    target_link_libraries(chernobog_trace_text_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_text COMMAND chernobog_trace_text_tests)
     add_executable(chernobog_trace_mapping_tests "${_trace_root}/tests/trace_mapping_tests.cpp")
     target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_mapping COMMAND chernobog_trace_mapping_tests
@@ -251,6 +261,12 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.trace_call_report
              COMMAND chernobog_trace_call_report_tests "${_trace_root}/tests/fixtures/trace"
                      "${CMAKE_CURRENT_BINARY_DIR}/trace-call-report-test")
+    add_executable(chernobog_trace_text_report_tests
+                   "${_trace_root}/tests/trace_text_report_tests.cpp")
+    target_link_libraries(chernobog_trace_text_report_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_text_report
+             COMMAND chernobog_trace_text_report_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-text-report-test")
     add_executable(chernobog_trace_session_tests "${_trace_root}/tests/trace_session_tests.cpp")
     target_link_libraries(chernobog_trace_session_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_session

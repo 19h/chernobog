@@ -302,6 +302,70 @@ def check_invocations(recording):
     return len(entries)
 
 
+def check_texts(recording):
+    """Compare texts with memory, events, functions and constants of the program."""
+    if not {"reads", "writes"} & set(answer("status", recording)["details"]["available"]):
+        require(error_of("strings", recording) == "unavailable", "texts without memory")
+        return 0
+    found = answer("strings", recording, limit=5000)
+    rows = found["rows"]
+    require(rows and found["count"] >= len(rows), "no texts")
+    require([row["first"] for row in rows] == sorted(row["first"] for row in rows), "the order")
+    constants, functions = 0, {}
+    for row in rows[:: max(1, len(rows) // 60)]:
+        encoded = row["text"].encode(row["encoding"])
+        require(row["cut"] or len(encoded) == row["size"], "the size of %r" % row["text"])
+        require(row["event"] == row["first"] <= row["last"], "the events of %r" % row["text"])
+        place = {"recorded_address": row["address"], "size": len(encoded)}
+        memory = answer("memory", recording, event=row["first"], moment="after", **place)
+        require(
+            "".join(part["bytes"] or "??" * part["size"] for part in memory["rows"])
+            == encoded.hex(),
+            "the bytes of %r" % row["text"],
+        )
+        first = int(row["address"], 16)
+        event = answer("events", recording, limit=1, **{"from": row["last"]})["rows"][0]
+        require(
+            any(
+                int(access["address"], 16) < first + row["size"]
+                and first < int(access["address"], 16) + access["size"]
+                for access in event["accesses"]
+            ),
+            "the last use of %r" % row["text"],
+        )
+        address = row["database_address"] and int(row["database_address"], 16)
+        segment = address and ida_segment.getseg(address)
+        if segment and segment.perm and not segment.perm & ida_segment.SEGPERM_WRITE:
+            require(
+                ida_bytes.get_bytes(address, len(encoded)) == encoded, "the constant %x" % address
+            )
+            require(not row["complete"] or not ida_bytes.get_byte(address + row["size"]), "its end")
+            listed = answer("strings", recording, memory="%#x:%#x" % (address, address + 1))["rows"]
+            require(
+                row["first"] in [entry["first"] for entry in listed], "the text at %x" % address
+            )
+            constants += 1
+        site = row["database_site"] and ida_funcs.get_func(int(row["database_site"], 16))
+        if site and len(functions) < 5:
+            functions[site.start_ea] = row
+        if row["invocation"]:
+            listed = all_rows("strings", recording, 0, within=row["invocation"])
+            require(row["first"] in [entry["first"] for entry in listed], "texts of an invocation")
+    for address, row in functions.items():
+        listed = answer("strings", recording, function=address, limit=5000)
+        require(listed["runs"] > 0, "invocations of %x" % address)
+        require(
+            listed["limited"] or row["first"] in [entry["first"] for entry in listed["rows"]],
+            "the texts of %x" % address,
+        )
+        for entry in listed["rows"][:50]:
+            function = ida_funcs.get_func(int(entry["database_call"], 16))
+            require(function and function.start_ea == address, "the place in %x" % address)
+            require(entry["call"] <= entry["event"], "the order of a call and a text")
+    print("[chernobog][trace] %d texts, %d constants" % (found["count"], constants))
+    return found["count"]
+
+
 def check_states(recording):
     """Check registers and memory around events of the program; return their number."""
     available = answer("status", recording)["details"]["available"]
@@ -713,6 +777,7 @@ def main():
     read, texts = check_notes(recording, rows)
     # The decompiler has found types for functions.
     check_invocations(recording)
+    check_texts(recording)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
     for address, lines in texts.items():

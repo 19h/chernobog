@@ -904,6 +904,43 @@ expect(2 "~--space needs --address" ${calls} --space 0)
 expect(2 "~--site and --site-module need --count" ${calls} --site 1)
 expect(4 "~which instructions follow each other" calls "${FIXTURES}/x86_64.rxt")
 
+# Texts
+set(strings strings "${FIXTURES}/strings.rxt")
+expect(0 "4\n" ${strings} --count)
+expect(0 "~\n3 +3 +7 +secret key +utf-8 .*\n9 .*\n14 .*\n17 +17 +17 +HOME=/root [^\n]*\n$"
+       ${strings})
+# A row with characters of two bytes has the same width as the others.
+expect(0 "~\n9      9      11    Grüne Tinte  utf-16le  0x7f0000100010 " ${strings} --encoding
+       utf-16le)
+expect(0 "~\n3 +3 +7 +secret key [^\n]* 13 +write\n$" ${strings} --text KEY --lifetime)
+expect(
+    0
+    "~\n6 +3 +7 +secret key [^\n]*\n$"
+    ${strings}
+    --module
+    0
+    --address
+    0x1200)
+expect(0 "~\n3 [^\n]* 2\n$" ${strings} --within 2)
+expect(0 "~\n6 [^\n]* 3\n$" ${strings} --within 3)
+expect(0 "2\n" ${strings} --memory 0x558123402009:0x558123402100 --count)
+expect(0 "0\n" ${strings} --memory 0x55812340200b --count)
+expect(0 "~\n9 [^\n]*\n14 [^\n]*\n$" ${strings} --complete --least 11)
+expect(
+    0
+    "~continue with --from 3"
+    ${strings}
+    --from
+    2
+    --limit
+    1)
+expect(0 "~\"text\":\"HOME=/root\"[^\n]*\"complete\":false,\"cut\":false,\"begin\":\"unknown\""
+       ${strings} --format jsonl)
+expect(2 "~there is no invocation 6" ${strings} --within 6)
+expect(2 "~utf-7" ${strings} --encoding utf-7)
+expect(2 "~--text does not fit events" events "${FIXTURES}/strings.rxt" --text key)
+expect(4 "~no memory accesses" strings "${FIXTURES}/programs.rxt")
+
 # Statistics
 string(
     CONCAT

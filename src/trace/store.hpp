@@ -10,6 +10,9 @@ namespace chernobog::trace
 class History;
 class Invocations;
 class StateReader;
+struct TextChoice;
+class TextUses;
+class Texts;
 class Translations;
 
 // Consecutive instructions of a chunk that ran in one context and window
@@ -135,6 +138,12 @@ class Store
     // All calls, found in the same way. Throws UnavailableError when the recording
     // does not tell which instructions follow each other.
     const Invocations &invocations(Progress *progress = nullptr) const;
+    // All texts, found in the same way. Throws UnavailableError when the recording has
+    // no contents of memory.
+    const Texts &texts(Progress *progress = nullptr) const;
+    // Which of them some instructions used. The last ones are kept.
+    std::shared_ptr<const TextUses> text_uses(const TextChoice &choice,
+                                              Progress *progress = nullptr) const;
     // Restores registers and memory. It lives as long as the store.
     const StateReader &states() const { return *states_; }
 
@@ -179,6 +188,11 @@ class Store
     mutable std::shared_ptr<const Translations> translations_;
     mutable std::mutex invocations_mutex_;
     mutable std::shared_ptr<const Invocations> invocations_;
+    mutable std::mutex texts_mutex_;
+    mutable std::shared_ptr<const Texts> texts_;
+    mutable std::mutex text_uses_mutex_;
+    // The one that was used last comes first.
+    mutable std::list<std::shared_ptr<const TextUses>> text_uses_;
     std::shared_ptr<const StateReader> states_;
 };
 } // namespace chernobog::trace

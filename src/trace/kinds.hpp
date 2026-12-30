@@ -20,6 +20,7 @@ template <typename Enum> class EnumSet
     constexpr bool empty() const { return !bits_; }
     // Whether both have a common member.
     constexpr bool meets(EnumSet other) const { return bits_ & other.bits_; }
+    constexpr bool operator==(EnumSet other) const { return bits_ == other.bits_; }
     constexpr EnumSet operator|(EnumSet other) const
     {
         other.bits_ |= bits_;

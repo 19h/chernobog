@@ -1,5 +1,6 @@
 #pragma once
 #include "trace/options.hpp"
+#include "trace/text_report.hpp"
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -22,6 +23,7 @@ enum class Command : uint8_t
     memory,
     values,
     calls,
+    strings,
     exports,
     coverage,
     contexts,
@@ -77,7 +79,13 @@ struct Arguments
     std::optional<uint64_t> at, by;
     // Where counted calls are made.
     Filter sites;
-    // Print only the number of events, or how often each call was made.
+    // Which texts are wanted, without the filter and the limits. `is_complete` and
+    // `has_lifetime` have members of their own.
+    TextOrder texts;
+    bool is_complete = false, has_lifetime = false;
+    // The invocation in which something must have happened.
+    std::optional<uint64_t> within;
+    // Print only the number of events or texts, or how often each call was made.
     bool count = false;
     bool ranges = false;
     // Print the first event of each address.

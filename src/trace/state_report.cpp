@@ -27,12 +27,6 @@ const char *name_of(Absence absence)
     return names[size_t(absence)];
 }
 
-const char *name_of(MemoryUse::Kind kind)
-{
-    constexpr const char *names[] = {"read", "write", "change", "gap"};
-    return names[size_t(kind)];
-}
-
 void check_size(const AddressRange &range)
 {
     if (range.last - range.first >= max_memory)
@@ -117,6 +111,12 @@ Value describe_part(const MemoryPart &part, bool has_address, bool has_physical)
     return row;
 }
 } // namespace
+
+const char *name_of(MemoryUse::Kind kind)
+{
+    constexpr const char *names[] = {"read", "write", "change", "gap"};
+    return names[size_t(kind)];
+}
 
 Value StateReport::value() const
 {
@@ -253,18 +253,9 @@ StateReport describe_memory(const Store &store, uint64_t event, Moment moment,
     report.facts.set("moment", Value::text(moment == Moment::before ? "before" : "after"));
     report.facts.set(is_physical ? "physical_address" : "address", Value::address(range.first));
     report.facts.set("size", Value::number(size));
-    Value mapped;
-    if (state.mapping)
-    {
-        const uint32_t lane = store.segments()[store.segment_of(event)].lane;
-        const std::optional<uint64_t> &end = state.mapping->end;
-        mapped = Value::object();
-        set_mapping(mapped, *state.mapping->source, state.mapping->access);
-        // The first event that finds it like this, and the first one that does not.
-        mapped.set("from", describe_number(store.event_of(lane, state.mapping->begin)));
-        mapped.set("until", end ? describe_number(store.event_of(lane, *end)) : Value());
-    }
-    report.facts.set("mapped", std::move(mapped));
+    const uint32_t lane = store.segments()[store.segment_of(event)].lane;
+    report.facts.set("mapped",
+                     state.mapping ? describe_mapped(store, lane, *state.mapping) : Value());
     if (!is_physical)
         report.table.columns.push_back("address");
     if (has_physical)

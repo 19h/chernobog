@@ -27,6 +27,7 @@ Commands:
   values               Values that a register or an access had at an instruction
   calls                Calls of functions: the tree of them, how execution came
                        to some code, or how often each call was made
+  strings              Texts in memory that instructions read or wrote
   export [-o OUT]      All of them, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
@@ -39,7 +40,7 @@ Commands:
                        cache, so that they start faster
   cache                List what is in the cache, or remove it
 
-Options for events, export, coverage and values:
+Options for events, export, coverage, values and strings:
   --address A[:B]      Only instructions at A, or from A up to but not
                        including B
   --changes REGISTER   Only instructions that change this register
@@ -69,12 +70,13 @@ Options for events, export, coverage and values:
   --events A:B         Only events from A up to but not including B. One of them
                        can be left out.
   --from N             Start at this event, at this address for coverage, or at
-                       this position in the list of values, counted from 0
+                       this position in the list of values or strings, counted
+                       from 0
   --before N           The last events before this one (events, and values with
                        --history)
   --limit N            Print at most N rows (coverage: all, others: 100), or the
                        values of at most N events
-  --count              Print only the number of events (events)
+  --count              Print only the number of events or texts (events, strings)
   --return-of N        The event with which execution went on after the call at
                        event N had returned (events). No filter fits this one
                        and the next one.
@@ -167,6 +169,34 @@ those of its first and last instruction, and `next` is where the caller went on.
 `own` counts its instructions without those of what it called, and `calls` what
 it called itself. `reached` is where it jumped at once, as import stubs do.
 
+Options for strings:
+  --text PART          Only texts that contain this. Capital and small letters from
+                       A to Z are the same.
+  --memory A[:B]       Only texts of which some part is here
+  --encoding NAME      Only texts in utf-8, utf-16le or utf-16be
+  --least N            Only texts with at least N characters
+  --complete           Only texts whose end the recording shows
+  --within N           Only texts that the invocation with this number used, or
+                       something that it called; `calls` lists them
+  --lifetime           Also what became of the memory: `changed` is the event that
+                       changed it after the last use, `changed_by` tells whether
+                       that was a write, a change by something else, or a gap
+                       where instructions were left out, and `mapped` is what a
+                       program has mapped there
+Only memory that instructions used counts. A text has at least 4 characters, or 8
+when it does not end with a zero, and it looks like something that people write.
+`first` is the first event that shows all of it, and `last` the last one that used
+some of it. `event` is the first one, too. With options that choose instructions,
+it is the first of these that used some of the text since then, or the last one
+before, and texts that none of them used are left out. What something else wrote,
+such as the operating system, belongs to the instruction that comes next. `site`,
+`context` and `invocation` belong to this event. `begin` and `end` tell what is
+next to it: zero; other, which is no character of a text; or unknown, when no
+instruction used that. A text is `complete` when it ends with a zero, and `cut`
+when only its first 4096 bytes are shown. `outside` tells that something else than
+an instruction has written it. `versions` counts the different texts that began at
+this address.
+
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
                        variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
@@ -181,7 +211,9 @@ recording or a trace.
 Output:
   --format FORMAT      text (default), json, jsonl or csv. The last two are
                        for commands that print rows; `export` knows only
-                       these, with jsonl as the default.
+                       these, with jsonl as the default. In text, control
+                       characters are shown in the form \x1b, and recorded
+                       texts end after 100 characters.
   -h, --help           Print this help
   --version            Print the versions of the recording format and of the
                        results
@@ -233,9 +265,10 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 }
 
 // By `Command`.
-constexpr const char *command_names[] = {
-    "inspect",  "stats",    "verify", "events",  "registers", "memory", "values", "calls", "export",
-    "coverage", "contexts", "spaces", "modules", "windows",   "import", "index",  "cache"};
+constexpr const char *command_names[] = {"inspect",  "stats",    "verify", "events",  "registers",
+                                         "memory",   "values",   "calls",  "strings", "export",
+                                         "coverage", "contexts", "spaces", "modules", "windows",
+                                         "import",   "index",    "cache"};
 // Bytes of memory when only the first address is named.
 constexpr uint64_t default_memory = 16;
 
@@ -275,7 +308,8 @@ AddressRange parse_memory(const std::string &text, const std::string &option)
 
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
 constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
-                               only(Command::coverage) | only(Command::values);
+                               only(Command::coverage) | only(Command::values) |
+                               only(Command::strings);
 // They have a filter for code and for parts of the recording.
 constexpr unsigned placing = selecting | only(Command::calls);
 constexpr unsigned everywhere = ~0u;
@@ -337,6 +371,28 @@ const Option options[] = {
     {"--site-module", only(Command::calls),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.sites.images.push_back(parse_index(value, option)); }},
+    {"--text", only(Command::strings),
+     [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.texts.part = value; }},
+    {"--memory", only(Command::strings),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.texts.memory.push_back(parse_address(value, option)); }},
+    {"--encoding", only(Command::strings),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     {
+         const std::optional<TextEncoding> encoding = find_encoding(value);
+         if (!encoding)
+             throw UsageError(option + ": \"" + value + "\" is not utf-8, utf-16le or utf-16be");
+         arguments.texts.encodings.push_back(*encoding);
+     }},
+    {"--least", only(Command::strings),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.texts.least = parse_number(value, option); }},
+    {"--complete", only(Command::strings), nullptr, &Arguments::is_complete},
+    {"--within", only(Command::strings),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.within = parse_number(value, option); }},
+    {"--lifetime", only(Command::strings), nullptr, &Arguments::has_lifetime},
     {"--module", placing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.images.push_back(parse_index(value, option)); }},
@@ -377,10 +433,11 @@ const Option options[] = {
      { arguments.before = parse_number(value, option); }},
     {"--limit",
      only(Command::events) | only(Command::coverage) | only(Command::values) |
-         only(Command::calls) | only(Command::memory),
+         only(Command::calls) | only(Command::strings) | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
-    {"--count", only(Command::events) | only(Command::calls), nullptr, &Arguments::count},
+    {"--count", only(Command::events) | only(Command::calls) | only(Command::strings), nullptr,
+     &Arguments::count},
     {"--return-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.return_of = parse_number(value, option); }},
@@ -489,6 +546,9 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     }
     if (command == Command::calls)
         check_calls(arguments, used);
+    if (command == Command::strings && arguments.count &&
+        (arguments.from || arguments.limit || arguments.has_lifetime))
+        throw UsageError("--from, --limit and --lifetime do not fit --count");
     if (arguments.before && (arguments.count || arguments.from))
         throw UsageError("--before does not fit --from and --count");
     const int removals =
@@ -500,7 +560,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     const bool is_lines = arguments.format == Format::csv || arguments.format == Format::jsonl;
     if (command == Command::exports && has_format && !is_lines)
         throw UsageError("export prints jsonl or csv");
-    const bool has_rows = (command == Command::events && !arguments.count) ||
+    const bool is_list = command == Command::events || command == Command::strings;
+    const bool has_rows = (is_list && !arguments.count) ||
                           (command == Command::cache && !removals) || command == Command::exports ||
                           command == Command::coverage || command == Command::contexts ||
                           command == Command::spaces || command == Command::modules ||

@@ -140,6 +140,11 @@ error_t idaapi idc_trace_calls(idc_value_t *arguments, idc_value_t *result)
     return ask_about("calls", arguments, true, result);
 }
 
+error_t idaapi idc_trace_strings(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("strings", arguments, true, result);
+}
+
 error_t idaapi idc_trace_variables(idc_value_t *arguments, idc_value_t *result)
 {
     return ask_about("variables", arguments, true, result);
@@ -217,6 +222,9 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_calls", idc_trace_calls, args_recording_options,
      "chernobog_trace_calls(recording, options)",
      "Which functions called each other, with their arguments, or how often they did", true},
+    {"chernobog_trace_strings", idc_trace_strings, args_recording_options,
+     "chernobog_trace_strings(recording, options)",
+     "Texts in memory that instructions used, and whether other recordings have them", true},
     {"chernobog_trace_variables", idc_trace_variables, args_recording_options,
      "chernobog_trace_variables(recording, options)",
      "The variables of a decompiled function, and where their values can be observed", true},

@@ -230,6 +230,15 @@ void set_mapping(Value &row, const rxt::MapEvent &mapping, uint8_t rights)
     row.set("name", describe_name(mapping.name));
 }
 
+Value describe_mapped(const Store &store, uint32_t lane, const MappedMemory &memory)
+{
+    Value mapped = Value::object();
+    set_mapping(mapped, *memory.source, memory.access);
+    mapped.set("from", describe_number(store.event_of(lane, memory.begin)));
+    mapped.set("until", memory.end ? describe_number(store.event_of(lane, *memory.end)) : Value());
+    return mapped;
+}
+
 Value describe_register(const rxt::Register &entry, const Cells &cells)
 {
     if (entry.bits <= 64 && cells.front())

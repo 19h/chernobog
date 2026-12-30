@@ -73,6 +73,14 @@ void print_table(const Table &table, const Arguments &arguments)
              (arguments.before ? "--before " : "--from ") + table.next.plain());
 }
 
+void print_count(uint64_t count, const Arguments &arguments)
+{
+    Value result = Value::object();
+    result.set("schema", Value::number(report_schema));
+    result.set("count", Value::number(count));
+    print(arguments.format == Format::json ? result.json() + '\n' : std::to_string(count) + '\n');
+}
+
 // Prints the other end of a call.
 int run_call_end(const Store &store, const Arguments &arguments)
 {
@@ -122,11 +130,7 @@ int run_events(const OpenTrace &trace, const Arguments &arguments)
     }
     Filter filter = arguments.filter;
     filter.begin = std::max(filter.begin, arguments.from);
-    const uint64_t count = Query(*trace.store, filter, &progress).count(&progress);
-    Value result = Value::object();
-    result.set("schema", Value::number(report_schema));
-    result.set("count", Value::number(count));
-    print(arguments.format == Format::json ? result.json() + '\n' : std::to_string(count) + '\n');
+    print_count(Query(*trace.store, filter, &progress).count(&progress), arguments);
     return success;
 }
 
@@ -208,6 +212,35 @@ int run_calls(const Store &store, const Arguments &arguments)
     {
         throw UsageError(error.what());
     }
+    return success;
+}
+
+int run_strings(const Store &store, const Arguments &arguments)
+{
+    TextOrder order = arguments.texts;
+    order.uses.filter = arguments.filter;
+    order.is_complete = arguments.is_complete;
+    order.has_lifetime = arguments.has_lifetime;
+    order.from = arguments.from;
+    order.limit =
+        arguments.count
+            ? 0
+            : size_t(std::min<uint64_t>(arguments.limit.value_or(default_texts), max_rows));
+    if (arguments.within)
+    {
+        const Invocations &invocations = store.invocations(&progress);
+        if (!*arguments.within || *arguments.within > invocations.size())
+            throw UsageError("--within: there is no invocation " +
+                             std::to_string(*arguments.within));
+        order.uses.parts.emplace().add(invocations.get(*arguments.within));
+    }
+    const TextRows rows = describe_texts(store, order, &progress);
+    if (arguments.count)
+        print_count(rows.count, arguments);
+    else
+        print_table(rows.table, arguments);
+    if (rows.all->is_limited())
+        warn("there are more texts than fit into memory");
     return success;
 }
 
@@ -455,6 +488,8 @@ int run(Arguments arguments)
         return run_values(store, arguments);
     case Command::calls:
         return run_calls(store, arguments);
+    case Command::strings:
+        return run_strings(store, arguments);
     case Command::exports:
         return run_export(trace, arguments);
     case Command::coverage:
