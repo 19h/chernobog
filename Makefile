@@ -135,11 +135,11 @@ install: build
 		if [ -f "$$f" ]; then \
 			m=$$($(MTIME) "$$f" 2>/dev/null || echo 0); \
 			if [ "$$m" -gt "$$newest_m" ]; then newest="$$f"; newest_m="$$m"; fi; \
-		fi; \
+			fi; \
 	done; \
 	if [ -z "$$newest" ]; then echo "Plugin not found - check build output"; exit 1; fi; \
-	echo "Installing $$newest"; \
-	cp "$$newest" ~/.idapro/plugins/
+		echo "Installing $$newest"; \
+		cp "$$newest" ~/.idapro/plugins/
 ifeq ($(HOST_OS),Darwin)
 	@echo "Signing plugin (macOS)..."
 	@codesign -s - -f ~/.idapro/plugins/$(PLUGIN_NAME)*.dylib 2>/dev/null || true
