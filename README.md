@@ -654,7 +654,7 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. `functions`: the [functions of the database](#coverage-of-functions) instead of addresses, with `unobserved` also those that did not run. Several recordings can be [put together](#coverage-of-several-recordings) |
 | `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event), with their `parts` |
-| `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"`. Or `uses`, with `from` or `before`, and `limit`: what used it |
+| `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"`. `pointers`: which numbers of 4 or 8 bytes lead to the database. Or `uses`, with `from` or `before`, and `limit`: what used it |
 | `chernobog_trace_values(recording, options)` | `address` or `recorded_address` of an instruction, and `of`: what has the [values](#observed-values); or `places`, a list of such pairs. Filters. `from`, `limit`; or `history` with `from` or `before`, and `limit` |
 | `chernobog_trace_annotations(recording, options)` | Shows [notes in the pseudocode](#notes-in-the-pseudocode). `mode`, `filter`, and `event` for the mode `historical`. Without options, it only answers what is shown |
 | `chernobog_trace_notes(recording, options)` | `function`: an address in it. `mode`, `filter`, `event`: the same notes as text |
@@ -726,6 +726,10 @@ it with the current translation tables.
 `mapped` is what a program had mapped at the address, with the event `from` which it
 was there and the one `until` which it stayed the same. That event is `null` when
 nothing has changed it later.
+
+With `pointers=8` (or 4), the bytes are also read as addresses, one after the other
+from the first byte. The answer then has `pointers` for those that are in the image
+of the program: the `offset` of the number and the `database_address` it leads to.
 
 `uses` (`--uses`) lists what used this memory instead of what it had: each `read`
 and `write` of an instruction, each `change` by something else, and each `gap`,
@@ -801,6 +805,11 @@ __int16 __fastcall sub_6C90(__int64 a1, int a2)  // entered 2 times · a1 unk_2B
       if ( v2 == v10 && v9 < v4 )  // True 203 · False 113
           --v9;  // 0 × 101 · 1 × 25 · 2 × 6
 ```
+
+*Notes in the pseudocode* in the Chernobog menu and in the context menu of the
+pseudocode turns them on and off. *The past of the current event* follows the event
+that the [windows about the recording](#follow-registers-memory-and-values) show.
+From a script:
 
 ```python
 trace("annotations", 0, mode="standard")                    # show notes
@@ -1016,6 +1025,59 @@ a function is not possible yet.
 
 *Bookmarks* opens the marked events beside the rows, in their groups. They can be
 exported to a file, and imported for the same recording on another computer.
+
+### Follow Registers, Memory and Values
+
+Three more windows of the Chernobog menu show what a recording with registers and
+memory knows about one event. The timeline and all of these windows share this
+current event: when one of them goes somewhere else, the others follow. Each of them
+also has buttons for the instructions before and after it, and a field for the number
+of an event. They show the code themselves while the timeline is closed.
+
+What the recording does not know is a `?`, and never a zero. **Bold** is what the
+instruction itself has changed or used.
+
+**Execution Registers** has all registers before and after the instruction, with
+their usual names, their parts, single flags, and where they point to in the
+database. *Only set here* leaves those that the instruction sets, even to the same
+value. Vectors can be split into numbers of any kind. *Change* goes to the previous
+or next change of the selected register in the same thread.
+
+**Execution Memory** shows the memory at an address, a name, or a register such as
+`rsp+0x10`, whose value then follows the current event. With nothing in the field, it
+shows what the instruction uses. *Automatic* takes an address for one of the database
+when the database has something there; the list beside it chooses another meaning. The
+bytes can be shown as numbers, floating-point numbers, addresses or text. A hint tells
+where each byte comes from, and *italic* bytes are known only because of something
+later. Below the bytes are the selected ones as numbers.
+
+- *Change* goes to the previous or next change of the selected bytes.
+- *Compare with this event* marks the bytes that are different at each event that you
+  go to from then on. Bytes that are unknown at one of both are counted separately.
+- *Uses* lists what read and changed the selected bytes before and after the event.
+
+**Observed Values** counts the values of a register, of memory or of a destination at
+an instruction (see [`of`](#observed-values)), or of a variable of the decompiler. The
+tabs have the different values with their share, the observations around the current
+event, and the instructions that tell values of a variable, with a reason for those
+that do not. The list beside the variables chooses which executions count. The value
+that a variable has at the current event is the one that was observed last in the same
+thread.
+
+The menu *Chernobog* in the context menus of the disassembly and of the pseudocode
+starts from the code under the cursor:
+
+| Action | |
+|---|---|
+| Show recorded executions | The timeline with all executions of the instruction |
+| Show observed values | The values of the variable or register under the cursor |
+| Show recorded destinations | Where a jump, call or return went, and how often |
+| Show recorded registers, Show recorded memory | The state when the instruction runs next, seen from the current event, or when it ran last if it does not run any more. For data, the memory at its address |
+| Go to the first execution, Go to the last execution | Both make it the current event |
+| Bookmark the current event… | Name it, or change its bookmark |
+| Copy the observation as JSON | The event and its registers |
+
+When a recording cannot answer, a message tells what it lacks.
 
 ### Environment Variables
 
@@ -1566,6 +1628,10 @@ program (`CHERNOBOG_TRACE_OTHER`).
 `tests/ida_trace_overlay_probe.py` finds the pixels of every visible line in the
 disassembly, the graph, the pseudocode and the list of functions, and compares
 their colors with the coverage, also where the user has chosen a color.
+`tests/ida_trace_state_probe.py` compares the windows for registers, memory and
+observed values with the answers of the plugin, goes from change to change, and uses
+the actions and menus for code. With a recording that has no registers, it checks that
+the windows say so.
 
 The program-model test target is independent of both the IDA SDK and rax;
 it also provides optional reproducible [hashing benchmarks](tests/PROGRAM_MODEL_BENCHMARK.md).

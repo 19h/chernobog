@@ -10,6 +10,8 @@ from .texts import sentence
 ROLE = QtCore.Qt.ItemDataRole.UserRole
 CHECKED = QtCore.Qt.CheckState.Checked
 UNCHECKED = QtCore.Qt.CheckState.Unchecked
+# States of a recording that can answer questions.
+USABLE = ("ready", "partial")
 
 # ---- Making widgets ----
 
@@ -75,6 +77,40 @@ def make_row(*widgets):
     return row
 
 
+def make_pair(text, callback, tips):
+    """Buttons for the previous and the next one of something, with its name between them."""
+    widget = QtWidgets.QWidget()
+    row = QtWidgets.QHBoxLayout(widget)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(2)
+    buttons = []
+    for arrow, is_forward, tip in zip(
+        (QtCore.Qt.ArrowType.LeftArrow, QtCore.Qt.ArrowType.RightArrow), (False, True), tips
+    ):
+        button = QtWidgets.QToolButton()
+        button.setArrowType(arrow)
+        button.setToolTip(tip)
+        button.setAccessibleName(tip)
+        button.clicked.connect(lambda _checked=False, is_forward=is_forward: callback(is_forward))
+        buttons.append(button)
+    row.addWidget(buttons[0])
+    row.addWidget(QtWidgets.QLabel(text))
+    row.addWidget(buttons[1])
+    return widget
+
+
+def add_action(menu, text, callback, key="", is_enabled=True):
+    """Adds an entry to a menu. Its key is only shown, because a table looks for it itself."""
+    action = menu.addAction("%s\t%s" % (text, key) if key else text)
+    action.triggered.connect(lambda _checked=False: callback())
+    action.setEnabled(is_enabled)
+    return action
+
+
+def copy_text(text):
+    QtWidgets.QApplication.clipboard().setText(text)
+
+
 # ---- Windows ----
 
 
@@ -95,6 +131,8 @@ class Hub(QtCore.QObject):
     # Something else than the progress of what goes on.
     changed = QtCore.Signal()
     progressed = QtCore.Signal()
+    # Another event is the one that all windows show.
+    event_chosen = QtCore.Signal()
 
     def __init__(self):
         super().__init__()
@@ -103,8 +141,10 @@ class Hub(QtCore.QObject):
         self.problem = None
         self.revision = None
         self.selection = None
-        # The recording and the number of the event that the timeline shows, or nothing.
+        # The recording and the number of the event that all windows show, or nothing.
         self.shown_event = None
+        # Whether the timeline is open, which also shows the code of this event.
+        self.has_timeline = False
         self.widgets = []
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -144,12 +184,37 @@ class Hub(QtCore.QObject):
         self.timer.setInterval(200 if is_loading else 1500)
         has_progress = rows != self.rows
         has_changed = revision != self.revision
+        before = self.active()
         self.rows, self.revision, self.problem = rows, revision, answer["problem"]
         self.selection = answer["selection"]
+        active = self.active()
+        # The timeline can stay at another recording than the active one, and then decides.
+        if active not in (None, before) and self.shown_event and not self.has_timeline:
+            self.choose_event(active, 0)
         if has_changed:
             self.changed.emit()
         elif has_progress:
             self.progressed.emit()
+
+    def choose_event(self, number, event):
+        """Makes an event of a recording the one that all windows show."""
+        if self.shown_event != (number, event):
+            self.shown_event = (number, event)
+            self.event_chosen.emit()
+
+    def current_event(self):
+        """The recording and the event that windows show now, or nothing.
+
+        It is the first event of the active recording when nobody has chosen one.
+        """
+        if self.shown_event and self.is_usable(self.shown_event[0]):
+            return self.shown_event
+        active = self.active()
+        return (active, 0) if self.is_usable(active) else None
+
+    def is_usable(self, number):
+        row = self.find(number)
+        return row is not None and row["status"] in USABLE
 
     def find(self, number):
         return next((row for row in self.rows if row["recording"] == number), None)
@@ -174,21 +239,23 @@ class TraceWindow(ida_kernwin.PluginForm):
         self.is_late = False
         self.parent = None
 
-    def open_below_code(self, title, other=None):
-        """Shows the window below the disassembly, or in the place of another open window.
+    def open_near_code(self, title, others, is_below=True):
+        """Shows the window below or beside the disassembly, or with another open window.
 
-        What leads to code must not cover it.
+        What leads to code must not cover it. `others` are titles of windows that can have
+        the same place.
         """
         if self.parent is not None:
             ida_kernwin.activate_widget(self.GetWidget(), True)
             return
         # Otherwise IDA makes a tab of it, whatever else is wanted.
         self.Show(title, options=self.WOPN_CREATE_ONLY)
-        place, neighbor = self.WOPN_DP_TAB, other
-        if other is None or ida_kernwin.find_widget(other) is None:
+        place = self.WOPN_DP_TAB
+        neighbor = next((other for other in others if ida_kernwin.find_widget(other)), None)
+        if neighbor is None:
             codes = (ida_kernwin.find_widget("IDA View-%s" % letter) for letter in "ABCDEFGH")
             code = next((widget for widget in codes if widget is not None), None)
-            place = self.WOPN_DP_BOTTOM
+            place = self.WOPN_DP_BOTTOM if is_below else self.WOPN_DP_RIGHT
             neighbor = ida_kernwin.get_widget_title(code) if code is not None else None
         ida_kernwin.display_widget(
             self.GetWidget(), self.WOPN_PERSIST | self.WOPN_RESTORE | place, neighbor

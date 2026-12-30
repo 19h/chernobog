@@ -17,7 +17,7 @@ from .recording_tabs import Recording
 from .texts import context_name, count_text, number_text, sentence, space_name
 from .timeline import Timeline
 from .timeline_table import TimelineTable
-from .widgets import TraceWindow, make_button, make_label
+from .widgets import TraceWindow, add_action, make_button, make_label, make_pair
 
 TITLE = "Execution Timeline"
 Key = QtCore.Qt.Key
@@ -26,28 +26,6 @@ SHIFT = QtCore.Qt.KeyboardModifier.ShiftModifier
 CONTROL = QtCore.Qt.KeyboardModifier.ControlModifier
 # Members of "status" that decide what the rows are.
 DECISIVE = ("recording", "key", "status", "mapping", "choice", "scope", "file")
-
-
-def make_pair(text, callback, tips):
-    """Buttons for the previous and the next one of something, with its name between them."""
-    widget = QtWidgets.QWidget()
-    row = QtWidgets.QHBoxLayout(widget)
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(2)
-    buttons = []
-    for arrow, is_forward, tip in zip(
-        (QtCore.Qt.ArrowType.LeftArrow, QtCore.Qt.ArrowType.RightArrow), (False, True), tips
-    ):
-        button = QtWidgets.QToolButton()
-        button.setArrowType(arrow)
-        button.setToolTip(tip)
-        button.setAccessibleName(tip)
-        button.clicked.connect(lambda _checked=False, is_forward=is_forward: callback(is_forward))
-        buttons.append(button)
-    row.addWidget(buttons[0])
-    row.addWidget(QtWidgets.QLabel(text))
-    row.addWidget(buttons[1])
-    return widget
 
 
 class TimelineWindow(TraceWindow):
@@ -67,6 +45,8 @@ class TimelineWindow(TraceWindow):
         # The register or the address whose changes were looked for.
         self.value = None
         self.is_opening = False
+        # Whether it goes to an event that another window has chosen.
+        self.is_following = False
 
     # ---- Widgets ----
 
@@ -104,6 +84,8 @@ class TimelineWindow(TraceWindow):
         self.pause.setSingleShot(True)
         self.pause.setInterval(120)
         self.pause.timeout.connect(self.follow)
+        self.hub.event_chosen.connect(self.show_chosen)
+        self.hub.has_timeline = True
 
         top = QtWidgets.QHBoxLayout()
         top.addWidget(self.recordings)
@@ -172,6 +154,8 @@ class TimelineWindow(TraceWindow):
 
     def OnClose(self, form):
         self.pause.stop()
+        self.hub.event_chosen.disconnect(self.show_chosen)
+        self.hub.has_timeline = False
         super().OnClose(form)
 
     # ---- The recording ----
@@ -233,7 +217,12 @@ class TimelineWindow(TraceWindow):
 
     def show_recording(self, is_other):
         details = self.recording.status["details"]
-        event = 0 if is_other or not self.table.has_rows() else self.table.current[0]
+        if is_other or not self.table.has_rows():
+            number, event = self.hub.shown_event or (None, 0)
+            is_known = number == self.number and event < details["instructions"]
+            event = event if is_known else 0
+        else:
+            event = self.table.current[0]
         if is_other:
             self.past, self.future = [], []
             self.filter.forget()
@@ -303,7 +292,8 @@ class TimelineWindow(TraceWindow):
         if not event:
             self.position.setText("")
             return
-        self.hub.shown_event = (self.number, event["event"])
+        if not self.is_following:
+            self.hub.choose_event(self.number, event["event"])
         details = self.recording.status["details"]
         parts = [
             "Event %s of %s" % (number_text(event["event"]), number_text(details["instructions"])),
@@ -321,6 +311,23 @@ class TimelineWindow(TraceWindow):
             parts.append("only a part of the recording is used")
         self.position.setText(" · ".join(parts))
         self.other_end.setEnabled(self.other_end_of(event))
+
+    def show_chosen(self):
+        """Goes to the event that another window has chosen."""
+        number, chosen = self.hub.shown_event
+        event = self.event()
+        is_here = number == self.number and self.recording is not None
+        if self.is_following or (is_here and event and event["event"] == chosen):
+            return
+        # The conditions can hide the event, and then the windows show different ones.
+        self.is_following = True
+        try:
+            if is_here:
+                self.go_to(chosen, takes_focus=False)
+            else:
+                self.show(number, event=chosen)
+        finally:
+            self.is_following = False
 
     def follow_soon(self):
         """After the user has chosen another event, but not when rows were only loaded."""
@@ -362,7 +369,7 @@ class TimelineWindow(TraceWindow):
 
     # ---- Navigation ----
 
-    def go_to(self, number):
+    def go_to(self, number, takes_focus=True):
         """Makes an event the current one. One can return from there."""
         before = self.event()
         is_shown = self.table.change(lambda: self.table.reach(number))
@@ -373,7 +380,8 @@ class TimelineWindow(TraceWindow):
             self.future = []
         text = "" if is_shown else "The conditions hide event %s." % number_text(number)
         self.message.setText(text)
-        self.table.setFocus()
+        if takes_focus:
+            self.table.setFocus()
 
     def go_back(self, source, target):
         event = self.event()
@@ -522,13 +530,7 @@ class TimelineWindow(TraceWindow):
         if not event:
             return None
         menu = QtWidgets.QMenu(self.table)
-
-        def add(target, text, callback, key="", is_enabled=True):
-            # Only the text shows the key, because the table looks for it itself.
-            action = target.addAction("%s\t%s" % (text, key) if key else text)
-            action.triggered.connect(lambda _checked=False: callback())
-            action.setEnabled(is_enabled)
-
+        add = add_action
         address = database_address(event)
         has_address = address is not None
         add(menu, "Show in the disassembly", self.jump_to_disassembly, "Enter", has_address)

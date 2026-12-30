@@ -15,7 +15,7 @@ import ida_auto
 import ida_kernwin
 import ida_loader
 import ida_pro
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 sys.dont_write_bytecode = True
 
@@ -50,6 +50,19 @@ def wait(milliseconds):
     end = time.monotonic() + milliseconds / 1000
     while time.monotonic() < end:
         QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 20)
+
+
+def click(widget, point, button=QtCore.Qt.MouseButton.LeftButton):
+    for kind in (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseButtonRelease):
+        event = QtGui.QMouseEvent(
+            kind,
+            QtCore.QPointF(point),
+            QtCore.QPointF(widget.mapToGlobal(point)),
+            button,
+            button,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+        )
+        QtWidgets.QApplication.sendEvent(widget, event)
 
 
 def take_picture(widget, name):

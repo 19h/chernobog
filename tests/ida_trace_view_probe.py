@@ -33,7 +33,7 @@ from trace_view_tools import (
     wait_until,
 )
 
-from chernobog_trace import ask, dialogs, manager, texts
+from chernobog_trace import ask, dialogs, manager, note_modes, texts
 from chernobog_trace.widgets import CHECKED, ROLE, items_of
 
 
@@ -119,8 +119,8 @@ def check_layout(form):
 
 def use_window():
     module = view.TraceModule()
-    wanted = [view.MANAGER_ACTION, view.TIMELINE_ACTION, view.HERE_ACTION]
-    wanted += [view.COVERAGE_ACTION, view.COLORS_ACTION]
+    wanted = [name for name, *_ in view.WINDOWS + view.HERE]
+    wanted += [view.NOTES_ACTION + mode for mode, _ in note_modes.MODES]
     require(module.actions == wanted, "the actions: %s" % module.actions)
     require(ida_kernwin.process_ui_action(view.MANAGER_ACTION), "the action does not work")
     form = module.manager
@@ -211,7 +211,7 @@ def main():
     use_window()
     # IDA releases the module of a database that is closed.
     gc.collect()
-    for name in (view.MANAGER_ACTION, view.TIMELINE_ACTION, view.HERE_ACTION):
+    for name in (view.MANAGER_ACTION, view.TIMELINE_ACTION, view.HERE_ACTION, view.COPY_ACTION):
         require(not ida_kernwin.unregister_action(name), "an action ends with its module")
 
 

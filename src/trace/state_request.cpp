@@ -1,4 +1,5 @@
 #include "state_request.hpp"
+#include <functional>
 #include <stdexcept>
 
 namespace chernobog::trace
@@ -114,6 +115,37 @@ void place_uses(Table &table, const LoadedRecording &recording, Progress *progre
         row.set("database_address", place ? Value::address(*place) : Value());
     }
 }
+
+// Lists the numbers of `size` bytes in some memory that are addresses of the
+// program in the database.
+Value find_pointers(const Table &table, size_t size,
+                    const std::function<std::optional<uint64_t>(uint64_t)> &find_address)
+{
+    // Two for each byte, which are no digits when it is not known.
+    std::string digits;
+    for (const Value &row : table.rows)
+    {
+        const std::string *bytes = row.find("bytes")->get_text();
+        digits += bytes ? *bytes : std::string(2 * *row.find("size")->get_number(), '?');
+    }
+    Value pointers = Value::list();
+    for (size_t at = 0; at + 2 * size <= digits.size(); at += 2 * size)
+    {
+        // The lowest byte comes first.
+        std::string number = "0x";
+        for (size_t byte = size; byte-- > 0;)
+            number += digits.substr(at + 2 * byte, 2);
+        const std::optional<uint64_t> address = parse_number(number);
+        const std::optional<uint64_t> place = address ? find_address(*address) : std::nullopt;
+        if (!place)
+            continue;
+        Value pointer = Value::object();
+        pointer.set("offset", Value::number(at / 2));
+        pointer.set("database_address", Value::address(*place));
+        pointers.push(std::move(pointer));
+    }
+    return pointers;
+}
 } // namespace
 
 Value ask_memory(const Context &context, Options &options)
@@ -130,7 +162,10 @@ Value ask_memory(const Context &context, Options &options)
                                   recorded = options.number("recorded_address"),
                                   physical = options.number("physical_address");
     const uint64_t size = options.number("size").value_or(default_memory);
+    const std::optional<uint64_t> pointers = options.number("pointers");
     options.finish();
+    if (pointers && ((*pointers != 4 && *pointers != 8) || uses))
+        throw std::invalid_argument("\"pointers\" can be 4 or 8 bytes long, without \"uses\"");
     if (address.has_value() + recorded.has_value() + physical.has_value() != 1)
         throw std::invalid_argument(
             "one of \"address\", \"recorded_address\" and \"physical_address\" is needed");
@@ -159,6 +194,12 @@ Value ask_memory(const Context &context, Options &options)
                 return;
             }
             report = describe_memory(store, event, moment, range, physical.has_value(), progress);
+            if (pointers)
+                report.facts.set(
+                    "pointers",
+                    find_pointers(
+                        report.table, size_t(*pointers), [&](uint64_t wanted)
+                        { return loaded->mapping.find_address(execution, setting, wanted); }));
             if (physical)
                 return;
             for (Value &row : report.table.rows)

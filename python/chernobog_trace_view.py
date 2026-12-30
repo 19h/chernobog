@@ -9,31 +9,139 @@ import ida_idaapi
 import ida_kernwin
 
 MENU = "ChernobogMenu"
+PATH = "Chernobog/"
+NOTES_PATH = "Chernobog/Notes in the pseudocode/"
 MANAGER_ACTION = "chernobog:traces"
 TIMELINE_ACTION = "chernobog:timeline"
-HERE_ACTION = "chernobog:timeline_here"
+REGISTERS_ACTION = "chernobog:registers"
+MEMORY_ACTION = "chernobog:memory"
+VALUES_ACTION = "chernobog:values"
 COVERAGE_ACTION = "chernobog:coverage"
 COLORS_ACTION = "chernobog:coverage_colors"
+# Windows, and what is done for all of them, with their titles and hints.
+WINDOWS = (
+    (
+        MANAGER_ACTION,
+        "open_manager",
+        "Execution Traces",
+        "Recordings of executions that belong to this database",
+    ),
+    (
+        TIMELINE_ACTION,
+        "open_timeline",
+        "Execution Timeline",
+        "What ran in the active recording, in its order",
+    ),
+    (
+        REGISTERS_ACTION,
+        "open_registers",
+        "Execution Registers",
+        "The registers before and after an event of the recording",
+    ),
+    (
+        MEMORY_ACTION,
+        "open_memory",
+        "Execution Memory",
+        "The memory before and after an event of the recording",
+    ),
+    (
+        VALUES_ACTION,
+        "open_values",
+        "Observed Values",
+        "Which values registers, memory and variables had",
+    ),
+    (
+        COVERAGE_ACTION,
+        "open_coverage",
+        "Execution Coverage",
+        "Which code ran, and colors for it in the windows of IDA",
+    ),
+    (
+        COLORS_ACTION,
+        "switch_colors",
+        "Show or hide coverage colors",
+        "Color what ran in the active recording, or remove these colors",
+    ),
+)
+HERE_ACTION = "chernobog:timeline_here"
+VALUES_HERE_ACTION = "chernobog:values_here"
+TARGETS_HERE_ACTION = "chernobog:targets_here"
+REGISTERS_HERE_ACTION = "chernobog:registers_here"
+MEMORY_HERE_ACTION = "chernobog:memory_here"
+FIRST_ACTION = "chernobog:first_here"
+LAST_ACTION = "chernobog:last_here"
+BOOKMARK_ACTION = "chernobog:bookmark"
+COPY_ACTION = "chernobog:copy_here"
+# What can be done with the code under the cursor, by methods of `actions.CodeActions`.
+HERE = (
+    (
+        HERE_ACTION,
+        "show_executions",
+        "Show recorded executions",
+        "All executions of this instruction in the active recording",
+    ),
+    (
+        VALUES_HERE_ACTION,
+        "show_values",
+        "Show observed values",
+        "The values of this variable or register, or of this instruction",
+    ),
+    (
+        TARGETS_HERE_ACTION,
+        "show_targets",
+        "Show recorded destinations",
+        "Where this instruction went, and how often",
+    ),
+    (
+        REGISTERS_HERE_ACTION,
+        "show_registers",
+        "Show recorded registers",
+        "The registers when this instruction runs next",
+    ),
+    (
+        MEMORY_HERE_ACTION,
+        "show_memory",
+        "Show recorded memory",
+        "What this data had, or what this instruction uses when it runs next",
+    ),
+    (FIRST_ACTION, "go_to_first", "Go to the first execution", "The first event at this address"),
+    (LAST_ACTION, "go_to_last", "Go to the last execution", "The last event at this address"),
+    (
+        BOOKMARK_ACTION,
+        "edit_bookmark",
+        "Bookmark the current event…",
+        "Name the event that the windows about the recording show",
+    ),
+    (
+        COPY_ACTION,
+        "copy_observation",
+        "Copy the observation as JSON",
+        "What the recording has about this instruction when it runs next",
+    ),
+)
+# Actions for how the pseudocode shows a recording begin like this.
+NOTES_ACTION = "chernobog:notes_"
 # Windows that show code of the database.
 CODE_WINDOWS = (ida_kernwin.BWN_DISASM, ida_kernwin.BWN_PSEUDOCODE)
 
 
 class Action(ida_kernwin.action_handler_t):
-    """Calls a method of the module. IDA keeps the action, but must not keep the module."""
+    """Calls a method of the module. IDA keeps the action, but must not keep the module.
 
-    def __init__(self, method, is_for_code=False):
+    `argument` is an additional one. An action for code also gets the context.
+    """
+
+    def __init__(self, method, argument=None, is_for_code=False):
         super().__init__()
         self.method = weakref.WeakMethod(method)
+        self.arguments = () if argument is None else (argument,)
         self.is_for_code = is_for_code
 
     def activate(self, context):
         method = self.method()
         if method is None:
             return 0
-        if self.is_for_code:
-            method(context.cur_ea)
-        else:
-            method()
+        method(*self.arguments, *((context,) if self.is_for_code else ()))
         return 1
 
     def update(self, context):
@@ -47,10 +155,22 @@ class Action(ida_kernwin.action_handler_t):
 class Menus(ida_kernwin.UI_Hooks):
     """Adds actions to the menus of windows that show code."""
 
+    def __init__(self, module):
+        super().__init__()
+        self.module = weakref.ref(module)
+
     def finish_populating_widget_popup(self, widget, popup, _context=None):
-        if ida_kernwin.get_widget_type(widget) in CODE_WINDOWS:
-            for name in (HERE_ACTION, COLORS_ACTION):
-                ida_kernwin.attach_action_to_popup(widget, popup, name, "Chernobog/")
+        kind = ida_kernwin.get_widget_type(widget)
+        module = self.module()
+        if kind not in CODE_WINDOWS or module is None:
+            return
+        for name, *_ in HERE:
+            ida_kernwin.attach_action_to_popup(widget, popup, name, PATH)
+        ida_kernwin.attach_action_to_popup(widget, popup, COLORS_ACTION, PATH)
+        if kind == ida_kernwin.BWN_PSEUDOCODE:
+            module.check_notes()
+            for name in module.note_actions:
+                ida_kernwin.attach_action_to_popup(widget, popup, name, NOTES_PATH)
 
 
 class TraceModule(ida_idaapi.plugmod_t):
@@ -61,51 +181,28 @@ class TraceModule(ida_idaapi.plugmod_t):
         self.hub = None
         self.manager = None
         self.timeline = None
+        self.registers = None
+        self.memory = None
+        self.values = None
         self.coverage = None
+        self.notes = None
+        self.actions = []
+        self.note_actions = []
         ida_kernwin.create_menu(MENU, "Chernobog", "Help")
-        actions = (
-            (
-                MANAGER_ACTION,
-                "Execution Traces",
-                Action(self.open_manager),
-                "Recordings of executions that belong to this database",
-            ),
-            (
-                TIMELINE_ACTION,
-                "Execution Timeline",
-                Action(self.open_timeline),
-                "What ran in the active recording, in its order",
-            ),
-            (
-                HERE_ACTION,
-                "Show recorded executions",
-                Action(self.show_address, is_for_code=True),
-                "All executions of this instruction in the active recording",
-            ),
-            (
-                COVERAGE_ACTION,
-                "Execution Coverage",
-                Action(self.open_coverage),
-                "Which code ran, and colors for it in the windows of IDA",
-            ),
-            (
-                COLORS_ACTION,
-                "Show or hide coverage colors",
-                Action(self.switch_colors),
-                "Color what ran in the active recording, or remove these colors",
-            ),
-        )
-        self.actions = [
-            name
-            for name, title, handler, tip in actions
-            if ida_kernwin.register_action(
-                ida_kernwin.action_desc_t(name, title, handler, None, tip, -1)
-            )
-        ]
-        for name in (MANAGER_ACTION, TIMELINE_ACTION, COVERAGE_ACTION, COLORS_ACTION):
-            ida_kernwin.attach_action_to_menu("Chernobog/", name, ida_kernwin.SETMENU_APP)
-        self.menus = Menus()
+        for name, method, title, tip in WINDOWS:
+            self.add_action(name, title, Action(getattr(self, method)), tip, PATH)
+        for name, method, title, tip in HERE:
+            self.add_action(name, title, Action(self.run_here, method, is_for_code=True), tip)
+        self.add_notes()
+        self.menus = Menus(self)
         self.menus.hook()
+
+    def add_action(self, name, title, handler, tip, path=None, flags=0):
+        description = ida_kernwin.action_desc_t(name, title, handler, None, tip, -1, flags)
+        if ida_kernwin.register_action(description):
+            self.actions.append(name)
+        if path:
+            ida_kernwin.attach_action_to_menu(path, name, ida_kernwin.SETMENU_APP)
 
     def run(self, _argument):
         self.open_manager()
@@ -118,6 +215,7 @@ class TraceModule(ida_idaapi.plugmod_t):
             from chernobog_trace.widgets import Hub
 
             self.hub = Hub()
+            self.hub.event_chosen.connect(self.find_notes().follow_soon)
         return self.hub
 
     def open_manager(self):
@@ -136,7 +234,7 @@ class TraceModule(ida_idaapi.plugmod_t):
 
         if self.timeline is None or self.timeline.is_closed:
             self.timeline = timeline_view.TimelineWindow(self.find_hub())
-        self.timeline.open_below_code(timeline_view.TITLE, coverage_view.TITLE)
+        self.timeline.open_near_code(timeline_view.TITLE, [coverage_view.TITLE])
         if number is not None:
             self.timeline.show(number)
         return self.timeline
@@ -157,12 +255,58 @@ class TraceModule(ida_idaapi.plugmod_t):
             self.coverage = coverage_view.CoverageWindow(
                 self.find_hub(), lambda *arguments: show_place()(*arguments)
             )
-        self.coverage.open_below_code(coverage_view.TITLE, timeline_view.TITLE)
+        self.coverage.open_near_code(coverage_view.TITLE, [timeline_view.TITLE])
         return self.coverage
 
     def show_place(self, number, name, options):
         """Shows only the executions of a place in a recording."""
         self.open_timeline().show(number, place=(name, options))
+
+    def open_state(self, window):
+        """Shows a window about the current event beside the code."""
+        from chernobog_trace import memory_view, register_view, values_view
+
+        titles = [module.TITLE for module in (register_view, memory_view, values_view)]
+        window.open_near_code(window.title, titles, is_below=False)
+        return window
+
+    def open_registers(self):
+        from chernobog_trace.register_view import RegisterWindow
+
+        if self.registers is None or self.registers.is_closed:
+            self.registers = RegisterWindow(self.find_hub(), weakref.proxy(self))
+        return self.open_state(self.registers)
+
+    def open_memory(self):
+        from chernobog_trace.memory_view import MemoryWindow
+
+        if self.memory is None or self.memory.is_closed:
+            self.memory = MemoryWindow(self.find_hub())
+        return self.open_state(self.memory)
+
+    def show_memory(self, text, is_recorded=False):
+        """Shows the memory that a text stands for, or what the current instruction uses."""
+        from chernobog_trace.memory import AUTOMATIC, RECORDING
+
+        self.open_memory().show(text, RECORDING if is_recorded else AUTOMATIC)
+
+    def open_values(self):
+        from chernobog_trace.values_view import ValuesWindow
+
+        if self.values is None or self.values.is_closed:
+            self.values = ValuesWindow(self.find_hub(), weakref.proxy(self))
+        return self.open_state(self.values)
+
+    def show_values(self, place, what, function=None):
+        """Shows the values that something had at an instruction.
+
+        `place` has its "address" in the database, or its "recorded_address".
+        """
+        self.open_values().show_place(place, what, function)
+
+    def show_variable(self, address, name):
+        """Shows the values of a variable of the function with this address."""
+        self.open_values().show_variable(address, name)
 
     def switch_colors(self):
         from chernobog_trace import TraceError, coverage_look
@@ -175,9 +319,48 @@ class TraceModule(ida_idaapi.plugmod_t):
         except TraceError as error:
             ida_kernwin.warning("Chernobog: %s" % error)
 
+    def run_here(self, method, context):
+        """Does something with the code under the cursor."""
+        from chernobog_trace.actions import CodeActions
+
+        CodeActions(self.find_hub(), self).run(method, context)
+
+    # ---- Notes ----
+
+    def add_notes(self):
+        """Adds a menu with the modes of the notes in the pseudocode."""
+        from chernobog_trace.note_modes import MODES
+
+        for mode, title in MODES:
+            name = NOTES_ACTION + mode
+            tip = "Show what the active recording tells about the lines of functions"
+            handler = Action(self.choose_notes, mode)
+            flags = ida_kernwin.ADF_CHECKABLE
+            self.add_action(name, title, handler, tip, NOTES_PATH, flags)
+            self.note_actions.append(name)
+        self.check_notes("off")
+
+    def find_notes(self):
+        if self.notes is None:
+            from chernobog_trace.note_modes import Notes
+
+            self.notes = Notes(weakref.proxy(self))
+        return self.notes
+
+    def choose_notes(self, mode):
+        self.find_notes().choose(mode)
+        self.check_notes()
+
+    def check_notes(self, mode=None):
+        """Marks the mode that is used."""
+        mode = mode or self.find_notes().mode()
+        for name in self.note_actions:
+            ida_kernwin.update_action_checked(name, name == NOTES_ACTION + mode)
+
     def __del__(self):
         self.menus.unhook()
-        for window in (self.coverage, self.timeline, self.manager):
+        windows = (self.coverage, self.timeline, self.registers, self.memory, self.values)
+        for window in (*windows, self.manager):
             if window is not None and not window.is_closed:
                 window.Close(ida_kernwin.PluginForm.WCLS_SAVE)
         for name in self.actions:

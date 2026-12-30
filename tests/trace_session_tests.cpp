@@ -636,6 +636,9 @@ void write_states(const fs::path &path)
     lane.instruction(lane.site(base + 0x1000, 0, {nop, 1}));
     lane.change(0, base + 0x2004);
     lane.change(1, 0x3041);
+    // Points to that instruction.
+    const uint8_t pointer[] = {0x01, 0x10, 0x40, 0x23, 0x81, 0x55, 0, 0};
+    lane.memory(base + 0x2018, {pointer, 8});
     lane.instruction(lane.site(base + 0x1001, 0, {nop, 1}));
 
     Output unloaded;
@@ -708,6 +711,12 @@ void test_states(const std::string &folder, const Place &place)
     check_text(rows(last, used) + " " + get(last, {"next"}),
                "1 write 0x558123401000 0x11000 0x558123402002 2 0506 null",
                "the last accesses before an event");
+    check_text(get(desk.ask("memory", 0,
+                            R"({"event":2,"address":"0x12000","size":39,"moment":"after",)"
+                            R"("pointers":8})"),
+                   {"pointers"}),
+               R"([{"offset":24,"database_address":"0x11001"}])",
+               "memory that points to the program");
     check_text(
         rows(desk.ask("memory", 0, R"({"event":2,"recorded_address":"0x558123402000","size":4})"),
              columns),
@@ -738,6 +747,8 @@ void test_states(const std::string &folder, const Place &place)
           R"({"event":1,"recorded_address":1,"uses":"execute"})",
           R"({"event":1,"recorded_address":1,"uses":"all","moment":"after"})",
           R"({"event":1,"recorded_address":1,"uses":"all","from":1,"before":2})",
+          R"({"event":1,"recorded_address":1,"uses":"all","pointers":8})",
+          R"({"event":1,"recorded_address":1,"pointers":2})",
           R"({"event":1,"recorded_address":1,"limit":2})"})
         check_text(error_of(desk.ask("memory", 0, options)), "\"invalid\"",
                    std::string("a question about memory that makes no sense: ") + options);

@@ -434,7 +434,9 @@ def check_functions(observations, colors, function):
             continue
         name = index.data()
         address = ida_name.get_name_ea(ida_idaapi.BADADDR, name)
-        if ida_funcs.get_func(address) is None:
+        # Functions of other modules have no code here that could run. IDA colors them.
+        is_imported = idc.get_segm_attr(address, idc.SEGATTR_TYPE) == idc.SEG_XTRN
+        if ida_funcs.get_func(address) is None or is_imported:
             continue
         found = {observations.describe(first, end) for first, end in idautils.Chunks(address)}
         wanted = next(

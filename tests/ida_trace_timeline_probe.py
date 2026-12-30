@@ -28,6 +28,7 @@ from trace_view_tools import (
     check_apart,
     check_beside_code,
     check_buttons,
+    click,
     place,
     recording,
     require,
@@ -56,20 +57,6 @@ def press(window, key, modifier=Modifier.NoModifier):
     QtWidgets.QApplication.sendEvent(window.table, override)
     require(override.isAccepted(), "a shortcut of IDA would take %s" % key)
     QtWidgets.QApplication.sendEvent(window.table, QtGui.QKeyEvent(types.KeyPress, key, modifier))
-
-
-def click(widget, point):
-    left = QtCore.Qt.MouseButton.LeftButton
-    for kind in (QtCore.QEvent.Type.MouseButtonPress, QtCore.QEvent.Type.MouseButtonRelease):
-        event = QtGui.QMouseEvent(
-            kind,
-            QtCore.QPointF(point),
-            QtCore.QPointF(widget.mapToGlobal(point)),
-            left,
-            left,
-            Modifier.NoModifier,
-        )
-        QtWidgets.QApplication.sendEvent(widget, event)
 
 
 def current(window):
