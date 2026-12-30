@@ -174,7 +174,7 @@ The default-promotion basis is revision
 and qualified by [native acceptance](https://github.com/19h/chernobog/actions/runs/39439056116).
 All six IDA 9.4 targets passed the complete paired corpus and compiled oracles,
 504 CoBRA SDK positives, 186 negative mutation rejections, and six Legacy
-fallback controls. The [promotion receipt](MBA_COBRA_PROMOTION.json) preserves
+fallback controls. The [promotion receipt](records/mba/MBA_COBRA_PROMOTION.json) preserves
 the exact source, vendor, fixture, and per-target report digests, plus the
 measured phase distributions. Full records are retained in that acceptance
 run's `cobra-native-*` and `cobra-promotion-result` artifacts. These measurements

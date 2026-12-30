@@ -1,7 +1,7 @@
 # Bounded rotate/add/XOR string recognition
 
 Chernobog recognizes a restricted class of native integer loops implementing
-the supplied source tree's rotate/add/XOR string transform. It proves the value
+a rotate/add/XOR string transform. It proves the value
 expression for every admitted loop index and every possible byte or word input,
 then separately validates the resulting text. The current ctree printer adds a
 transient annotation with the key, bound, unit width, encoding candidate, and
@@ -15,16 +15,12 @@ protected hello-world and the broader protected corpus remains **unknown**.
 Exact source and artifact hashes are recorded in
 [VMP_ROTATING_STRINGS_EVIDENCE.json](VMP_ROTATING_STRINGS_EVIDENCE.json).
 
-**Primary source basis**
+**Transform**
 
-The local source snapshot contains these distinct contracts:
-
-| Logical source reference | Observed operation |
+| Units | Operation |
 |---|---|
-| `vmp/core/intel.cc:22388–22396` | `EncryptString(const char *, key)` XORs each byte with the low 8 bits of `ROL32(key, i) + i`; emits the encrypted plaintext terminator |
-| `vmp/core/intel.cc:22399–22408` | The `os::unicode_char` overload uses `PushWord` and the low 16 bits of the same schedule; `i` counts words, including the terminator |
-| `vmp/runtime/string_manager.cc:139–153` | `VirtualString` iterates the recorded byte size and applies the byte transform, regardless of a later text interpretation |
-| `vmp/runtime/crypto.h:29–35` | The GNU `_rotl32` implementation uses a 32-bit native rotate with the count in CL |
+| Bytes | Each byte is XORed with the low 8 bits of `ROL32(key, i) + i`; the terminator is encrypted as well |
+| Words | Each word is XORed with the low 16 bits of the same schedule; `i` counts words, including the terminator |
 
 For unit width w in {8, 16} bits and zero-based unit index i, the admitted
 contract is:
@@ -42,8 +38,8 @@ Floating-point conversions, Boolean normalization, enums, volatile scalar
 operations, and unsupported operations are outside the admitted expression
 language.
 
-The byte transform alone cannot identify whether code came from the loader,
-`VirtualString`, or another producer with the same formula. The annotation
+The byte transform alone cannot identify whether code came from a loader, a
+string runtime, or another producer with the same formula. The annotation
 therefore names the operation and its proven parameters. It does not assert
 vendor identity or a unique source routine. UTF-16 text never selects the
 16-bit transform: the byte-encrypted UTF-16 fixture retains an 8-bit unit label.

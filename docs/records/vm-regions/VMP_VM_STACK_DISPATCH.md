@@ -10,11 +10,10 @@ its evidence consumers. It does not complete the review or establish whole-VM
 recovery. Source/artifact hashes and final measurements are in
 [VMP_VM_STACK_DISPATCH_EVIDENCE.json](VMP_VM_STACK_DISPATCH_EVIDENCE.json).
 
-The supplied tree's `core/intel.cc:16360–16370` explicitly emits `push operand;
-ret` for selected non-immediate near jumps. Its read/key-feedback and relative
-dispatch constructions are at lines 27795–27855. The observed binary supports
-this particular mapping; exact source-to-protector-build equivalence remains
-unknown, as recorded in [VMP_PAIRED_CORPUS.md](VMP_PAIRED_CORPUS.md).
+The protected binary contains `push operand; ret` in place of a non-immediate
+near jump, after a read with key feedback and a relative dispatch. How often
+other protected binaries use this form is unknown; the corpus is described in
+[VMP_PAIRED_CORPUS.md](../samples/VMP_PAIRED_CORPUS.md).
 
 ## Implemented contract
 

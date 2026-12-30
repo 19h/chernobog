@@ -162,7 +162,7 @@ Per run, capture admits at most 4,096 allocation attempts, 4,096 use attempts,
 retained snapshot bytes. This byte allowance is separate from final-write
 capture. Direct wide or big-endian read values are recorded as incomplete;
 the driver does not reread post-retirement memory to fabricate original bytes.
-See [temporal capture validation and limits](docs/VMP_TEMPORAL_STRINGS.md).
+See [temporal capture validation and limits](docs/records/strings/VMP_TEMPORAL_STRINGS.md).
 
 The separate static `rot32-xor` annotation proves a bounded typed integer
 expression against a literal-key byte or word schedule, then validates the
@@ -170,7 +170,7 @@ text encoding independently. It uses current ctree/native-origin and loaded
 image-byte checks, without rax execution or use-time lifetime evidence. Its
 label describes the transform parameters and an encoding candidate; it does
 not identify a unique vendor routine. See
-[static transform contracts and validation](docs/VMP_ROTATING_STRINGS.md).
+[static transform contracts and validation](docs/records/strings/VMP_ROTATING_STRINGS.md).
 
 For a restricted AArch64 store pattern, a plain 64-bit numeric CFString address
 can become an explicitly cast address expression with the same integer type and
@@ -290,7 +290,7 @@ an eligible concrete counterexample is falsification of the universal claim.
   **View > Open subviews > Chernobog evidence**. It links decoded/observed
   instruction edges, event order, allocation lifetimes, run stops, and branch
   checks, with explicit historical state after invalidation. See
-  [inspection contracts and limits](docs/VMP_EVIDENCE_VIEW.md).
+  [inspection contracts and limits](docs/records/vm-regions/VMP_EVIDENCE_VIEW.md).
 - `Cancel current-function rax exploration`: cancel queued runs; a rax call
   already in progress stops cooperatively at its next instruction boundary.
 - With `CHERNOBOG_AUTO=1`, automatic batch decompilation needs no target
@@ -329,9 +329,9 @@ and returns a code that `chernobog_rax_result_name()` renders as
 | `chernobog_solver_state(ea)` | Compact query identities and instruction-byte/owner navigation guards; does not validate current IR applicability |
 | `chernobog_vm_regions(ea)` | Read-only local VM-region candidates with register roles, support bytes and unresolved effects; no execution admission or semantic reuse |
 | `chernobog_vm_summaries(ea)` | Explicit bounded normal-completion local-effect summaries; shared references require UNSAT over registers, defined flags, memory and ordered accesses |
-| `chernobog_vm_trace_temporal(ea, seed, input_json, bindings_json)` | Explicit named ABI models and bounded temporal observations across native owners; separate completeness, no ordinary function publication. See `docs/VMP_REGION_TEMPORAL.md` |
-| `chernobog_vm_temporal_strings(ea, input_json, bindings_json)` | Four-run native read-stream observations with capture/lifetime/byte witnesses; separate exact freshness lease and Qt companion. See `docs/VMP_REGION_STRINGS.md` |
-| `chernobog_vm_temporal_prefix_strings(ea, input_json, bindings_json)` | Opt-in four-run observations from intact event prefixes ending at return or before an unexecuted region frontier. Retains exclusive sequence cutoffs and incomplete execution; Qt `show(..., prefix=True)`. See `docs/VMP_PREFIX_STRINGS.md` |
+| `chernobog_vm_trace_temporal(ea, seed, input_json, bindings_json)` | Explicit named ABI models and bounded temporal observations across native owners; separate completeness, no ordinary function publication. See `docs/records/vm-regions/VMP_REGION_TEMPORAL.md` |
+| `chernobog_vm_temporal_strings(ea, input_json, bindings_json)` | Four-run native read-stream observations with capture/lifetime/byte witnesses; separate exact freshness lease and Qt companion. See `docs/records/strings/VMP_REGION_STRINGS.md` |
+| `chernobog_vm_temporal_prefix_strings(ea, input_json, bindings_json)` | Opt-in four-run observations from intact event prefixes ending at return or before an unexecuted region frontier. Retains exclusive sequence cutoffs and incomplete execution; Qt `show(..., prefix=True)`. See `docs/records/strings/VMP_PREFIX_STRINGS.md` |
 | `chernobog_vm_temporal_string_state(ticket, lease)` | Validate the opaque capture lease, then compare exact input bytes, metadata, profile and model names for source navigation; no execution. Pass both fields returned by either temporal-string API; numeric tickets alone are rejected. |
 | `chernobog_vm_states(ea)` | Fresh captured registers associated with current VM-candidate role hypotheses; repeated visits, partial state, ordered captured accesses and function-boundary exits remain inspectable without admitting execution or merging states |
 | `chernobog_vm_transitions(ea)` | Explicit checks of at most 16 complete captured local transitions against symbolic summaries; SAT input consistency precedes output-mismatch checking, and query identities link to capture/run/sequence |
@@ -344,26 +344,26 @@ The workspace's **Native proofs** tab and green edges use the native inspector,
 with per-record freshness independent of the execution capture. Unresolved
 native candidates carry no target edge. Persisted ownership receipts and
 annotation text never supply proof records. See
-[native inspection contracts](docs/VMP_NATIVE_EVIDENCE_VIEW.md).
+[native inspection contracts](docs/records/vm-regions/VMP_NATIVE_EVIDENCE_VIEW.md).
 
 The **SMT queries** tab exposes actual solver checks under the captured
 microcode scope. It displays readable SMT-LIB, typed assignments, query roles
 and omission counts. These historical formulas do not assert current IR
 applicability or constitute native ABI inputs. Navigation checks are independent
 of rax capture and native proof freshness. See
-[solver inspection contracts](docs/VMP_SOLVER_EVIDENCE_VIEW.md).
+[solver inspection contracts](docs/records/vm-regions/VMP_SOLVER_EVIDENCE_VIEW.md).
 
 The **VM candidates** tab inspects a separate bounded native read/decode/dispatch
 model. It recognizes role permutations, forward/backward reads and table/relative
 dispatch scaffolds. Exact recomputation guards navigation; candidates add no
 proof edge and do not widen the current-function execution boundary. See
-[VM candidate contracts](docs/VMP_VM_REGIONS.md).
+[VM candidate contracts](docs/records/vm-regions/VMP_VM_REGIONS.md).
 
 Opening or reloading that workspace also requests local-effect summaries.
 Their references are distinct from syntax groups and require an actual
 equivalence query. The GUI checks both candidate and reference source records;
 polling reruns recognition only. These summaries admit no VM execution region
-or whole-handler rewrite. See [local effect contracts](docs/VMP_VM_SEMANTICS.md).
+or whole-handler rewrite. See [local effect contracts](docs/records/vm-regions/VMP_VM_SEMANTICS.md).
 
 Evidence strength is unchanged by the interface: `chernobog_rax_summary()`
 reports `available` only for the function the session currently owns, and

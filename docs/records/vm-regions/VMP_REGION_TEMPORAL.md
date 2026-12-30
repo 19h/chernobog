@@ -105,9 +105,9 @@ ctest --test-dir build --output-on-failure
 Accepted artifacts are under `build/vmp-region-temporal-final`, with the ordinary
 regression in `build/vmp-region-temporal-final-ordinary`.
 [VMP_REGION_TEMPORAL_EVIDENCE.json](VMP_REGION_TEMPORAL_EVIDENCE.json) records
-source, runtime, corpus and observation hashes. The supplied primary source
-`vmp/runtime/string_manager.cc` motivates lifetime tracking; these fixtures do
-not claim to call that particular routine.
+source, runtime, corpus and observation hashes. Strings that are decrypted into a
+fresh allocation, used and erased motivate lifetime tracking; these fixtures do
+not claim to call a protector's own string runtime.
 
 For M bindings, sorting costs O(M log M), then target lookup costs O(log M).
 The one-instruction thunk guard adds O(1) time/space per entered instruction,

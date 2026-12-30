@@ -100,11 +100,11 @@ def main():
             "-B",
             "tests/verify_native_after_return_archive.py",
             "--archive",
-            "docs/VMP_NATIVE_AFTER_RETURN_CAPTURE.json.gz.b64",
+            "docs/records/samples/VMP_NATIVE_AFTER_RETURN_CAPTURE.json.gz.b64",
             "--prior",
-            "docs/VMP_NATIVE_POST_SYSCALL_CAPTURE.json.gz",
+            "docs/records/samples/VMP_NATIVE_POST_SYSCALL_CAPTURE.json.gz",
             "--evidence",
-            "docs/VMP_NATIVE_AFTER_RETURN_EVIDENCE.json",
+            "docs/records/samples/VMP_NATIVE_AFTER_RETURN_EVIDENCE.json",
         ]
     )
     run(
@@ -113,13 +113,13 @@ def main():
             "-B",
             "tests/prepare_native_after_return_observation.py",
             "--prior",
-            "docs/VMP_NATIVE_POST_SYSCALL_CAPTURE.json.gz",
+            "docs/records/samples/VMP_NATIVE_POST_SYSCALL_CAPTURE.json.gz",
             "--prior-evidence",
-            "docs/VMP_NATIVE_POST_SYSCALL_EVIDENCE.json",
+            "docs/records/samples/VMP_NATIVE_POST_SYSCALL_EVIDENCE.json",
             "--after",
-            "docs/VMP_NATIVE_AFTER_RETURN_CAPTURE.json.gz.b64",
+            "docs/records/samples/VMP_NATIVE_AFTER_RETURN_CAPTURE.json.gz.b64",
             "--after-evidence",
-            "docs/VMP_NATIVE_AFTER_RETURN_EVIDENCE.json",
+            "docs/records/samples/VMP_NATIVE_AFTER_RETURN_EVIDENCE.json",
             "--output-dir",
             str(OUTPUT),
         ]

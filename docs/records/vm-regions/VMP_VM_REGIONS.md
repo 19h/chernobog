@@ -19,27 +19,25 @@ validated semantic summaries and proved summary reuse remain incomplete.
 `VMP_VM_REGIONS_EVIDENCE.json` attributes this checkpoint. Earlier manifests
 describe their own historical source states.
 
-## Source-derived contracts
+## Candidate contracts
 
-The supplied tree's `core/intel.cc` defines these native emission paths:
-
-| Source location | Observation | Implemented candidate contract |
-|---|---|---|
-| `AddReadCommand`, lines 27795–27827 | Forward read then advance, or backward decrement then read; optional decode and key feedback | Exact adjacent load/update ordering, matching byte count, distinct VIP/value/key roles |
-| `AddEndHandlerCommands`, lines 27838–27860 | Signed dword offset added to a dispatch register; indirect jump | Dword read, explicit x64 sign extension, full-width base addition and register jump |
-| `InitCommands`, lines 28762–28781 | Byte opcode indexes a pointer table | Byte zero-extension, pointer-width indexed jump; x64 base register or x86 absolute table displacement |
-| `InitCommands`, lines 28595–28660 | Register-role selection varies | Canonical register slices and role-based data dependencies; no fixed register names |
-| `CloneHandler`, lines 27863 onward; lines 30169–30188 | Handlers are cloned | Native addresses remain distinct; normalized syntax is available for comparing candidates |
-| `core/processors.cc`, `ValueCryptor::Init`, lines 713 onward | Up to 101 immediate/unary transforms | A 128-instruction window covers this transform-count bound and dispatch scaffold |
+| Handler form | Implemented candidate contract |
+|---|---|
+| Forward read then advance, or backward decrement then read; optional decode and key feedback | Exact adjacent load/update ordering, matching byte count, distinct VIP/value/key roles |
+| Signed dword offset added to a dispatch register; indirect jump | Dword read, explicit x64 sign extension, full-width base addition and register jump |
+| Byte opcode indexes a pointer table | Byte zero-extension, pointer-width indexed jump; x64 base register or x86 absolute table displacement |
+| Register roles vary between handlers | Canonical register slices and role-based data dependencies; no fixed register names |
+| The same handler occurs several times | Native addresses remain distinct; normalized syntax is available for comparing candidates |
+| Long sequences of immediate/unary transforms | A window of 128 instructions bounds the transforms and the dispatch scaffold |
 
 Supported decoder operations are add, subtract, XOR, rotate left/right,
 increment/decrement, negate, NOT and dword byte-swap. Stateful candidates must
 contain the corresponding key-feedback operation. The x64 dword key-update
 form retains its push, low-dword stack operation and pop; it is not treated
 as an unqualified full-register XOR. No stack access or exception is erased.
-The inspected source currently selects XOR for the initial key mixing; the
-candidate recognizer also admits the structurally corresponding add/subtract
-forms without attributing them to that generator revision.
+The initial key mixing can be XOR; the candidate recognizer also admits the
+structurally corresponding add/subtract forms without attributing them to a
+generator.
 
 Candidates require one contiguous sequence of decoded instructions with no
 alternate entry inside it. Unsupported prefixes, high-byte aliases, address
@@ -113,7 +111,7 @@ still require dedicated lifecycle coverage.
 
 | ID | Assumption and dependent result | Stress test / falsification probe |
 |---|---|---|
-| V1 | The supplied source's native dispatch scaffolds are relevant to the target corpus. Source-specific expected coverage depends on this. | Hash the source; use independent x86/x64 motifs derived from its contracts. Protected emitted-fixture equivalence and protector settings remain unknown. |
+| V1 | The dispatch scaffolds above are relevant to the target corpus. Expected coverage depends on this. | Use independent x86/x64 motifs that implement the same contracts. Protected emitted-fixture equivalence and protector settings remain unknown. |
 | V2 | IDA's decoded widths, register slices, function ownership and entry xrefs describe the inspected native sequence. | Execute production decoding on both architectures; reject altered bytes, alternate entries, wrong strides, aliases and unsupported partial writes. Missing external entries cannot be inferred from absent IDB xrefs. |
 | V3 | Structural recognition supports candidate classification only. | Require `truth=candidate`, explicit unresolved effects and no target/edge or execution-admission field. Do not infer a VM or vendor from the motif. |
 | V4 | Logical state requires more than a native handler address. | Compare changed VIP/key/context/memory/publication values and unknown state; require inequality. Production state recovery remains pending. |

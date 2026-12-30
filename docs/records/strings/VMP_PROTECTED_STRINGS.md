@@ -36,8 +36,7 @@ The function decrypts `secret!` and `second!`, consumes each as eight individual
 byte reads including the terminating NUL, zeroes each 16-byte allocation and
 releases it. Chernobog's allocation model reuses addresses; reuse by the native
 allocator is not asserted. This is an independent workload protected by the
-console, not a claim that it invokes the source tree's `VirtualString` routine.
-That routine remains primary motivation: `vmp/runtime/string_manager.cc`.
+console, not a claim that it invokes the protector's own string runtime.
 
 The matrix uses mutation, virtualization and combined protection at seeds 0, 1
 and 12648430 (`0xC0FFEE`). The final seed was reserved before these measurements;
@@ -123,7 +122,7 @@ execution complexity.
 - **Medium:** a byte-correct protected native result can coexist with zero
   analysis yield. Keep behavior correctness, recovery and abstentions separate.
 - **Low:** fixed input and host translation limit extrapolation. Wider
-  architectures, interleaved reads and actual protected `VirtualString` callers
+  architectures, interleaved reads and callers of the protector's own string runtime
   remain unmeasured by this corpus.
 
 QG1: technical results only. QG2: S1–S5 and falsification probes registered.

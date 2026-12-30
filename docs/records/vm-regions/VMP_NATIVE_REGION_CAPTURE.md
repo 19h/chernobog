@@ -14,26 +14,26 @@ input memory. Those failures are retained, not counted as recovered behavior.
 
 ## Production integration
 
-- [native_region.hpp](../src/vm/native_region.hpp) and
-  [native_region.cpp](../src/vm/native_region.cpp) define an immutable native
+- [native_region.hpp](../../../src/vm/native_region.hpp) and
+  [native_region.cpp](../../../src/vm/native_region.cpp) define an immutable native
   instruction allowlist, independent of `FuncRange` ownership. Planning follows
   syntactic direct targets, conditional alternatives and possible call
   continuations. It does not enumerate indirect destinations or establish
   path feasibility. Existing foreign functions and shared native code can be
   included without altering their IDA owners.
-- [emu_driver.cpp](../src/hybrid/emu_driver.cpp) exposes a distinct
+- [emu_driver.cpp](../../../src/hybrid/emu_driver.cpp) exposes a distinct
   `emulate_region` entry point. Ordinary `emulate_from` retains its function
   boundary. Region entry requires the current image/generation identity,
   strict permissions and an empty event sink. Before each admitted instruction,
   its exact current emulator bytes and size must match the immutable plan.
   A changed instruction stops capture before it executes.
-- [ida_native_trace.cpp](../src/vm/ida_native_trace.cpp) takes a fresh selected
+- [ida_native_trace.cpp](../../../src/vm/ida_native_trace.cpp) takes a fresh selected
   function/image snapshot and returns an ephemeral JSON capture. Instruction
   planning uses IDA's mode-aware native decoder, checking decoded bytes against
   the snapshot. Native register samples, ordered memory accesses, native edges,
   entered instruction records, final written bytes and explicit stop reasons
   are retained. IDB ownership is observational metadata.
-- [evidence.cpp](../src/hybrid/evidence.cpp) rejects an entire attempted ordinary
+- [evidence.cpp](../../../src/hybrid/evidence.cpp) rejects an entire attempted ordinary
   evidence publication if any input run has native-region scope. Region outcomes
   also cannot establish the driver's ordinary function-level conclusions.
   Known environment/callee summaries are disabled for these captures.
@@ -80,7 +80,7 @@ Capstone 5.0.7 independently checks all **5,325 entered instruction records**
 in the final matrix. Their bytes match the file-backed corpus inputs and their
 sizes match the independent decode. There are zero size, byte or linear-successor
 disagreements. The reproducible verifier is
-[verify_vm_native_region_decode.py](../tests/verify_vm_native_region_decode.py).
+[verify_vm_native_region_decode.py](../../../tests/verify_vm_native_region_decode.py).
 Its red control against the rejected i386 matrix retains the exact 18 failures.
 
 The native planner also stops before 16-bit BSWAP encodings. Intel specifies

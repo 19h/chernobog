@@ -4,8 +4,7 @@ Review rows 1b and 2a require exact native effects with independent flag
 knowledge. The prior plugin discarded its abstract state at `ROL`, `ROR`,
 `RCL` and `RCR`. All four forms now have portable transfers and production
 register/local-memory consumers in 32-bit and 64-bit execution modes [R1–R3].
-The current VMP emitter snapshot contains these forms; its source hash differs
-from the original review snapshot, and both identities remain recorded [R6].
+Native mutation can insert these forms; how often is not established [R6].
 
 ## Production contract [R1–R3]
 
@@ -155,12 +154,12 @@ Source, report, binary, tool and plugin identities are recorded in
 | R3 | Known/value masks and complete local operands describe the abstract state. Partial-flag and alias conclusions depend on this. | Join compatible CF completions over all 729 flag profiles; exercise unknown inputs/counts, AH/CL aliases, zero extension, masked-zero and ring-cycle distinctions. |
 | R4 | Hash-bound tools and translated runs describe the measured scope. Native counts and matched comparisons depend on this. | Rehash sources, binaries, plugins, IDA, image, cross compiler, static library and reports; reject changed identities. A physical-machine result or rebuilt image is a separate observation. |
 | R5 | Local memory provenance and current publication dependencies remain valid. Memory/freshness/read-only conclusions depend on this. | Establish each RMW operand by a local store; initial writable memory must remain unresolved. Patch, query immediately, reanalyze and restore; compare ownerless inventories. Extend separate persistence/rebase/undo controls before claiming the full lifecycle. |
-| R6 | The current emitter forms can occur in future protected fixtures. Expected VMP benefit depends on this. | Retain both distinct source hashes, generate source-controlled paired fixtures and inspect emitted heads. The supplied 75-node initializer has zero rotate heads; wider protected gain is unknown. |
+| R6 | These forms can occur in future protected fixtures. Expected VMP benefit depends on this. | Generate source-controlled paired fixtures and inspect emitted heads. The supplied 75-node initializer has zero rotate heads; wider protected gain is unknown. |
 
 **High impact:** four native operations now retain independently useful
 register, memory and flag facts. **Medium impact:** unknown incoming carry can
 still leave CF and selected RCL OF exact. **Medium impact risk:** translated
-oracles, mutable package inputs and a distinct emitter snapshot bound
+oracles, mutable package inputs and unmeasured protector versions bound
 generalization. **Low impact:** conservative full-cycle OF abstention trades
 potential precision for an explicit contract. Wider protected effectiveness
 and the full review remain in progress.
@@ -171,6 +170,6 @@ aliases, flags, owned/ownerless facts and freshness controls are covered at
 the stated scope. QG4: integer counts, bit units and time/space bounds are
 reproducible. QG5: zero-count/full-cycle distinctions, unknown carry, undefined
 OF, exceptional execution and translation retain explicit bounds. QG6:
-Intel SDM, actual local emitter hashes and recorded primary process/IDA
+Intel SDM and recorded primary process/IDA
 artifacts establish provenance. QG7: protected effectiveness and remaining
 architecture/lifecycle coverage are explicit unknowns.

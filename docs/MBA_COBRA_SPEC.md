@@ -4,7 +4,7 @@ Status: qualified default integration for the six pinned IDA 9.4 native targets.
 The selectable backend, cooperative budgets, proof receipts, patched dependency
 checks, and frozen promotion gates are implemented. CoBRA is the default
 algebraic generator; Legacy remains selectable and supports CoBRA-disabled
-builds. The [qualification receipt](MBA_COBRA_PROMOTION.json) binds the paired
+builds. The [qualification receipt](records/mba/MBA_COBRA_PROMOTION.json) binds the paired
 runtime measurements and gate results to their source revision. Other runtime
 versions and unmeasured binaries require separate qualification.
 

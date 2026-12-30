@@ -13,7 +13,7 @@ metrics, broader string/CFG fixtures or source-build attestation.
 
 ## Execution and oracle
 
-[pair32.S](../tests/vmp_corpus/pair32.S) implements the two independent arithmetic
+[pair32.S](../../../tests/vmp_corpus/pair32.S) implements the two independent arithmetic
 functions using the i386 calling convention. A separate wrapper passes three
 stack arguments, captures EFLAGS immediately after return, records the 32-bit
 unsigned result, and measures SP relative to the expected post-call argument
@@ -52,9 +52,7 @@ recipe, while the image ID identifies the environment actually used. Future
 package updates can change a rebuilt image and must be recorded anew.
 
 Only the supplied macOS protector and the existing test-only seed interposition
-run on the host. The protector accepts ELF32 directly; `vmp/core/core.cc:547–548`
-selects among PE, Mach-O and ELF loaders, and `core/elffile.cc` implements the ELF
-format. No license data is read. Packing is requested off with the same project,
+run on the host. The protector accepts ELF32 input directly. No license data is read. Packing is requested off with the same project,
 VM and procedure options as the x64 corpus; implicit license-dependent flags and
 exact source-to-console build equivalence remain unknown.
 

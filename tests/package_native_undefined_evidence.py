@@ -64,7 +64,7 @@ def main():
         "tests/verify_vm_native_region_decode.py",
         "tests/vmp_native/native_read_strings.S",
         "tests/run_vmp_strings.py",
-        "docs/VMP_UNDEFINED_RESULTS.md",
+        "docs/records/vm-regions/VMP_UNDEFINED_RESULTS.md",
     ]
     for name in source_names:
         add(name)
@@ -105,7 +105,7 @@ def main():
     archive = {"schema": 1, "files": files, "binary_files": binaries}
     canonical = (json.dumps(archive, sort_keys=True, separators=(",", ":")) + "\n").encode()
     compressed = gzip.compress(canonical, mtime=0)
-    archive_name = "docs/VMP_UNDEFINED_RESULTS_CAPTURE.json.gz"
+    archive_name = "docs/records/vm-regions/VMP_UNDEFINED_RESULTS_CAPTURE.json.gz"
     (root / archive_name).write_bytes(compressed)
     audit = json.loads(files["build/undefined-final-audit.json"]["text"])
     evidence = {
@@ -139,7 +139,7 @@ def main():
         "assumptions": ["U1", "U2", "U3", "U4", "U5"],
         "review_complete": False,
     }
-    (root / "docs/VMP_UNDEFINED_RESULTS_EVIDENCE.json").write_text(
+    (root / "docs/records/vm-regions/VMP_UNDEFINED_RESULTS_EVIDENCE.json").write_text(
         json.dumps(evidence, indent=2) + "\n"
     )
     print(json.dumps(evidence["archive"], sort_keys=True))

@@ -58,8 +58,8 @@ def main():
         "tests/verify_native_undefined_slices.py",
         "tests/verify_vm_native_region_decode.py",
         "tests/package_native_extension_evidence.py",
-        "docs/VMP_NATIVE_EXTENSION_QUOTA.md",
-        "docs/VMP_IMPLEMENTATION.md",
+        "docs/records/vm-regions/VMP_NATIVE_EXTENSION_QUOTA.md",
+        "docs/records/VMP_IMPLEMENTATION.md",
         "build/native-extension-fixture-v3/corpus.json",
         "build/protected-strings-db33-v1/strings.json",
         "build/native-extension-component.txt",
@@ -85,9 +85,11 @@ def main():
         data = (root / name).read_bytes()
         assert not re.search(rb"/Users/[A-Za-z0-9_.-]+/", data), name
         binaries[name] = {"sha256": sha(data), "base64": base64.b64encode(data).decode()}
-    historical_path = "docs/VMP_UNDEFINED_RESULTS_CAPTURE.json.gz"
+    historical_path = "docs/records/vm-regions/VMP_UNDEFINED_RESULTS_CAPTURE.json.gz"
     historical_data = (root / historical_path).read_bytes()
-    previous = json.loads((root / "docs/VMP_UNDEFINED_RESULTS_EVIDENCE.json").read_text())
+    previous = json.loads(
+        (root / "docs/records/vm-regions/VMP_UNDEFINED_RESULTS_EVIDENCE.json").read_text()
+    )
     assert sha(historical_data) == previous["archive"]["sha256"]
     historical = json.loads(gzip.decompress(historical_data))
     corpus = json.loads(files["build/protected-strings-db33-v1/strings.json"]["text"])
@@ -119,7 +121,7 @@ def main():
         + "\n"
     ).encode()
     compressed = gzip.compress(canonical, mtime=0)
-    archive_name = "docs/VMP_NATIVE_EXTENSION_QUOTA_CAPTURE.json.gz"
+    archive_name = "docs/records/vm-regions/VMP_NATIVE_EXTENSION_QUOTA_CAPTURE.json.gz"
     (root / archive_name).write_bytes(compressed)
     evidence = {
         "schema": 1,
@@ -149,7 +151,7 @@ def main():
         "assumptions": ["N1", "N2", "N3", "N4", "N5"],
         "review_complete": False,
     }
-    (root / "docs/VMP_NATIVE_EXTENSION_QUOTA_EVIDENCE.json").write_text(
+    (root / "docs/records/vm-regions/VMP_NATIVE_EXTENSION_QUOTA_EVIDENCE.json").write_text(
         json.dumps(evidence, indent=2) + "\n"
     )
     print(json.dumps(evidence["archive"], sort_keys=True))

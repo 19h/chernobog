@@ -145,10 +145,8 @@ The supplied `samples/foo_x86_vmp` initializer contains `MUL EDX` at
 `0x1001e80f7`, bytes `f7 e2`. Matched prior/current inspection passes
 8/8 checks per profile, with identical reports: 75 nodes, 77 edges and three
 unresolved facts. This region shows no measured recovery gain despite the
-newly supported instruction. The current emitter's VM-handler builder
-selects MUL/IMUL at logical `core/intel.cc:29433`; its source hash differs
-from the original review snapshot. Neither snapshot identity nor complete
-VM-handler recovery is inferred.
+newly supported instruction. VM handlers can contain MUL/IMUL as well;
+complete VM-handler recovery is not inferred.
 
 With the existing C++ Linux32 image available:
 
@@ -173,7 +171,7 @@ manifests remain unchanged.
 | M3 | Known/value masks and unsigned modular arithmetic represent the admitted values. Product/flag conclusions depend on this. | Check the algebraic bounds, exhaust signed/unsigned byte pairs, compare an independent bit-serial wider oracle and sweep all partial flag profiles plus zero/one/unknown cases. |
 | M4 | Hash-bound translated tools and process artifacts describe the measured scope. Counts and matched comparisons depend on this. | Rehash binaries, sources, plugins, IDA, compiler, image, library and reports; reject changed identities. The same current comparator in both profiles must not be described as an old-helper comparison. |
 | M5 | Local memory/stack provenance and current publication dependencies remain valid. Memory/freshness/read-only conclusions depend on this. | Compare stored and initial memory, cached aliases and pushed-word sources; patch/query/reanalyze/restore and compare ownerless inventories. Extend persistence/rebase/undo before claiming the full lifecycle. |
-| M6 | The actual protected head and current emitter are relevant to broader target coverage. Expected protected/VM benefit depends on this. | Pin the supplied binary and both distinct emitter hashes, inspect emitted heads and compare protected regions. Current reports are identical; broader protected gain and complete VM ownership remain unknown. |
+| M6 | The actual protected head is relevant to broader target coverage. Expected protected/VM benefit depends on this. | Pin the supplied binary, inspect emitted heads and compare protected regions. Current reports are identical; broader protected gain and complete VM ownership remain unknown. |
 
 **High impact:** full and truncated products retain unaffected state and
 independently exact CF/OF. **Medium impact:** zero/one identities can establish

@@ -535,7 +535,7 @@ Primary references: [SMT-LIB bitvectors](https://smt-lib.org/theories-FixedSizeB
 [functional arrays](https://smt-lib.org/theories-ArraysEx.shtml), and
 [counterexample-guided synthesis](https://people.csail.mit.edu/asolar/SynthesisCourse2020/Lecture10.htm).
 
-The source-hashed [validation receipt](MBA_SMT_VALIDATION.json) records the native
+The source-hashed [validation receipt](records/mba/MBA_SMT_VALIDATION.json) records the native
 control comparisons, complete CTest result, and actual IDA normal/deep/normal
 captures. It describes the recorded artifact, including remaining unsupported
 cases; it is not an assertion about every protected binary.

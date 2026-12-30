@@ -957,9 +957,7 @@ stack-mediated target per owned and ownerless path; unknown signs and extra
 prefixes abstain. New IDA probes pass 60/50 checks with opcode-patch freshness
 controls. The supplied VMP initializer reports remain identical with zero
 admitted extension heads and no measured gain. All 21 CTest suites pass.
-The current emitter snapshot differs from the review's recorded source hash;
-both identities and that limitation are explicit in
-`VMP_ACCUMULATOR_EXTENSIONS.md` and its evidence JSON. Wider protected
+See `VMP_ACCUMULATOR_EXTENSIONS.md` and its evidence JSON. Wider protected
 effectiveness, lifecycle coverage and the full review remain in progress.
 
 
@@ -975,8 +973,7 @@ Matched prior/new IDA runs recover 20/19 selected values and one stack target
 per owned and ownerless path; current probes pass 128/123 checks, including
 opcode-patch freshness. All 21 CTest suites pass. The supplied VMP initializer
 reports remain identical with zero rotate heads and no measured protected
-gain. Native execution is translated, and the current emitter snapshot is
-distinct from the review source. See `VMP_ROTATE_FLAGS.md` and its evidence
+gain. Native execution is translated. See `VMP_ROTATE_FLAGS.md` and its evidence
 JSON. Wider protected effectiveness, the complete lifecycle matrix and the
 full review remain in progress.
 

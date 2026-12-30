@@ -14,14 +14,13 @@ recognition remain incomplete. Source and artifact hashes, complete production
 probe records, and validation outcomes are in
 [VMP_TEMPORAL_STRINGS_EVIDENCE.json](VMP_TEMPORAL_STRINGS_EVIDENCE.json).
 
-**Source basis and implementation**
+**Lifetime and implementation**
 
-`vmp/runtime/string_manager.cc:139–183` allocates a byte buffer, decrypts into
-it, exposes its pointer, and zeros/deletes it on release. Its observed SHA-256 is
-`ea4ec11e0317a6508c2d14c4032e368259c98b1955072987171c7306718e3c4d`.
+A protected string can live only for its use: a buffer is allocated, the bytes are
+decrypted into it, its pointer is used, and it is zeroed and freed on release.
 The test fixtures exercise that lifetime shape using an independent constant-XOR
-transform. They are not emitted VMP code and do not validate the source's
-rotating-key transform.
+transform. They are not emitted VMP code and do not validate a rotating-key
+transform.
 
 | Component | Contract |
 |---|---|
@@ -142,7 +141,7 @@ during development was corrected; the existing three ABI controls pass.
 | T2 | Hook scalar values represent original reads; directly executed snapshots depend on this. | Executed RMW ciphertext control; larger/big-endian values abstain. Broader architecture-specific hook validation remains. |
 | T3 | Selected-function context plus source/occurrence identifies the correspondence being compared. | Vary actual addresses/generations, insert failed allocations or zero-byte uses, and reject missing/conflicting runs. Nested native callee execution remains outside the driver contract. |
 | T4 | Function/consumed bytes and the admitted entry profile still match at publication/printing. | Patch the key or code, edit the post-seal profile, refresh cached pseudocode, and require removal. Restoring identical bytes can revalidate exact evidence. |
-| T5 | The supplied VMP source motivates the lifetime problem; VMP-specific coverage depends on actual protected output. | Run a paired, provenance-recorded protected corpus. These independent fixtures cannot satisfy that coverage claim. |
+| T5 | Strings erased after use motivate the lifetime problem; VMP-specific coverage depends on actual protected output. | Run a paired, provenance-recorded protected corpus. These independent fixtures cannot satisfy that coverage claim. |
 
 **Bounded additional findings and quality gates**
 

@@ -13,7 +13,7 @@ model. It assigns neither function ownership nor VM execution permission.
 
 Source and artifact hashes, native results, and IDA checks are recorded in
 [VMP_VM_PATHS_EVIDENCE.json](VMP_VM_PATHS_EVIDENCE.json). The prior
-[entry-decoding checkpoint](VMP_DIRECT_JUMP_DECODE.md) remains a prerequisite.
+[entry-decoding checkpoint](../native-x86/VMP_DIRECT_JUMP_DECODE.md) remains a prerequisite.
 
 **Observed protected paths**
 
@@ -51,7 +51,7 @@ that a concrete target is unique or that its execution is admitted.
 
 **Implementation and boundaries**
 
-[region.cpp](../src/vm/region.cpp) validates the complete ordered path. Ordinary
+[region.cpp](../../../src/vm/region.cpp) validates the complete ordered path. Ordinary
 steps must be physically adjacent; a discontiguous successor requires an explicit
 direct jump to that exact instruction. Overlapping instructions, alternate
 entries and any instruction after the terminal dispatch reject the candidate.
@@ -59,7 +59,7 @@ Pattern selection tolerates modeled flag operations,
 overwritten pre-read value writes and scratch writes to a saved key. Every source
 instruction remains in `Candidate.support` for symbolic evaluation.
 
-[ida_regions.cpp](../src/vm/ida_regions.cpp) anchors inspection at the selected
+[ida_regions.cpp](../../../src/vm/ida_regions.cpp) anchors inspection at the selected
 IDA function. Existing fallthrough and near-jump xrefs may expose initialized,
 executable ownerless instructions in the same mode. Calls are not followed;
 another function owner stops traversal. No bytes, code items, xrefs or ownership
@@ -67,7 +67,7 @@ are created by inspection. Candidate provenance now includes ordered instruction
 address/size spans and concatenated bytes. `end` follows the final dispatch and
 is not a bounding address for a discontiguous path.
 
-[observations.cpp](../src/vm/observations.cpp) checks recorded code writes against
+[observations.cpp](../../../src/vm/observations.cpp) checks recorded code writes against
 each actual instruction span. A write to a lower-address path block invalidates
 runtime code identity; a write into an unvisited gap does not. Exact ordered
 execution samples remain required before a captured transition can be checked.

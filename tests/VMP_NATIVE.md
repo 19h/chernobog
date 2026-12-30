@@ -1,12 +1,12 @@
 # VMP review: native-analysis implementation checkpoint
 
 2026-09-21. Full objective status: **incomplete, active**. The requirement ledger
-is [VMP_IMPLEMENTATION.md](../docs/VMP_IMPLEMENTATION.md). This report verifies
+is [VMP_IMPLEMENTATION.md](../docs/records/VMP_IMPLEMENTATION.md). This report verifies
 the changes below; it does not imply protected-binary corpus coverage or full
 VM recovery.
 
 The subsequent get-PC and linked ELF32 checkpoint is documented in
-[VMP_GET_PC.md](../docs/VMP_GET_PC.md), with separate artifact hashes and scoped
+[VMP_GET_PC.md](../docs/records/native-x86/VMP_GET_PC.md), with separate artifact hashes and scoped
 results. Historical hashes and run outcomes below remain unchanged.
 
 The production plugin now uses a portable x86 flag model and a bounded,
@@ -54,7 +54,7 @@ This table records the earlier plugin checkpoint. The current
 `RET imm16` implementation changes the 12-case stack fixture's classification
 to three exact, five unresolved, three rejected and one adjusted metadata
 case. The current plugin retains the adjustment and stack write without adding
-a jump edge; see `docs/VMP_RET_IMM16_STACK_TRANSFER.md` for fresh controls.
+a jump edge; see `docs/records/native-x86/VMP_RET_IMM16_STACK_TRANSFER.md` for fresh controls.
 
 The final IDA artifact for this checkpoint has SHA-256
 `d4d331daa93784b18ed4c320cbf3417cb8a78c0a0a0735e2fa8b1191df53e343`.

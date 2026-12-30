@@ -116,7 +116,7 @@ python3 -B tests/run_vmp_region_temporal.py \
 Source and artifact hashes are recorded in
 [VMP_PREFIX_STRINGS_EVIDENCE.json](VMP_PREFIX_STRINGS_EVIDENCE.json). Existing
 corpus provenance and independent native byte oracles remain documented in
-[VMP_REGION_TEMPORAL.md](VMP_REGION_TEMPORAL.md) and
+[VMP_REGION_TEMPORAL.md](../vm-regions/VMP_REGION_TEMPORAL.md) and
 [VMP_PROTECTED_STRINGS.md](VMP_PROTECTED_STRINGS.md).
 
 ## Bounded findings and quality gates

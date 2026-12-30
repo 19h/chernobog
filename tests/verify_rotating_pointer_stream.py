@@ -23,7 +23,10 @@ def annotations(record):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence", default="docs/VMP_ROTATING_POINTER_STREAM_EVIDENCE.json")
+    parser.add_argument(
+        "--evidence",
+        default="docs/records/strings/VMP_ROTATING_POINTER_STREAM_EVIDENCE.json",
+    )
     args = parser.parse_args()
     evidence = json.loads(Path(args.evidence).read_text())
     require(evidence["schema_version"] == 1, "evidence schema")

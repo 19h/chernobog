@@ -16,9 +16,9 @@ unresolved.
 
 ## Implementation and contract
 
-The portable implementation is [boundary.cpp](../src/vm/boundary.cpp), with
-its plain-data interface in [boundary.hpp](../src/vm/boundary.hpp). The
-production adapter is [ida_regions.cpp](../src/vm/ida_regions.cpp).
+The portable implementation is [boundary.cpp](../../../src/vm/boundary.cpp), with
+its plain-data interface in [boundary.hpp](../../../src/vm/boundary.hpp). The
+production adapter is [ida_regions.cpp](../../../src/vm/ida_regions.cpp).
 
 The adapter verifies a current, loaded executable code item, its complete
 instruction span, byte ownership, mode, and current native bytes. Shared
@@ -91,7 +91,7 @@ require additional models before any execution admission.
 
 ## Measurements
 
-The runner [run_vmp_boundaries.py](../tests/run_vmp_boundaries.py) verifies
+The runner [run_vmp_boundaries.py](../../../tests/run_vmp_boundaries.py) verifies
 the existing paired corpus, input, plugin, IDA and harness identities. It
 starts ten isolated IDA processes per architecture: original plus mutation,
 virtualization and combined variants for seeds 0, 1 and 12,648,430. The normal

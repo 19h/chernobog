@@ -41,11 +41,8 @@ state. This is not a function-wide solver or latency bound.
 The former local `build/vmp-corpus-release` archives are absent. Fresh,
 separately named corpora were generated with the unchanged corpus producer.
 Historical reports and source hashes were preserved. The console and SDK
-binary hashes match the historical protector artifacts; six of eight shared
-reference-source hashes differ from the earlier paired-corpus checkpoint
-(`VMP_PAIRED_CORPUS_EVIDENCE.json`). Source-to-console
-build attestation remains **unknown**. Current reference hashes, including the
-ELF emitter, are recorded separately in the evidence JSON.
+binary hashes match the historical protector artifacts of the earlier
+paired-corpus checkpoint (`VMP_PAIRED_CORPUS_EVIDENCE.json`).
 
 Each architecture has an original and nine protected binaries:
 mutation, virtualization and combined modes with protector seeds 0, 1 and

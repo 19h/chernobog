@@ -15,7 +15,7 @@ Artifact and source hashes are in
 
 **Production behavior**
 
-[native_engine.cpp](../src/ida_analysis/native_engine.cpp) queues direct near
+[native_engine.cpp](../../../src/ida_analysis/native_engine.cpp) queues direct near
 `JMP` targets during instruction emulation and the existing bounded metadata
 scan. Before creating an instruction it rechecks the source instruction, exact
 existing jump reference, destination segment type, explicit execute permission,
@@ -42,10 +42,10 @@ by IDA.
 
 **Matched corpus results**
 
-[run_vmp_analysis.py](../tests/run_vmp_analysis.py) runs fresh isolated IDA
+[run_vmp_analysis.py](../../../tests/run_vmp_analysis.py) runs fresh isolated IDA
 processes with the feature off and on for each original/protected binary.
 All other Chernobog options match, and RAX execution is disabled in both profiles.
-[ida_vmp_corpus_probe.py](../tests/ida_vmp_corpus_probe.py) requests native analysis,
+[ida_vmp_corpus_probe.py](../../../tests/ida_vmp_corpus_probe.py) requests native analysis,
 then inventories current code xrefs without forcing function boundaries. It
 traverses jumps and fallthroughs, records but does not traverse calls, caps each
 entry at 4096 heads, and inspects at most 64 encountered function owners.
@@ -86,7 +86,7 @@ The plugin rebuilt successfully. Twenty matched corpus runs pass, along with
 205 live admission/budget checks and 38 existing native-proof inspection and
 invalidation checks. All 18 configured CTest tests pass in 11.54 s; this single
 run is not a performance estimate. Native fixture behavior remains the separately
-validated 16,800-record result in [VMP_PAIRED_CORPUS.md](VMP_PAIRED_CORPUS.md).
+validated 16,800-record result in [VMP_PAIRED_CORPUS.md](../samples/VMP_PAIRED_CORPUS.md).
 No claim is made that Chernobog's recovered code has been independently executed.
 
 The live admission probe checks defined heads/tails, interior data and labels,

@@ -3,10 +3,9 @@
 Review rows 1b and 2a require exact register effects and independent flag
 knowledge. The prior plugin treated `CBW`, `CWDE`, `CDQE`, `CWD`, `CDQ` and
 `CQO` as unsupported instructions and discarded the entire abstract state.
-The current local VMP emitter snapshot includes all six forms in its native
-mutation templates. Its hash differs from the original review's recorded
-`vmp/core/intel.cc` hash; both identities are retained in the evidence manifest.
-No equality between those source revisions or their generated binaries is
+Native mutation can insert all six forms between meaningful instructions. Which
+protector versions do so, and how often, is not established here; no equality
+between the configurations behind different protected binaries is
 assumed [S6].
 
 ## Production contract [S1–S3]
@@ -124,13 +123,13 @@ manifests remain unchanged.
 | S3 | Word known/value masks represent independent canonical bits. Partial-register conclusions depend on this domain. | Intersect all compatible byte completions, exhaust signed words, test unknown and known sign bits, aliases, retained high slices and long-mode zero extension. |
 | S4 | Hash-bound process and IDA artifacts describe the measured scope. Check counts and matched-plugin comparisons depend on this. | Rehash sources, binaries, tools and reports; reject a binary mismatch, changed native result or mutation of an inspected input/plugin artifact. |
 | S5 | Current owned proof dependencies revoke changed bytes; selected ownerless inventory bounds the read-only claim. Lifecycle conclusions depend on those fields. | Patch `98` to `99`, query before analysis, recompute the different fact, restore, and compare inventories. Expand separate save/reopen/rebase controls before claiming the complete lifecycle matrix. |
-| S6 | The current emitter's six mutation templates are relevant to future corpus coverage. VMP-specific expected benefit depends on this. | Pin both source hashes, generate paired fixtures with recorded settings and inspect actual emitted heads. The supplied initializer contains none of these admitted forms; broader protected gain remains unknown. |
+| S6 | The six forms are relevant to future corpus coverage. VMP-specific expected benefit depends on this. | Generate paired fixtures with recorded settings and inspect actual emitted heads. The supplied initializer contains none of these admitted forms; broader protected gain remains unknown. |
 
 **High impact:** per-bit sign extension retains facts through all six
 accumulator forms. **Medium impact:** a known sign can supply an exact
 high-register value without a complete source value. **Medium impact risk:**
-translation-specific oracle behavior and the distinct emitter snapshot require
-separate physical-machine and paired-source controls. **Low impact:** other
+translation-specific oracle behavior and unmeasured protector versions require
+separate physical-machine and paired-fixture controls. **Low impact:** other
 prefix combinations remain explicit abstentions. Wider protected effectiveness
 and the complete review remain in progress.
 

@@ -35,8 +35,8 @@ does pin the supplied keygen SHA-256 and records 52/52 sealed manifests with
 native packing required. It contains no `boo` audit record.
 
 The separate fixed-seed keygen used in
-[the branch continuation](VMP_NATIVE_BRANCH_CONTINUATION.md) and
-[owned-call checkpoint](VMP_NATIVE_OWNED_CALL_CHECKPOINT.md) has SHA-256
+[the branch continuation](records/samples/VMP_NATIVE_BRANCH_CONTINUATION.md) and
+[owned-call checkpoint](records/samples/VMP_NATIVE_OWNED_CALL_CHECKPOINT.md) has SHA-256
 `f479ae1ab6f03857a0598d61df4674e24c787328dcec77461be532e3d962bbae`.
 Its replay measurements do not transfer to the supplied keygen by filename
 or source lineage. The VMP original/protected pair is a comparison fixture,

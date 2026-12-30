@@ -3,7 +3,7 @@
 This checkpoint implements bounded address materialization and call-context
 target facts from review requirement 1c, plus their local register/stack
 consumers. The complete review remains **incomplete and active**; see
-[VMP_IMPLEMENTATION.md](VMP_IMPLEMENTATION.md). Results below concern the
+[VMP_IMPLEMENTATION.md](../VMP_IMPLEMENTATION.md). Results below concern the
 independent fixtures, not measured recovery of the supplied protected program.
 
 The subsequent [microcode checkpoint](VMP_MICROCODE.md) fixes the legacy RET
@@ -25,8 +25,8 @@ The later [RET imm16 metadata checkpoint](VMP_RET_IMM16_STACK_TRANSFER.md)
 admits adjusted returns as stack-transfer facts without plugin jump edges; the
 results and artifact hashes below remain those of this earlier checkpoint.
 
-The primary transformation source is `vmp/core/intel.cc:16218–16248`: a near
-CALL-next becomes a 32-bit PUSH of its continuation, or a full-width x64
+The transformation replaces a near CALL-next with a 32-bit PUSH of its
+continuation, or with a full-width x64
 PUSH-register / LEA-address / XCHG-stack sequence. Source, fixture, plugin,
 probe, and run hashes are recorded in
 [VMP_GET_PC_EVIDENCE.json](VMP_GET_PC_EVIDENCE.json). All paths in this report
@@ -118,7 +118,7 @@ called by their executable entry points.
 
 | ID | Assumption and dependent result | Stress test / remaining falsification probe |
 |---|---|---|
-| G1 | The local source remains relevant to the target corpus; this supports recognizer selection only | Source hash and emitter inspection retained. Paired protected fixtures and protection settings are still required for coverage claims |
+| G1 | The two get-PC forms are relevant to the target corpus; this supports recognizer selection only | Paired protected fixtures and protection settings are still required for coverage claims |
 | G2 | Ordinary 32/64-bit, normal-completion instruction semantics govern each admitted form | Executed x64 effect checks; decoded width/far/alias controls. Native 32-bit execution, fault paths, and concurrency remain unverified |
 | G3 | A bounded, contiguous, uniquely entered prefix supplies the consumer state | Alternate-entry tests, SP and alias invalidation, explicit decoder-boundary handling. General joins and loop contexts remain outside replay |
 | G4 | Supporting bytes and ownership records remain attributable to this engine | Synchronous edit revocation and restoration tested. New get-PC facts have not received the complete save/reopen/rebase/undo matrix from the earlier ownership checkpoint |

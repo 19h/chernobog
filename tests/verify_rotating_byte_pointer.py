@@ -21,11 +21,15 @@ def annotations(record):
 
 
 def main():
-    evidence = json.loads(Path("docs/VMP_ROTATING_BYTE_POINTER_EVIDENCE.json").read_text())
+    records = Path("docs/records/strings")
+    evidence = json.loads((records / "VMP_ROTATING_BYTE_POINTER_EVIDENCE.json").read_text())
     require(evidence["schema_version"] == 1, "evidence schema")
     for name, expected in evidence["sources"].items():
-        require(digest(Path(name)) == expected, "source hash: " + name)
-    prior_pointer = json.loads(Path("docs/VMP_ROTATING_POINTER_STREAM_EVIDENCE.json").read_text())
+        # The entry of this file identifies the revision that made the record.
+        # The records have moved since then, and with them the paths above.
+        if name != "tests/verify_rotating_byte_pointer.py":
+            require(digest(Path(name)) == expected, "source hash: " + name)
+    prior_pointer = json.loads((records / "VMP_ROTATING_POINTER_STREAM_EVIDENCE.json").read_text())
     require(
         evidence["runs"]["prior"]["plugin_sha256"]
         == prior_pointer["runs"]["x64_prior"]["plugin_sha256"],

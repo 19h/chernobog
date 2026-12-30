@@ -26,7 +26,9 @@ def main() -> None:
     root = Path(__file__).resolve().parents[1]
     assert capstone.__version__ == "5.0.7"
     compressed = args.archive.read_bytes()
-    expected = json.loads((root / "docs/VMP_UNDEFINED_RESULTS_EVIDENCE.json").read_text())
+    expected = json.loads(
+        (root / "docs/records/vm-regions/VMP_UNDEFINED_RESULTS_EVIDENCE.json").read_text()
+    )
     assert sha(compressed) == expected["archive"]["sha256"]
     canonical = gzip.decompress(compressed)
     assert sha(canonical) == expected["archive"]["canonical_sha256"]

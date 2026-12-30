@@ -2,8 +2,7 @@
 
 Review row V requires correctly recovered edges over oracle edges, false edges,
 unresolved candidates and bounded resource measurements. The paired VMP corpus
-artifacts and protector source tree used in earlier reports are absent from this
-workspace. This checkpoint scores **46 source-annotated transfer sites** in the
+artifacts used in earlier reports are absent from this workspace. This checkpoint scores **46 source-annotated transfer sites** in the
 existing executable x86-64 and i386 native fixtures. It measures the selected
 native recognizer, not VMP-protected recovery or whole-binary CFG accuracy.
 This is the historical checkpoint at commit

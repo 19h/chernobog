@@ -1143,7 +1143,7 @@ When a recording cannot answer, a message tells what it lacks.
 | `CHERNOBOG_IDA_EARLY_HEXRAYS=0` | Disable all flowchart/codegen/generated/preoptimized analysis-quality passes while retaining later Chernobog deobfuscation |
 | `CHERNOBOG_IDA_CALL_POP_FLOWCHART=0` | Disable call/pop CFG repair at `hxe_flowchart` |
 | `CHERNOBOG_IDA_CALL_POP_CODEGEN=0` | Disable return-to-direct-jump repair in the pre-MBA microcode filter |
-| `CHERNOBOG_IDA_CONDITION_CODEGEN=0` | Disable local SETcc/CMOV microcode folding; memory-source CMOV otherwise retains an explicit typed read intrinsic under the flat-memory contract in `docs/VMP_CMOV_MEMORY.md` |
+| `CHERNOBOG_IDA_CONDITION_CODEGEN=0` | Disable local SETcc/CMOV microcode folding; memory-source CMOV otherwise retains an explicit typed read intrinsic under the flat-memory contract in `docs/records/native-x86/VMP_CMOV_MEMORY.md` |
 | `CHERNOBOG_IDA_GENERATED_GOTOS=0` | Disable the generated-MBA return/indirect-jump fallback |
 | `CHERNOBOG_IDA_EARLY_CONSTANTS=0` | Disable constant folding at `hxe_preoptimized` |
 | `CHERNOBOG_IDA_FORCE_CHAR_STRINGS=0` | Disable character numforms for reconstructed string stores at `hxe_preoptimized` |

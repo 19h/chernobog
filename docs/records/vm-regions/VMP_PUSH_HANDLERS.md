@@ -6,19 +6,15 @@ summary. Payload and dispatch widths and register roles remain separate. The
 summary includes its input domain; equality at the unsigned stack threshold
 does not belong to the fast path.
 
-The supplied source's full immediate-push handler always enters stack-check
+A full immediate-push handler also enters stack-check
 machinery. A payload/store followed directly by dispatch is therefore labeled
 as a local scaffold, not as an entire emitted handler. Stack relocation remains
 unsupported. This advances review rows 6a–6c without establishing complete VM
 state, unconditional handler equivalence or protected full-handler recovery.
 
-## Source contract
+## Handler contract
 
-Primary references in the supplied tree are `core/intel.cc`, particularly
-`AddReadCommand`, `AddEndHandlerCommands`, stack-check construction and immediate
-push generation, and `core/processors.cc::ValueCryptor::Init` and
-`OpcodeCryptor::Init`. The evidence manifest records their hashes. Those hashes
-identify inspected source; they do not authenticate the protected binary's build.
+The recognizer admits the following handler shapes.
 
 | Payload width | Load destination | VIP movement | Virtual-stack decrement | Store width |
 |---|---|---|---|---|
@@ -28,8 +24,8 @@ identify inspected source; they do not authenticate the protected binary's build
 | 64 bits, x64 only | 64 bits | 8 bytes | 8 bytes | 64 bits |
 
 Forward reads precede VIP advancement; backward reads follow its subtraction.
-The source cryptor uses XOR with the key, 4–101 ordered value transforms, then
-XOR feedback. In x64, dword feedback uses PUSH/key, a low-dword native-stack
+Payload decoding uses XOR with the key, a sequence of ordered value transforms,
+then XOR feedback. In x64, dword feedback uses PUSH/key, a low-dword native-stack
 update, and POP/key, retaining the key's upper 32 bits. The summary retains
 those reads and writes. Its byte-array memory model allows the payload store
 or native-stack scratch to alias later bytecode/table reads.

@@ -111,10 +111,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="chernobog-after-return-checker-") as directory:
         root = Path(directory)
         prepare(
-            Path("docs/VMP_NATIVE_POST_SYSCALL_CAPTURE.json.gz"),
-            Path("docs/VMP_NATIVE_POST_SYSCALL_EVIDENCE.json"),
-            Path("docs/VMP_NATIVE_AFTER_RETURN_CAPTURE.json.gz.b64"),
-            Path("docs/VMP_NATIVE_AFTER_RETURN_EVIDENCE.json"),
+            Path("docs/records/samples/VMP_NATIVE_POST_SYSCALL_CAPTURE.json.gz"),
+            Path("docs/records/samples/VMP_NATIVE_POST_SYSCALL_EVIDENCE.json"),
+            Path("docs/records/samples/VMP_NATIVE_AFTER_RETURN_CAPTURE.json.gz.b64"),
+            Path("docs/records/samples/VMP_NATIVE_AFTER_RETURN_EVIDENCE.json"),
             root,
         )
         binary = (root / "protected-keygen").read_bytes()

@@ -91,7 +91,7 @@ measured latency or peak-memory guarantees.
 ## Independent fixture and validation
 
 The independent x64 assembly fixture in
-[vm_observations.S](../tests/vmp_native/vm_observations.S) revisits one dispatcher
+[vm_observations.S](../../../tests/vmp_native/vm_observations.S) revisits one dispatcher
 three times. Its byte decode is:
 
 `decoded = (ROL8(encoded XOR key, 3) + 7) mod 256; key := key XOR decoded`.

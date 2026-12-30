@@ -159,9 +159,9 @@ retained separately from accepted evidence. Neither failure is counted as a
 passing run.
 
 Source, native-oracle, runtime, console, GUI, modeled-regression and test hashes
-are recorded in `VMP_NATIVE_READ_STRINGS_EVIDENCE.json`. The motivating local VMP
-source is `runtime/string_manager.cc`, whose allocate/decrypt/use/erase/release
-behavior was verified in `VMP_TEMPORAL_STRINGS.md`. This fixture's constant-XOR
+are recorded in `VMP_NATIVE_READ_STRINGS_EVIDENCE.json`. The motivating
+allocate/decrypt/use/erase/release lifetime is described in
+`VMP_TEMPORAL_STRINGS.md`. This fixture's constant-XOR
 transform does not establish coverage of VMP's rotating-key transform.
 
 ## Assumptions and bounded findings

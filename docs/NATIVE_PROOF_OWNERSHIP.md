@@ -1,7 +1,7 @@
 # Native proof ownership and database lifecycle
 
 This implements part of VMP review requirements 1b and 2b. It does not establish
-completion of the [full implementation ledger](VMP_IMPLEMENTATION.md).
+completion of the [full implementation ledger](records/VMP_IMPLEMENTATION.md).
 
 ## Storage and recovery contract
 

@@ -1,6 +1,6 @@
 # Linked evidence inspection
 
-Requirement 5 of [the ledger](VMP_IMPLEMENTATION.md) now has a bounded inspection API and an IDA
+Requirement 5 of [the ledger](../VMP_IMPLEMENTATION.md) now has a bounded inspection API and an IDA
 Qt workspace. This checkpoint links instruction addresses, execution events,
 allocation lifetimes, run outcomes, and hypothetical branch-claim checks.
 Native proof records and SMT model details are not imported yet. The requirement

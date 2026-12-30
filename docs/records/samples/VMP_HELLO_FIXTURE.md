@@ -2,9 +2,8 @@
 
 Static inspection on 2026-09-21, Chernobog revision
 `7a6ba45`. Input directory: `vmp-macos-x86_64`.
-The user attributes `foo_x86_vmp` to the supplied `vmp`
-source tree. Compiler/protector commands, protection settings, random seed,
-and source-to-protector build attestation are unknown. No executable was run
+`foo_x86_vmp` is attributed to VMP by its origin. Compiler/protector commands,
+protection settings, random seed and protector version are unknown. No executable was run
 and no existing IDA database was opened or modified during this inspection.
 
 A later [bounded process comparison](VMP_SUPPLIED_SAMPLES.md) uses the same
@@ -42,13 +41,10 @@ It has no sections. `.dlC0` reserves 1,351,680 virtual bytes with zero
 file-backed bytes and initial read permission. The contents of these regions
 have not been classified as application code, loader code, VM handlers, or data.
 
-The source supports a packing interpretation: `MacArchitecture` serialization
-sets packed sections' physical offsets to zero and flags to `S_ZEROFILL` in
-`core/macfile.cc` (`vmp/core/macfile.cc:6075`).
-The local format definitions identify that section type and define `LC_MAIN`
-offset semantics in `core/mach-o.h` (`vmp/core/mach-o.h:914`).
-This establishes evidence consistent with the tree's packing path; it does
-not establish whether the application function was also mutated or virtualized.
+These sections are consistent with packing: their physical offsets are zero and
+their type is `S_ZEROFILL`, so the file holds no original bytes for them. This
+does not establish whether the application function was also mutated or
+virtualized.
 
 Size growth is exactly `2,618,368 - 12,456 = 2,605,912 bytes`.
 The dimensionless ratio is `2,618,368 / 12,456 = 210.209377…`, or approximately
@@ -75,7 +71,7 @@ The dimensionless ratio is `2,618,368 / 12,456 = 210.209377…`, or approximatel
    as separate facts. A later runtime snapshot would need its own byte hashes,
    initialization state, relocation context, and generation before existing
    evidence consumers could use it. Chernobog's current execution contract is
-   explicitly per-function; see [RAX_HYBRID.md](../RAX_HYBRID.md).
+   explicitly per-function; see [RAX_HYBRID.md](../../../RAX_HYBRID.md).
 
 ## Assumptions and falsification probes
 
@@ -100,8 +96,6 @@ foo.c           b014a52b7fcd6c015a040b451c450bfdc35d8e1d9198e0f17d3f18f217be198a
 foo_x86         443b0a464d7de68c5a26a3e31a92e694356ccd1eef3127d522309ac672ecc7c7
 foo_x86_vmp     c61935fe4f8a66a6d36e8c0027341a55b816833005dc0006dc0fdbdb342938a5
 vmprotect_con   3fe722d21d5c8d9661f12b3b04f5863c4d9b93557692c1318dbf8f1c45c23568
-core/macfile.cc dbb12f7ccb34000734f552e8f917612674df04ba15f1d0923a6afd61c199d7e6
-core/mach-o.h   b862f92f9cd595b08009e0b794d5a5b5d9b180adfbcd35e510556aaa99792b6d
 ```
 
 Reproduce the structural observations with `xcrun otool -l`, imported libraries

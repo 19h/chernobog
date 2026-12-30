@@ -10,8 +10,8 @@ corpus for Chernobog recovery evaluation. Recovery accuracy remains **unknown**.
 Primary evidence is `build/vmp-corpus-release/corpus.json`; its hash, source
 provenance, artifact inventory and limitations are retained in
 [VMP_PAIRED_CORPUS_EVIDENCE.json](VMP_PAIRED_CORPUS_EVIDENCE.json).
-The runner is [run_vmp_corpus.py](../tests/run_vmp_corpus.py), with independent
-assembly fixtures in [pair.S](../tests/vmp_corpus/pair.S). No Chernobog production
+The runner is [run_vmp_corpus.py](../../../tests/run_vmp_corpus.py), with independent
+assembly fixtures in [pair.S](../../../tests/vmp_corpus/pair.S). No Chernobog production
 analysis implementation changed at this checkpoint.
 
 **Experiment and observed contract**
@@ -49,9 +49,8 @@ there was no frozen Chernobog recovery experiment or independent blind test.
 Repeatability applies to generation from the same compiled original, not an
 assertion that every fresh compiler/linker invocation is byte-reproducible.
 
-The source's `Core::Compile` resets its C PRNG seed to zero
-(`vmp/core/core.cc`, near `rand_seed = 0`). Lua's POSIX PRNG can use a different
-generator (`vmp/third-party/lua/lmathlib.c`). Consequently, the harness supplies
+The console seeds the C PRNG through `srand`, which the interposer below
+observes. Lua's POSIX PRNG can use a different generator. Consequently, the harness supplies
 the requested C seed through a test-only `srand` interposer. An independent
 probe verifies that requesting seed 1 with override 17 produces the same four
 `rand` outputs as an ordinary seed-17 call, and differs from ordinary seed 1.

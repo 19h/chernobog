@@ -26,10 +26,9 @@ incomplete. The full implementation goal remains active.
 
 **Source and scope**
 
-The review's local primary references remain relevant:
-`vmp/core/intel.cc:17336–17536` maintains/restores register and stack state and
-optimizes operand forms in the native obfuscation path; it does not establish
-that this independent corpus represents all generated shapes. Existing
+Native obfuscation keeps register and stack state and varies operand forms.
+Nothing here establishes that this independent corpus represents all generated
+shapes. Existing
 `rules_and.h`, `rules_or.h`, and `rules_add.h` supply the identities used here.
 The SDK defines typed microcode operands, explicit extension/extraction
 operations, instruction properties, and ownership of stack/local references.
