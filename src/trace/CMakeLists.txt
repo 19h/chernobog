@@ -1,6 +1,6 @@
 # Reads execution recordings. The library needs no IDA SDK and can also be built on its own:
 #
-#   cmake -S src/trace -B build-trace && cmake --build build-trace && ctest --test-dir build-trace
+# cmake -S src/trace -B build-trace && cmake --build build-trace && ctest --test-dir build-trace
 cmake_minimum_required(VERSION 3.27)
 project(chernobog_trace LANGUAGES C CXX)
 
@@ -41,9 +41,12 @@ if(NOT _trace_zstd)
             TLS_VERIFY ON)
         file(
             ARCHIVE_EXTRACT
-            INPUT "${_trace_zstd}.tar.gz"
-            DESTINATION "${CMAKE_CURRENT_BINARY_DIR}"
-            PATTERNS "zstd-1.5.7/lib/*")
+            INPUT
+            "${_trace_zstd}.tar.gz"
+            DESTINATION
+            "${CMAKE_CURRENT_BINARY_DIR}"
+            PATTERNS
+            "zstd-1.5.7/lib/*")
     endif()
 endif()
 
@@ -61,11 +64,9 @@ if(NOT _trace_sqlite)
     if(NOT EXISTS "${_trace_sqlite}/sqlite3.h")
         file(
             DOWNLOAD https://sqlite.org/2026/sqlite-amalgamation-3550000.zip "${_trace_sqlite}.zip"
-            EXPECTED_HASH
-                SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+            EXPECTED_HASH SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
             TLS_VERIFY ON)
-        file(ARCHIVE_EXTRACT INPUT "${_trace_sqlite}.zip" DESTINATION
-             "${CMAKE_CURRENT_BINARY_DIR}")
+        file(ARCHIVE_EXTRACT INPUT "${_trace_sqlite}.zip" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
 endif()
 
@@ -155,24 +156,24 @@ endif()
 if(BUILD_TESTING)
     add_executable(chernobog_trace_tests "${_trace_root}/tests/trace_tests.cpp")
     target_link_libraries(chernobog_trace_tests PRIVATE chernobog::trace)
-    add_test(NAME chernobog.trace_format
-             COMMAND chernobog_trace_tests "${_trace_root}/tests/fixtures/trace")
+    add_test(NAME chernobog.trace_format COMMAND chernobog_trace_tests
+                                                 "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_query_tests "${_trace_root}/tests/trace_query_tests.cpp")
     target_link_libraries(chernobog_trace_query_tests PRIVATE chernobog::trace)
-    add_test(NAME chernobog.trace_query
-             COMMAND chernobog_trace_query_tests "${_trace_root}/tests/fixtures/trace")
+    add_test(NAME chernobog.trace_query COMMAND chernobog_trace_query_tests
+                                                "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_history_tests "${_trace_root}/tests/trace_history_tests.cpp")
     target_link_libraries(chernobog_trace_history_tests PRIVATE chernobog::trace)
-    add_test(NAME chernobog.trace_history
-             COMMAND chernobog_trace_history_tests "${_trace_root}/tests/fixtures/trace")
+    add_test(NAME chernobog.trace_history COMMAND chernobog_trace_history_tests
+                                                  "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_mapping_tests "${_trace_root}/tests/trace_mapping_tests.cpp")
     target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
-    add_test(NAME chernobog.trace_mapping
-             COMMAND chernobog_trace_mapping_tests "${_trace_root}/tests/fixtures/trace")
+    add_test(NAME chernobog.trace_mapping COMMAND chernobog_trace_mapping_tests
+                                                  "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_import_tests "${_trace_root}/tests/trace_import_tests.cpp")
     target_link_libraries(chernobog_trace_import_tests PRIVATE chernobog::trace)
-    add_test(NAME chernobog.trace_import
-             COMMAND chernobog_trace_import_tests "${_trace_root}/tests/fixtures/trace")
+    add_test(NAME chernobog.trace_import COMMAND chernobog_trace_import_tests
+                                                 "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_cache_tests "${_trace_root}/tests/trace_cache_tests.cpp")
     target_link_libraries(chernobog_trace_cache_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_cache

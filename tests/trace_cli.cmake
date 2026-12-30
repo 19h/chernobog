@@ -27,20 +27,13 @@ function(expect status expected)
     endif()
 endfunction()
 
-string(
-    CONCAT trace
-           "INS 0x0000000000001000  x86_64   90\n"
-           "INS 0x0000000000001001  x86_64   eb fd\n"
-           "INS 0x0000000000001000  x86_64   90\n"
-           "a damaged line\n"
-           "INS 0x0000000000002000  x86_64   c3\n")
+string(CONCAT trace "INS 0x0000000000001000  x86_64   90\n"
+              "INS 0x0000000000001001  x86_64   eb fd\n" "INS 0x0000000000001000  x86_64   90\n"
+              "a damaged line\n" "INS 0x0000000000002000  x86_64   c3\n")
 file(WRITE "${WORK}/user.txt" "${trace}")
-string(
-    CONCAT trace
-           "INS 0x0000000000001000   50       | rsp = 0xfff8\n"
-           "INS 0x0000000000001001   90       | \n"
-           "INS 0x0000000000001002   0f 28 c1 | \n"
-           "\tXMM0 := 0000000000000001_0000000000000002\n")
+string(CONCAT trace "INS 0x0000000000001000   50       | rsp = 0xfff8\n"
+              "INS 0x0000000000001001   90       | \n" "INS 0x0000000000001002   0f 28 c1 | \n"
+              "\tXMM0 := 0000000000000001_0000000000000002\n")
 file(WRITE "${WORK}/machine.txt" "${trace}")
 file(WRITE "${WORK}/other.txt" "This is not a trace.\n")
 
@@ -73,17 +66,59 @@ string(
         "\"privilege\":null,\"address\":\"0x1000\",\"module\":null,\"offset\":null,\"mode\":null,"
         "\"bytes\":\"50\",\"outcome\":null,\"after_gap\":null,\"registers\":{\"rsp\":\"0xfff8\"},"
         "\"accesses\":null}")
-expect(0 "{\"schema\":1,\"rows\":[${first}],\"next\":1}\n" events "${WORK}/machine.txt" --limit 1
-       --format json)
-expect(0 "${first}\n" events "${WORK}/machine.txt" --limit 1 --format jsonl)
+expect(
+    0
+    "{\"schema\":1,\"rows\":[${first}],\"next\":1}\n"
+    events
+    "${WORK}/machine.txt"
+    --limit
+    1
+    --format
+    json)
+expect(
+    0
+    "${first}\n"
+    events
+    "${WORK}/machine.txt"
+    --limit
+    1
+    --format
+    jsonl)
 expect(0 "~xmm0=0x00000000000000010000000000000002\n$" events "${WORK}/machine.txt" --from 2)
 expect(0 "~there is more. continue with --from 2\n$" events "${WORK}/user.txt" --limit 2)
-expect(0 "2\n" events "${WORK}/user.txt" --count --events 1:3)
-expect(0 "2\n" events "${WORK}/user.txt" --count --events :2)
+expect(
+    0
+    "2\n"
+    events
+    "${WORK}/user.txt"
+    --count
+    --events
+    1:3)
+expect(
+    0
+    "2\n"
+    events
+    "${WORK}/user.txt"
+    --count
+    --events
+    :2)
 expect(2 "~--events: .3:3. is not a range of events" events "${WORK}/user.txt" --events 3:3)
-expect(0 "{\"schema\":1,\"count\":3}\n" events "${WORK}/user.txt" --count --address 0x1000:0x1001
-       --address 4097:8193 --format json --from 1)
-expect(0 "~^event  lane  process  space  [^\n]*  accesses\nchernobog-trace: " events "${WORK}/user.txt" --address 0x3000)
+expect(
+    0
+    "{\"schema\":1,\"count\":3}\n"
+    events
+    "${WORK}/user.txt"
+    --count
+    --address
+    0x1000:0x1001
+    --address
+    4097:8193
+    --format
+    json
+    --from
+    1)
+expect(0 "~^event  lane  process  space  [^\n]*  accesses\nchernobog-trace: " events
+       "${WORK}/user.txt" --address 0x3000)
 
 # Coverage and contexts
 expect(
@@ -106,10 +141,22 @@ expect(
     coverage
     "${WORK}/user.txt"
     --ranges)
-expect(0 "~\"address\":\"0x1001\".*\"next\":\"0x2000\"" coverage "${WORK}/user.txt" --from 0x1001
-       --limit 1 --format json)
-expect(0 "lane  name            instructions  first  last\n0     unknown thread  4             0      3\n"
-       contexts "${WORK}/user.txt")
+expect(
+    0
+    "~\"address\":\"0x1001\".*\"next\":\"0x2000\""
+    coverage
+    "${WORK}/user.txt"
+    --from
+    0x1001
+    --limit
+    1
+    --format
+    json)
+expect(
+    0
+    "lane  name            instructions  first  last\n0     unknown thread  4             0      3\n"
+    contexts
+    "${WORK}/user.txt")
 expect(0 "window,lane,instructions,first,last\n0,0,4,0,3\n" windows "${WORK}/user.txt" --format csv)
 
 # Processes, address spaces and images
@@ -136,15 +183,29 @@ expect(
 "
     spaces
     "${machine}")
-expect(0 "space,lane,process,program,path,translation,root,upper,tag,copy,instructions,first,last,end,status\n"
-       spaces "${FIXTURES}/contexts.rxt" --format csv)
+expect(
+    0
+    "space,lane,process,program,path,translation,root,upper,tag,copy,instructions,first,last,end,status\n"
+    spaces
+    "${FIXTURES}/contexts.rxt"
+    --format
+    csv)
 execute_process(COMMAND ${TOOL} modules "${programs}" --format csv OUTPUT_VARIABLE modules)
 # The third one was loaded again at another address.
-if(NOT modules MATCHES "\n1,0,0,100,0x7f0000000000,0x3000,0x10000,no,elf,aabb,,/usr/lib/[^,]*,no,0,4\n2,0,0,100,0x7f0000100000,0x3000,0x10000,no,elf,aabb,,/usr/lib/[^,]*,no,7,22\n3,0,1,100,0x400000,0x2000,0x400000,yes,elf,,(22)+,/usr/bin/second,no,23,24\n4,1,2,102,0x558123400000,.*,yes,13,15\n")
+if(NOT
+   modules
+   MATCHES
+   "\n1,0,0,100,0x7f0000000000,0x3000,0x10000,no,elf,aabb,,/usr/lib/[^,]*,no,0,4\n2,0,0,100,0x7f0000100000,0x3000,0x10000,no,elf,aabb,,/usr/lib/[^,]*,no,7,22\n3,0,1,100,0x400000,0x2000,0x400000,yes,elf,,(22)+,/usr/bin/second,no,23,24\n4,1,2,102,0x558123400000,.*,yes,13,15\n"
+)
     message(SEND_ERROR "modules: got\n${modules}")
 endif()
-expect(0 "~\"module\":0,\"lane\":0,\"space\":null,\"process\":null,\"base\":\"0xffff800080000000\".*does not tell which other modules were loaded"
-       modules "${machine}" --format json)
+expect(
+    0
+    "~\"module\":0,\"lane\":0,\"space\":null,\"process\":null,\"base\":\"0xffff800080000000\".*does not tell which other modules were loaded"
+    modules
+    "${machine}"
+    --format
+    json)
 expect(4 "~does not tell which modules were loaded" modules "${FIXTURES}/contexts.rxt")
 expect(
     0
@@ -175,14 +236,60 @@ expect(
     0x500
     --format
     csv)
-expect(0 "offset,size,executions,versions\n0x500,1,3,1\n0x501,1,2,1\n" coverage "${programs}" --module 1
-       --module 2 --module 5 --format csv)
-expect(0 "begin_offset  end_offset  instructions  executions\n0x1000        0x1003      2             2\n"
-       coverage "${programs}" --module 3 --ranges)
-expect(0 "4\n" events "${machine}" --space 2 --count)
-expect(0 "1\n" events "${machine}" --space 2 --space 3 --module 0 --address 0x2480 --count)
-expect(0 "~\"space\":0,\"context\":1,\"window\":0,\"privilege\":1,\"address\":\"0x40200000\",\"module\":null,\"offset\":null"
-       events "${machine}" --from 2 --limit 1 --format json)
+expect(
+    0
+    "offset,size,executions,versions\n0x500,1,3,1\n0x501,1,2,1\n"
+    coverage
+    "${programs}"
+    --module
+    1
+    --module
+    2
+    --module
+    5
+    --format
+    csv)
+expect(
+    0
+    "begin_offset  end_offset  instructions  executions\n0x1000        0x1003      2             2\n"
+    coverage
+    "${programs}"
+    --module
+    3
+    --ranges)
+expect(
+    0
+    "4\n"
+    events
+    "${machine}"
+    --space
+    2
+    --count)
+expect(
+    0
+    "1\n"
+    events
+    "${machine}"
+    --space
+    2
+    --space
+    3
+    --module
+    0
+    --address
+    0x2480
+    --count)
+expect(
+    0
+    "~\"space\":0,\"context\":1,\"window\":0,\"privilege\":1,\"address\":\"0x40200000\",\"module\":null,\"offset\":null"
+    events
+    "${machine}"
+    --from
+    2
+    --limit
+    1
+    --format
+    json)
 expect(2 "~there is no such module" events "${programs}" --module 6)
 expect(2 "~there is no such address space" events "${programs}" --space 3)
 expect(2 "~there is no such module" events "${WORK}/user.txt" --module 0)
@@ -190,20 +297,69 @@ expect(2 "~--module: there is no such number" events "${programs}" --module 4294
 expect(2 "~--module does not fit spaces" spaces "${programs}" --module 0)
 
 # Paging backwards
-expect(0 "~^[^\n]*\n1 .*\n2 .*there is more. continue with --before 1\n$" events "${WORK}/user.txt"
-       --before 3 --limit 2)
-expect(0 "~\"rows\":.{\"event\":0,.*\"next\":null" events "${WORK}/user.txt" --before 1 --format json)
+expect(
+    0
+    "~^[^\n]*\n1 .*\n2 .*there is more. continue with --before 1\n$"
+    events
+    "${WORK}/user.txt"
+    --before
+    3
+    --limit
+    2)
+expect(
+    0
+    "~\"rows\":.{\"event\":0,.*\"next\":null"
+    events
+    "${WORK}/user.txt"
+    --before
+    1
+    --format
+    json)
 
 # Effects
-expect(0 "1\n" events "${WORK}/machine.txt" --count --changes xmm0)
-expect(0 "2\n" events "${WORK}/machine.txt" --count --changes rsp --changes xmm0)
-expect(0 "0\n" events "${WORK}/machine.txt" --count --changes rsp --address 0x1001)
+expect(
+    0
+    "1\n"
+    events
+    "${WORK}/machine.txt"
+    --count
+    --changes
+    xmm0)
+expect(
+    0
+    "2\n"
+    events
+    "${WORK}/machine.txt"
+    --count
+    --changes
+    rsp
+    --changes
+    xmm0)
+expect(
+    0
+    "0\n"
+    events
+    "${WORK}/machine.txt"
+    --count
+    --changes
+    rsp
+    --address
+    0x1001)
 expect(4 "~does not have every change of rflags" events "${WORK}/machine.txt" --changes rflags)
 expect(4 "~does not have the memory reads" events "${WORK}/user.txt" --reads 0x1000)
-expect(4 "~does not have the memory writes" coverage "${FIXTURES}/x86_64.rxt" --writes 0x1000:0x2000)
-expect(0 "event  lane  context  window  address   mode  bytes             registers  accesses
+expect(4 "~does not have the memory writes" coverage "${FIXTURES}/x86_64.rxt" --writes
+       0x1000:0x2000)
+expect(
+    0
+    "event  lane  context  window  address   mode  bytes             registers  accesses
 2      0     0        0       0x401048  64    6b6bb561796f51c7             read 0x1079[4]=0x3020303; read 0x1091[4]=0x1000303; read 0x10a9[4]=0x2010103; read 0x10c1[4]=0x2000003; read 0x10d9[4]=0x2010102
-" events "${FIXTURES}/x86_64.rxt" --reads 0x10dc --events 0:6)
+"
+    events
+    "${FIXTURES}/x86_64.rxt"
+    --reads
+    0x10dc
+    --events
+    0:6)
 
 # Statistics
 string(
@@ -221,12 +377,28 @@ expect(0 "${rows}" export "${WORK}/machine.txt")
 execute_process(COMMAND ${TOOL} events "${FIXTURES}/x86_64.rxt" --format csv --limit 9999
                 OUTPUT_VARIABLE rows)
 expect(0 "${rows}" export "${FIXTURES}/x86_64.rxt" --format csv)
-expect(0 "" export "${FIXTURES}/x86_64.rxt" --format csv -o "${WORK}/events.csv")
+expect(
+    0
+    ""
+    export
+    "${FIXTURES}/x86_64.rxt"
+    --format
+    csv
+    -o
+    "${WORK}/events.csv")
 file(READ "${WORK}/events.csv" written)
 if(NOT written STREQUAL rows)
     message(SEND_ERROR "an exported file differs from the rows")
 endif()
-expect(4 "~memory writes" export "${FIXTURES}/x86_64.rxt" --writes 1 -o "${WORK}/failed.csv")
+expect(
+    4
+    "~memory writes"
+    export
+    "${FIXTURES}/x86_64.rxt"
+    --writes
+    1
+    -o
+    "${WORK}/failed.csv")
 if(EXISTS "${WORK}/failed.csv" OR EXISTS "${WORK}/failed.csv.partial")
     message(SEND_ERROR "a failed export leaves a file")
 endif()
@@ -242,8 +414,7 @@ if(NOT first STREQUAL second)
     message(SEND_ERROR "an import is not reproducible")
 endif()
 file(SHA256 "${WORK}/user.txt" source)
-expect(0 "~format: rxt.*source-format=user-text source-sha256=${source}" inspect
-       "${WORK}/user.rxt")
+expect(0 "~format: rxt.*source-format=user-text source-sha256=${source}" inspect "${WORK}/user.rxt")
 expect(0 "4\n" events "${WORK}/user.rxt" --count)
 expect(0 "schema: 1\nvalid: yes\ncomplete: no\nclosed: yes\ninstructions: 4\n" verify
        "${WORK}/user.rxt")
@@ -252,8 +423,8 @@ if(EXISTS "${WORK}/user.rxt.partial")
 endif()
 
 # Recordings
-expect(0 "~\"valid\":true,\"complete\":true,\"closed\":true" verify "${FIXTURES}/x86_64.rxt" --format
-       json)
+expect(0 "~\"valid\":true,\"complete\":true,\"closed\":true" verify "${FIXTURES}/x86_64.rxt"
+       --format json)
 expect(0 "~\"architecture\":\"aarch64\"" inspect "${FIXTURES}/aarch64.rxt" --format json)
 
 # Cache: the result is the same with and without it, and only `index` makes it.
@@ -264,7 +435,8 @@ set(empty_cache "key,format,instructions,size,sources\n")
 expect(0 "${empty_cache}" cache --format csv)
 execute_process(COMMAND ${TOOL} inspect "${WORK}/user.txt" OUTPUT_VARIABLE without_cache)
 execute_process(COMMAND ${TOOL} stats "${WORK}/user.txt" OUTPUT_VARIABLE statistics)
-expect(0 "schema: 1\nkey: ${source}\nformat: user-text\ninstructions: 4\nbuilt: recording; summary\n"
+expect(0
+       "schema: 1\nkey: ${source}\nformat: user-text\ninstructions: 4\nbuilt: recording; summary\n"
        index "${WORK}/user.txt")
 expect(0 "~\"built\":[[]]}" index "${WORK}/user.txt" --format json)
 expect(0 "${without_cache}" inspect "${WORK}/user.txt")
@@ -272,8 +444,22 @@ expect(0 "${statistics}" stats "${WORK}/user.txt")
 expect(0 "${statistics}" stats "${WORK}/user.txt" --no-cache)
 expect(0 "~^key,format,instructions,size,sources\n${source},user-text,4,[0-9]+,state=present path="
        cache --format csv)
-expect(0 "~\"key\":\"${source}\"" cache --cache "${WORK}/cache" --format json)
-expect(0 "${empty_cache}" cache --cache "${WORK}/another" --format csv)
+expect(
+    0
+    "~\"key\":\"${source}\""
+    cache
+    --cache
+    "${WORK}/cache"
+    --format
+    json)
+expect(
+    0
+    "${empty_cache}"
+    cache
+    --cache
+    "${WORK}/another"
+    --format
+    csv)
 file(RENAME "${WORK}/user.txt" "${WORK}/moved.txt")
 expect(0 "~user.txt: the file cannot be read; this is its converted copy" events "${WORK}/user.txt")
 expect(3 "~user.txt" events "${WORK}/user.txt" --no-cache)
@@ -294,7 +480,14 @@ if(NOT EXISTS "${WORK}/another/cache.sqlite" OR NOT EXISTS "${WORK}/user.txt")
     message(SEND_ERROR "a file that is not part of the cache was deleted")
 endif()
 expect(2 "~only one of the options" cache --remove-all --remove-stale)
-expect(2 "~--cache does not fit --no-cache" events "${WORK}/user.txt" --cache x --no-cache)
+expect(
+    2
+    "~--cache does not fit --no-cache"
+    events
+    "${WORK}/user.txt"
+    --cache
+    x
+    --no-cache)
 expect(2 "~--no-cache does not fit index" index "${WORK}/user.txt" --no-cache)
 expect(2 "~is too much" cache "${WORK}/user.txt")
 
@@ -321,7 +514,15 @@ expect(2 "~there is no such lane" events "${WORK}/user.txt" --lane 1)
 expect(2 "~prints text or json" inspect "${WORK}/user.txt" --format csv)
 expect(2 "~import needs -o" import "${WORK}/user.txt")
 expect(2 "~export prints jsonl or csv" export "${WORK}/user.txt" --format text)
-expect(2 "~--before does not fit --from" events "${WORK}/user.txt" --from 1 --before 2)
+expect(
+    2
+    "~--before does not fit --from"
+    events
+    "${WORK}/user.txt"
+    --from
+    1
+    --before
+    2)
 expect(2 "~--limit does not fit export" export "${WORK}/user.txt" --limit 1)
 expect(2 "~--count has no value" events "${WORK}/user.txt" --count=1)
 expect(2 "~\"eax\" is not one of rax, " events "${WORK}/machine.txt" --changes eax)
