@@ -5,13 +5,10 @@
 
 namespace chernobog::trace
 {
-namespace
-{
 // The runs of instructions between switches, windows and gaps.
-void find_spans(Section &section)
+Spans find_spans(const rxt::Chunk &chunk)
 {
-    const rxt::Chunk &chunk = section.chunk;
-    std::vector<Span> &spans = section.spans;
+    Spans spans;
     Span span;
     span.context = chunk.contexts().front().context;
     span.window = chunk.window();
@@ -20,7 +17,7 @@ void find_spans(Section &section)
         if (position == span.begin)
             return;
         span.end = position;
-        spans.push_back(span);
+        spans.list.push_back(span);
         span.begin = position;
         span.after_gap = false;
     };
@@ -46,9 +43,9 @@ void find_spans(Section &section)
         }
     }
     split(chunk.instructions());
-    section.ends_in_gap = span.after_gap;
+    spans.ends_in_gap = span.after_gap;
+    return spans;
 }
-} // namespace
 
 const Span &Section::span_at(uint32_t position) const
 {
@@ -145,7 +142,7 @@ std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const
         }
     }
     // Two threads may read the same chunk, but they do not wait for others.
-    std::shared_ptr<const Section> section = read_section(segments_[segment]);
+    std::shared_ptr<const Section> section = read_section(segment);
     if (!keep)
         return section;
     const size_t bytes = section->path.size() * sizeof(uint32_t) +
@@ -168,17 +165,26 @@ std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const
     return section;
 }
 
-std::shared_ptr<const Section> Store::read_section(const Segment &segment) const
+rxt::Chunk Store::chunk(size_t segment) const
+{
+    const Segment &place = segments_[segment];
+    rxt::Chunk chunk = recording_.chunk(recording_.lanes()[place.lane], place.chunk);
+    if (chunk.instructions() != place.instructions)
+        fail_invalid("index that does not match its chunks");
+    const std::vector<uint32_t> &forms = chunk.forms();
+    if (!forms.empty() && forms.back() >= lanes_[place.lane].forms.size())
+        fail_invalid("form that is not defined");
+    return chunk;
+}
+
+std::shared_ptr<const Section> Store::read_section(size_t segment) const
 {
     auto section = std::make_shared<Section>();
-    section->chunk = recording_.chunk(recording_.lanes()[segment.lane], segment.chunk);
-    if (section->chunk.instructions() != segment.instructions)
-        fail_invalid("index that does not match its chunks");
-    const std::vector<uint32_t> &forms = section->chunk.forms();
-    if (!forms.empty() && forms.back() >= lanes_[segment.lane].forms.size())
-        fail_invalid("form that is not defined");
+    section->chunk = chunk(segment);
     section->path = section->chunk.path();
-    find_spans(*section);
+    Spans spans = find_spans(section->chunk);
+    section->spans = std::move(spans.list);
+    section->ends_in_gap = spans.ends_in_gap;
     return section;
 }
 

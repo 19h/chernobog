@@ -1,6 +1,7 @@
 #pragma once
 #include "import.hpp"
 #include "query.hpp"
+#include "summary.hpp"
 #include "value.hpp"
 
 // The results of queries for the command line, IDC and Python. A member keeps
@@ -26,12 +27,24 @@ struct Table
 
 // What a recording contains, where it comes from and how it ended.
 Value describe_recording(const OpenTrace &trace);
+// How much code and memory was used, and what the recording takes.
+Value describe_statistics(const Store &store, const Summary &summary, Progress *progress = nullptr);
 // Events from number `from` on.
 Table describe_events(const Store &store, const Filter &filter, uint64_t from, size_t limit,
                       const Progress *progress = nullptr);
+// The last events before number `before`, in ascending order. The result goes on
+// before `next`.
+Table describe_events_before(const Store &store, const Filter &filter, uint64_t before,
+                             size_t limit, const Progress *progress = nullptr);
+// The columns of both, and all events from number `from` on, one after the
+// other.
+const std::vector<std::string> &event_columns();
+void visit_events(const Store &store, const Filter &filter, uint64_t from,
+                  const std::function<void(const Value &)> &visit, Progress *progress = nullptr);
 // Executed addresses, or ranges of them, from address `from` on.
 Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
                         size_t limit, Progress *progress = nullptr);
-// Guest threads or CPUs.
-Table describe_contexts(const Store &store, Progress *progress = nullptr);
+// Guest threads or CPUs, and recording windows.
+Table describe_contexts(const Store &store, const Summary &summary);
+Table describe_windows(const Summary &summary);
 } // namespace chernobog::trace

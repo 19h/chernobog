@@ -1,5 +1,7 @@
 #include "trace/coverage.hpp"
+#include "trace/effects.hpp"
 #include "trace/file.hpp"
+#include "trace/summary.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -45,6 +47,7 @@ struct Expected
     const rxt::Form *form = nullptr;
     std::optional<rxt::Outcome> outcome;
     bool after_gap = false;
+    Effects effects;
 };
 
 std::vector<Expected> walk(const Store &store)
@@ -97,7 +100,41 @@ std::vector<Expected> walk(const Store &store)
     std::vector<Expected> all;
     for (const auto &chunk : chunks)
         all.insert(all.end(), chunk.second.begin(), chunk.second.end());
+    EffectReader effects(store);
+    for (uint64_t event = 0; event < all.size(); ++event)
+        all[size_t(event)].effects = effects.read(event);
     return all;
+}
+
+bool overlaps(const AddressRange &range, uint64_t address, uint64_t size)
+{
+    // One byte after the other, so that nothing can overflow.
+    for (uint64_t at = 0; at < size; ++at)
+        if (address + at >= range.first && address + at <= range.last)
+            return true;
+    return false;
+}
+
+bool changes_any(const Filter &filter, const Expected &entry)
+{
+    const std::vector<RegisterChange> &changes = entry.effects.registers;
+    return filter.registers.empty() ||
+           std::any_of(changes.begin(), changes.end(),
+                       [&](const RegisterChange &change)
+                       {
+                           return std::count(filter.registers.begin(), filter.registers.end(),
+                                             change.number) != 0;
+                       });
+}
+
+bool accesses_any(const Filter &filter, const Expected &entry)
+{
+    bool found = filter.accesses.empty();
+    for (const AccessRange &range : filter.accesses)
+        for (const MemoryAccess &access : entry.effects.accesses)
+            found |= (access.write ? range.writes : range.reads) &&
+                     overlaps(range.addresses, access.address, access.size);
+    return found;
 }
 
 bool matches(const Filter &filter, const Expected &entry, uint64_t event)
@@ -109,13 +146,42 @@ bool matches(const Filter &filter, const Expected &entry, uint64_t event)
             std::any_of(filter.addresses.begin(), filter.addresses.end(), contains)) &&
            (!filter.lane || *filter.lane == entry.lane) &&
            (!filter.context || *filter.context == entry.context) &&
-           (!filter.window || *filter.window == entry.window);
+           (!filter.window || *filter.window == entry.window) && changes_any(filter, entry) &&
+           accesses_any(filter, entry);
 }
 
-Filter random_filter(Random &random, const std::vector<Expected> &all)
+// Some registers and memory that the recording can tell about.
+void add_effects(Filter &filter, Random &random, const std::vector<Expected> &all,
+                 const rxt::Config &config)
+{
+    const Effects &effects = all[size_t(random.below(all.size()))].effects;
+    for (const RegisterChange &change : effects.registers)
+    {
+        constexpr rxt::Capability needed[] = {rxt::Capability::registers, rxt::Capability::flags,
+                                              rxt::Capability::vectors};
+        const rxt::RegisterClass kind = config.architecture.registers[change.number].kind;
+        if (config.has(needed[size_t(kind)]) && random.below(2))
+            filter.registers.push_back(change.number);
+    }
+    for (const MemoryAccess &access : effects.accesses)
+    {
+        AccessRange range;
+        range.addresses.first = access.address + random.below(access.size + 1);
+        range.addresses.last = range.addresses.first;
+        if (!random.below(3))
+            range.addresses.last += std::min(random.below(10000), ~range.addresses.first);
+        range.reads = config.has(rxt::Capability::reads) && random.below(4);
+        range.writes = config.has(rxt::Capability::writes) && random.below(4);
+        filter.accesses.push_back(range);
+    }
+}
+
+Filter random_filter(Random &random, const std::vector<Expected> &all, const rxt::Config &config)
 {
     Filter filter;
     const auto some = [&]() -> const Expected & { return all[size_t(random.below(all.size()))]; };
+    if (random.below(2))
+        add_effects(filter, random, all, config);
     for (uint64_t count = random.below(4); count; --count)
     {
         const uint64_t first = some().form->address;
@@ -164,11 +230,82 @@ void test_filter(const Store &store, const std::vector<Expected> &all, const Fil
         const size_t left = std::min(limit, size_t(expected.end() - after));
         check(query.list(event, limit) == std::vector<uint64_t>(after, after + ptrdiff_t(left)),
               name + ": some events");
+        const size_t earlier = std::min(limit, size_t(after - expected.begin()));
+        check(query.list_before(event, limit) ==
+                  std::vector<uint64_t>(after - ptrdiff_t(earlier), after),
+              name + ": some earlier events");
     }
     std::map<uint64_t, uint64_t> covered;
     for (const CoveredAddress &entry : find_coverage(store, query))
         covered[entry.address] = entry.executions;
     check(covered == addresses, name + ": coverage");
+}
+
+void test_summary(const Store &store, const std::vector<Expected> &all, const std::string &name)
+{
+    const Summary summary = summarize(store);
+    // Instructions, first and last event.
+    using Facts = std::tuple<uint64_t, uint64_t, uint64_t>;
+    std::map<std::pair<uint64_t, uint64_t>, Facts> contexts, windows, found;
+    std::array<uint64_t, 5> outcomes{};
+    uint64_t gaps = 0;
+    for (uint64_t event = 0; event < all.size(); ++event)
+    {
+        const Expected &entry = all[size_t(event)];
+        for (auto *groups : {&contexts, &windows})
+        {
+            const uint64_t context = groups == &contexts ? entry.context : entry.window;
+            const auto place =
+                groups->try_emplace({entry.lane, context}, Facts(0, event, event)).first;
+            ++std::get<0>(place->second);
+            std::get<2>(place->second) = event;
+        }
+        outcomes[entry.outcome ? size_t(*entry.outcome) : 0] += entry.outcome.has_value();
+        gaps += entry.after_gap;
+    }
+    for (const ContextSummary &context : summary.contexts)
+        found[{context.lane, context.context}] =
+            Facts(context.instructions, context.first, context.last);
+    check(found == contexts, name + ": contexts");
+    found.clear();
+    for (const WindowSummary &window : summary.windows)
+        found[{window.lane, window.window}] = Facts(window.instructions, window.first, window.last);
+    check(found == windows, name + ": windows");
+    check(summary.outcomes == outcomes, name + ": outcomes");
+    // One can follow the last instruction, or another one.
+    check(summary.gaps >= gaps, name + ": gaps");
+}
+
+// A query must not look as if something had not happened when the recording
+// cannot tell.
+void test_unavailable(const std::string &folder)
+{
+    const auto file = MappedFile::open(folder + "/contexts.rxt");
+    const Store store(file, file->bytes());
+    const auto is_refused = [&](const Filter &filter)
+    {
+        try
+        {
+            const Query query(store, filter);
+        }
+        catch (const UnavailableError &)
+        {
+            return true;
+        }
+        return false;
+    };
+    Filter filter;
+    check(!is_refused(filter), "a filter that needs nothing");
+    filter.accesses = {{{0, 1}, true, false}};
+    check(is_refused(filter), "a filter by reads");
+    filter.accesses = {{{0, 1}, false, true}};
+    check(is_refused(filter), "a filter by writes");
+    filter.accesses.clear();
+    if (!store.recording().config().architecture.registers.empty())
+    {
+        filter.registers = {0};
+        check(is_refused(filter), "a filter by a register");
+    }
 }
 
 void test_recording(const std::string &folder, const std::string &name)
@@ -191,9 +328,11 @@ void test_recording(const std::string &folder, const std::string &name)
     check(same, name + ": every event");
     Random random{uint64_t(all.size())};
     test_filter(store, all, Filter(), random, name + " without a filter");
-    for (int round = 0; round < 60; ++round)
-        test_filter(store, all, random_filter(random, all), random,
+    const rxt::Config &config = store.recording().config();
+    for (int round = 0; round < 120; ++round)
+        test_filter(store, all, random_filter(random, all, config), random,
                     name + " with filter " + std::to_string(round));
+    test_summary(store, all, name);
 
     // Several threads ask at the same time.
     std::vector<std::thread> threads;
@@ -332,6 +471,7 @@ int main(int argc, char **argv)
     test_parallel_work();
     test_coverage();
     test_limits(folder);
+    test_unavailable(folder);
     for (const char *name : {"x86_64.rxt", "aarch64.rxt", "riscv64.rxt", "aarch32.rxt",
                              "groups.rxt", "contexts.rxt", "partial.rxt", "rules-x86.rxt"})
         test_recording(folder, name);

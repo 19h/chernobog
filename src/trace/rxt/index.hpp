@@ -81,13 +81,25 @@ struct Index
     PageBuilder encode(uint32_t lane) const;
 };
 
+// What an index has to know about a chunk.
+struct ChunkFacts
+{
+    Index::ChunkEntry entry;
+    std::vector<FormCount> forms;
+    std::vector<MemoryPage> pages;
+    std::vector<uint64_t> contexts;
+
+    static ChunkFacts read(const Chunk &chunk);
+};
+
 // Derives indexes from chunks.
 class IndexBuilder
 {
   public:
     explicit IndexBuilder(uint64_t first) : first_(first) {}
     size_t size() const { return chunks_.size(); }
-    void add(const Chunk &chunk);
+    // Chunks come in their order.
+    void add(const ChunkFacts &chunk);
     // Returns the index and starts the next one.
     Index finish();
 

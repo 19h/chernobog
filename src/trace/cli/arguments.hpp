@@ -12,13 +12,16 @@ struct UsageError : std::runtime_error
     using std::runtime_error::runtime_error;
 };
 
-enum class Command
+enum class Command : uint8_t
 {
     inspect,
+    stats,
     verify,
     events,
+    exports,
     coverage,
     contexts,
+    windows,
     import
 };
 
@@ -37,8 +40,12 @@ struct Arguments
     std::string output;
     Format format = Format::text;
     Filter filter;
+    // Names of registers that belong to the filter.
+    std::vector<std::string> registers;
     // Number of an event, or an address for coverage.
     uint64_t from = 0;
+    // Print the last events before this one.
+    std::optional<uint64_t> before;
     std::optional<uint64_t> limit;
     // Print only the number of events.
     bool count = false;

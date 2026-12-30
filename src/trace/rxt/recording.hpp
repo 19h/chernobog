@@ -97,6 +97,8 @@ class Recording
   public:
     static Recording open(Bytes file);
 
+    // The whole file.
+    Bytes file() const { return file_; }
     const Config &config() const { return config_; }
     const Directory &directory() const { return directory_; }
     // In ascending order of their identifiers.

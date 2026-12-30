@@ -104,8 +104,51 @@ expect(
     --ranges)
 expect(0 "~\"address\":\"0x1001\".*\"next\":\"0x2000\"" coverage "${WORK}/user.txt" --from 0x1001
        --limit 1 --format json)
-expect(0 "lane  name            instructions\n0     unknown thread  4\n" contexts
-       "${WORK}/user.txt")
+expect(0 "lane  name            instructions  first  last\n0     unknown thread  4             0      3\n"
+       contexts "${WORK}/user.txt")
+expect(0 "window,lane,instructions,first,last\n0,0,4,0,3\n" windows "${WORK}/user.txt" --format csv)
+
+# Paging backwards
+expect(0 "~^[^\n]*\n1 .*\n2 .*there is more. continue with --before 1\n$" events "${WORK}/user.txt"
+       --before 3 --limit 2)
+expect(0 "~\"rows\":.{\"event\":0,.*\"next\":null" events "${WORK}/user.txt" --before 1 --format json)
+
+# Effects
+expect(0 "1\n" events "${WORK}/machine.txt" --count --changes xmm0)
+expect(0 "2\n" events "${WORK}/machine.txt" --count --changes rsp --changes xmm0)
+expect(0 "0\n" events "${WORK}/machine.txt" --count --changes rsp --address 0x1001)
+expect(4 "~does not have every change of rflags" events "${WORK}/machine.txt" --changes rflags)
+expect(4 "~does not have the memory reads" events "${WORK}/user.txt" --reads 0x1000)
+expect(4 "~does not have the memory writes" coverage "${FIXTURES}/x86_64.rxt" --writes 0x1000:0x2000)
+expect(0 "event  lane  context  window  address   mode  bytes             registers  accesses
+2      0     0        0       0x401048  64    6b6bb561796f51c7             read 0x1079[4]=0x3020303; read 0x1091[4]=0x1000303; read 0x10a9[4]=0x2010103; read 0x10c1[4]=0x2000003; read 0x10d9[4]=0x2010102
+" events "${FIXTURES}/x86_64.rxt" --reads 0x10dc --events 0:6)
+
+# Statistics
+string(
+    CONCAT
+        statistics
+        "{\"schema\":1,\"instructions\":4,\"lanes\":1,\"contexts\":null,\"windows\":1,\"gaps\":null,"
+        "\"outcomes\":null,\"code_addresses\":3,\"code_versions\":3,\"code_bytes\":4,"
+        "\"pages_read\":null,\"pages_changed\":null,\"size\":{\"file\":[0-9]+,.*}"
+        ",\"bits_per_instruction\":[0-9]+[.][0-9][0-9][0-9]}\n")
+expect(0 "~^${statistics}" stats "${WORK}/user.txt" --format json)
+
+# Export: the same rows as `events`, in a file or on the standard output
+execute_process(COMMAND ${TOOL} events "${WORK}/machine.txt" --format jsonl OUTPUT_VARIABLE rows)
+expect(0 "${rows}" export "${WORK}/machine.txt")
+execute_process(COMMAND ${TOOL} events "${FIXTURES}/x86_64.rxt" --format csv --limit 9999
+                OUTPUT_VARIABLE rows)
+expect(0 "${rows}" export "${FIXTURES}/x86_64.rxt" --format csv)
+expect(0 "" export "${FIXTURES}/x86_64.rxt" --format csv -o "${WORK}/events.csv")
+file(READ "${WORK}/events.csv" written)
+if(NOT written STREQUAL rows)
+    message(SEND_ERROR "an exported file differs from the rows")
+endif()
+expect(4 "~memory writes" export "${FIXTURES}/x86_64.rxt" --writes 1 -o "${WORK}/failed.csv")
+if(EXISTS "${WORK}/failed.csv" OR EXISTS "${WORK}/failed.csv.partial")
+    message(SEND_ERROR "a failed export leaves a file")
+endif()
 
 # Import: the result answers like the trace, and is the same every time.
 expect(0 "schema: 1\nformat: user-text\ninstructions: 4\n" import "${WORK}/user.txt" -o
@@ -154,5 +197,10 @@ expect(2 "~--ranges does not fit" events "${WORK}/user.txt" --ranges)
 expect(2 "~there is no such lane" events "${WORK}/user.txt" --lane 1)
 expect(2 "~prints text or json" inspect "${WORK}/user.txt" --format csv)
 expect(2 "~import needs -o" import "${WORK}/user.txt")
+expect(2 "~export prints jsonl or csv" export "${WORK}/user.txt" --format text)
+expect(2 "~--before does not fit --from" events "${WORK}/user.txt" --from 1 --before 2)
+expect(2 "~--limit does not fit export" export "${WORK}/user.txt" --limit 1)
+expect(2 "~--count has no value" events "${WORK}/user.txt" --count=1)
+expect(2 "~\"eax\" is not one of rax, " events "${WORK}/machine.txt" --changes eax)
 expect(0 "~Usage: chernobog-trace COMMAND FILE" --help)
 expect(0 "~recording format: 0.1\nresult schema: 1" --version)

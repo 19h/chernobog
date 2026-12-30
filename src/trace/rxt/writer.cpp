@@ -503,8 +503,8 @@ void LaneWriter::flush()
     put_values(page, local_forms);
     put_pages(page);
     const std::vector<uint8_t> bytes = file_.append(page);
-    index_.add(
-        Chunk::parse(Page::parse({bytes.data(), bytes.size()}), file_.config().architecture));
+    index_.add(ChunkFacts::read(
+        Chunk::parse(Page::parse({bytes.data(), bytes.size()}), file_.config().architecture)));
     ++chunks_;
     if (index_.size() == index_group)
         file_.append(index_.finish().encode(lane_));

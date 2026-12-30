@@ -61,6 +61,12 @@ Value Value::address(uint64_t value)
 
 Value Value::bytes(Bytes bytes) { return text(to_hex(bytes)); }
 
+std::string Value::Thousandths::text() const
+{
+    const std::string places = std::to_string(1000 + count % 1000);
+    return std::to_string(count / 1000) + '.' + places.substr(1);
+}
+
 const Value *Value::find(const std::string &name) const
 {
     if (const Object *object = members())
@@ -76,6 +82,8 @@ void Value::append_json(std::string &out) const
         out += *flag ? "true" : "false";
     else if (const uint64_t *value = std::get_if<uint64_t>(&content_))
         out += std::to_string(*value);
+    else if (const Thousandths *decimal = std::get_if<Thousandths>(&content_))
+        out += decimal->text();
     else if (const std::string *text = std::get_if<std::string>(&content_))
         append_quoted(*text, out);
     else if (const List *list = items())
@@ -120,6 +128,8 @@ std::string Value::plain() const
         out = *flag ? "yes" : "no";
     else if (const uint64_t *value = std::get_if<uint64_t>(&content_))
         out = std::to_string(*value);
+    else if (const Thousandths *decimal = std::get_if<Thousandths>(&content_))
+        out = decimal->text();
     else if (const std::string *text = std::get_if<std::string>(&content_))
         append_printable(*text, out);
     else if (const List *list = items())

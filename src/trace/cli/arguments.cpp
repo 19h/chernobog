@@ -1,4 +1,5 @@
 #include "arguments.hpp"
+#include <algorithm>
 #include <tuple>
 
 namespace chernobog::trace::cli
@@ -14,27 +15,38 @@ memory each time; `import` keeps the result.
 
 Commands:
   inspect              What the recording contains and how it ended
+  stats                How much code and memory was used, and the size
   verify               Check every digest and restore every instruction
   events               Executed instructions in their order
+  export [-o OUT]      All of them, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
+  windows              Recording windows
   import -o OUT.rxt    Convert an older trace into a recording
 
-Options for events and coverage:
+Options for events, export and coverage:
   --address A[:B]      Only instructions at A, or from A up to but not
-                       including B. Can be repeated.
+                       including B
+  --changes REGISTER   Only instructions that change this register
+  --reads A[:B]        Only instructions that read this memory,
+  --writes A[:B]       write it,
+  --accesses A[:B]     or do one of both
   --lane N             Only this lane; `inspect` lists them
   --context N          Only this guest thread or CPU
   --window N           Only this recording window
   --events A:B         Only events from A up to but not including B
   --from N             Start at this event, or at this address for coverage
+  --before N           The last events before this one (events)
   --limit N            Print at most N rows (events: 100, coverage: all)
   --count              Print only the number of events (events)
   --ranges             Join adjacent instructions (coverage)
+The first five can be repeated. One of several addresses, registers or
+accesses is enough, but each kind of option has to apply.
 
 Output:
   --format FORMAT      text (default), json, jsonl or csv. The last two are
-                       for events, coverage and contexts.
+                       for commands that print rows; `export` knows only
+                       these, with jsonl as the default.
   -h, --help           Print this help
   --version            Print the versions of the recording format and of the
                        results
@@ -48,6 +60,7 @@ Exit status:
   1    The file is damaged, or not a recording
   2    The command line is wrong
   3    A file cannot be read or written
+  4    The recording does not have what a filter needs
   130  Interrupted
 )";
 
@@ -101,12 +114,13 @@ AddressRange parse_address(const std::string &text, const std::string &option)
     return {range.first, range.second - 1};
 }
 
+constexpr const char *command_names[] = {"inspect",  "stats",    "verify",  "events", "export",
+                                         "coverage", "contexts", "windows", "import"};
+
 Command parse_command(const std::string &name)
 {
-    constexpr const char *names[] = {"inspect",  "verify",   "events",
-                                     "coverage", "contexts", "import"};
-    for (size_t index = 0; index < std::size(names); ++index)
-        if (name == names[index])
+    for (size_t index = 0; index < std::size(command_names); ++index)
+        if (name == command_names[index])
             return Command(index);
     throw UsageError("unknown command \"" + name + "\"");
 }
@@ -120,30 +134,108 @@ Format parse_format(const std::string &name)
     throw UsageError("unknown format \"" + name + "\"");
 }
 
-// Options that a command would ignore are errors, so that nobody relies on
-// them.
-void check_options(const Arguments &arguments, const std::vector<std::string> &used)
+constexpr unsigned only(Command command) { return 1u << unsigned(command); }
+constexpr unsigned selecting =
+    only(Command::events) | only(Command::exports) | only(Command::coverage);
+constexpr unsigned everywhere = ~0u;
+
+struct Option
+{
+    const char *name;
+    // The commands that it fits. Others would ignore it, so that they refuse
+    // it.
+    unsigned commands;
+    // Null for a flag.
+    void (*set)(Arguments &arguments, const std::string &value, const std::string &option);
+    bool Arguments::*flag = nullptr;
+};
+
+const Option options[] = {
+    {"--address", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.addresses.push_back(parse_address(value, option)); }},
+    {"--changes", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.registers.push_back(value); }},
+    {"--reads", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.accesses.push_back({parse_address(value, option), true, false}); }},
+    {"--writes", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.accesses.push_back({parse_address(value, option), false, true}); }},
+    {"--accesses", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.accesses.push_back({parse_address(value, option), true, true}); }},
+    {"--lane", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     {
+         const uint64_t lane = parse_number(value, option);
+         if (lane > 0xffffffff)
+             throw UsageError("--lane: there is no such lane");
+         arguments.filter.lane = uint32_t(lane);
+     }},
+    {"--context", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.context = parse_number(value, option); }},
+    {"--window", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.window = parse_number(value, option); }},
+    {"--events", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { std::tie(arguments.filter.begin, arguments.filter.end) = parse_range(value, option); }},
+    {"--from", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.from = parse_number(value, option); }},
+    {"--before", only(Command::events),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.before = parse_number(value, option); }},
+    {"--limit", only(Command::events) | only(Command::coverage),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.limit = parse_number(value, option); }},
+    {"--count", only(Command::events), nullptr, &Arguments::count},
+    {"--ranges", only(Command::coverage), nullptr, &Arguments::ranges},
+    {"--output", only(Command::import) | only(Command::exports),
+     [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.output = value; }},
+    {"--format", everywhere, [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.format = parse_format(value); }},
+    {"--help", everywhere, nullptr, &Arguments::help},
+    {"--version", everywhere, nullptr, &Arguments::version},
+};
+
+const Option &find_option(std::string name)
+{
+    if (name == "-o")
+        name = "--output";
+    if (name == "-h")
+        name = "--help";
+    for (const Option &option : options)
+        if (name == option.name)
+            return option;
+    throw UsageError("unknown option " + name);
+}
+
+void check_combination(const Arguments &arguments, const std::vector<const Option *> &used)
 {
     const Command command = arguments.command;
-    const bool selects = command == Command::events || command == Command::coverage;
-    for (const std::string &option : used)
+    bool has_format = false;
+    for (const Option *option : used)
     {
-        bool fits = true;
-        if (option == "--count")
-            fits = command == Command::events;
-        else if (option == "--ranges")
-            fits = command == Command::coverage;
-        else if (option == "-o")
-            fits = command == Command::import;
-        else if (option != "--format")
-            fits = selects;
-        if (!fits)
-            throw UsageError(option + " does not fit this command");
+        if (!(option->commands & only(command)))
+            throw UsageError(std::string(option->name) + " does not fit " +
+                             command_names[size_t(command)]);
+        has_format |= std::string(option->name) == "--format";
     }
     if (command == Command::import && arguments.output.empty())
         throw UsageError("import needs -o with the name of the recording");
-    const bool rows = (selects && !arguments.count) || command == Command::contexts;
-    if (!rows && (arguments.format == Format::csv || arguments.format == Format::jsonl))
+    if (arguments.before && (arguments.count || arguments.from))
+        throw UsageError("--before does not fit --from and --count");
+    const bool is_lines = arguments.format == Format::csv || arguments.format == Format::jsonl;
+    if (command == Command::exports && has_format && !is_lines)
+        throw UsageError("export prints jsonl or csv");
+    const bool has_rows = (command == Command::events && !arguments.count) ||
+                          command == Command::exports || command == Command::coverage ||
+                          command == Command::contexts || command == Command::windows;
+    if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");
 }
 } // namespace
@@ -151,71 +243,46 @@ void check_options(const Arguments &arguments, const std::vector<std::string> &u
 Arguments parse_arguments(const std::vector<std::string> &arguments)
 {
     Arguments result;
-    std::vector<std::string> positional, used;
+    std::vector<std::string> positional;
+    std::vector<const Option *> used;
     bool options_end = false;
     for (size_t at = 0; at < arguments.size(); ++at)
     {
-        std::string option = arguments[at];
-        if (options_end || option.size() < 2 || option[0] != '-')
+        std::string name = arguments[at];
+        if (options_end || name.size() < 2 || name[0] != '-')
         {
-            positional.push_back(option);
+            positional.push_back(name);
             continue;
         }
-        if (option == "--")
+        if (name == "--")
         {
             options_end = true;
             continue;
         }
-        if (option == "-h" || option == "--help")
-            result.help = true;
-        else if (option == "--version")
-            result.version = true;
-        else if (option == "--count")
-            result.count = true;
-        else if (option == "--ranges")
-            result.ranges = true;
-        else
+        const size_t equals = name.compare(0, 2, "--") ? std::string::npos : name.find('=');
+        const bool has_value = equals != std::string::npos;
+        std::string value;
+        if (has_value)
         {
-            std::string value;
-            const size_t equals = option.find('=');
-            if (option.compare(0, 2, "--") == 0 && equals != std::string::npos)
-            {
-                value = option.substr(equals + 1);
-                option.resize(equals);
-            }
-            else if (at + 1 < arguments.size())
-                value = arguments[++at];
-            else
-                throw UsageError(option + " needs a value");
-            if (option == "--output")
-                option = "-o";
-            if (option == "--address")
-                result.filter.addresses.push_back(parse_address(value, option));
-            else if (option == "--lane")
-            {
-                const uint64_t lane = parse_number(value, option);
-                if (lane > 0xffffffff)
-                    throw UsageError("--lane: there is no such lane");
-                result.filter.lane = uint32_t(lane);
-            }
-            else if (option == "--context")
-                result.filter.context = parse_number(value, option);
-            else if (option == "--window")
-                result.filter.window = parse_number(value, option);
-            else if (option == "--events")
-                std::tie(result.filter.begin, result.filter.end) = parse_range(value, option);
-            else if (option == "--from")
-                result.from = parse_number(value, option);
-            else if (option == "--limit")
-                result.limit = parse_number(value, option);
-            else if (option == "--format")
-                result.format = parse_format(value);
-            else if (option == "-o")
-                result.output = value;
-            else
-                throw UsageError("unknown option " + option);
+            value = name.substr(equals + 1);
+            name.resize(equals);
         }
-        used.push_back(option);
+        const Option &option = find_option(name);
+        used.push_back(&option);
+        if (option.flag)
+        {
+            if (has_value)
+                throw UsageError(name + " has no value");
+            result.*option.flag = true;
+            continue;
+        }
+        if (!has_value)
+        {
+            if (at + 1 == arguments.size())
+                throw UsageError(name + " needs a value");
+            value = arguments[++at];
+        }
+        option.set(result, value, name);
     }
     if (result.help || result.version)
         return result;
@@ -225,7 +292,9 @@ Arguments parse_arguments(const std::vector<std::string> &arguments)
     if (positional.size() != 2)
         throw UsageError(positional.size() < 2 ? "a file is missing" : "only one file is possible");
     result.file = positional[1];
-    check_options(result, used);
+    check_combination(result, used);
+    if (result.command == Command::exports && result.format == Format::text)
+        result.format = Format::jsonl;
     return result;
 }
 } // namespace chernobog::trace::cli

@@ -17,15 +17,23 @@ struct Span
     bool after_gap = false;
 };
 
+struct Spans
+{
+    // They cover all instructions. None is empty.
+    std::vector<Span> list;
+    // Whether execution was left out after the last instruction.
+    bool ends_in_gap = false;
+};
+Spans find_spans(const rxt::Chunk &chunk);
+
 // A chunk with its path.
 struct Section
 {
     rxt::Chunk chunk;
     // Local forms; see `rxt::Chunk::forms`.
     std::vector<uint32_t> path;
-    // They cover the path. None is empty.
+    // See `Spans`.
     std::vector<Span> spans;
-    // Whether execution was left out after the last instruction.
     bool ends_in_gap = false;
 
     const Span &span_at(uint32_t position) const;
@@ -96,6 +104,8 @@ class Store
     // The segment of an event, which must exist.
     size_t segment_of(uint64_t event) const;
 
+    // The chunk of a segment without its path.
+    rxt::Chunk chunk(size_t segment) const;
     // A walk over many segments sets `keep` to false. It then leaves those in
     // the cache that others are using.
     std::shared_ptr<const Section> section(size_t segment, bool keep = true) const;
@@ -112,7 +122,7 @@ class Store
     };
 
     void number_events();
-    std::shared_ptr<const Section> read_section(const Segment &segment) const;
+    std::shared_ptr<const Section> read_section(size_t segment) const;
 
     std::shared_ptr<const void> owner_;
     rxt::Recording recording_;

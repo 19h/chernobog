@@ -54,7 +54,6 @@ set_target_properties(chernobog_trace_zstd PROPERTIES C_VISIBILITY_PRESET hidden
 add_library(
     chernobog_trace_core STATIC
     bytes.cpp
-    contexts.cpp
     coverage.cpp
     effects.cpp
     file.cpp
@@ -63,6 +62,7 @@ add_library(
     report.cpp
     sha256.cpp
     store.cpp
+    summary.cpp
     value.cpp
     import/importer.cpp
     import/machine_text.cpp

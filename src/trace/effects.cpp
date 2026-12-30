@@ -60,8 +60,7 @@ void EffectReader::read_accesses(uint32_t position, const rxt::Form &form,
         if (!event->is_transfer())
             continue;
         MemoryAccess access;
-        access.write = event->code == rxt::EventCode::transfer_write ||
-                       event->code == rxt::EventCode::transfer_unknown_write;
+        access.write = event->is_write();
         access.address = event->value;
         access.size = event->bytes.size ? event->bytes.size : event->length;
         if (event->bytes.size)

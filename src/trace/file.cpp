@@ -1,4 +1,5 @@
 #include "file.hpp"
+#include <cerrno>
 #include <limits>
 #include <system_error>
 
@@ -11,7 +12,6 @@
 #endif
 #include <windows.h>
 #else
-#include <cerrno>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -101,6 +101,45 @@ Bytes map(const std::filesystem::path &path)
 }
 #endif
 } // namespace
+
+NewFile::NewFile(std::filesystem::path target) : target_(std::move(target)), partial_(target_)
+{
+    partial_ += ".partial";
+    errno = 0;
+    file_.open(partial_, std::ios::binary | std::ios::trunc);
+    check();
+}
+
+NewFile::~NewFile()
+{
+    if (committed_)
+        return;
+    file_.close();
+    std::error_code ignored;
+    std::filesystem::remove(partial_, ignored);
+}
+
+void NewFile::check() const
+{
+    if (!file_)
+        throw std::system_error(errno ? errno : EIO, std::generic_category(), target_.u8string());
+}
+
+void NewFile::write(Bytes bytes)
+{
+    errno = 0;
+    file_.write(reinterpret_cast<const char *>(bytes.data), std::streamsize(bytes.size));
+    check();
+}
+
+void NewFile::commit()
+{
+    errno = 0;
+    file_.close();
+    check();
+    std::filesystem::rename(partial_, target_);
+    committed_ = true;
+}
 
 std::shared_ptr<const MappedFile> MappedFile::open(const std::filesystem::path &path)
 {

@@ -328,17 +328,28 @@ PageBuilder Index::encode(uint32_t lane) const
     return page;
 }
 
-void IndexBuilder::add(const Chunk &chunk)
+ChunkFacts ChunkFacts::read(const Chunk &chunk)
+{
+    ChunkFacts facts;
+    facts.entry = {chunk.instructions(), chunk.epoch(), chunk.window(), chunk.barrier()};
+    facts.forms = chunk.form_counts();
+    facts.pages = chunk.memory_pages();
+    for (const ContextRegisters &context : chunk.contexts())
+        facts.contexts.push_back(context.context);
+    return facts;
+}
+
+void IndexBuilder::add(const ChunkFacts &chunk)
 {
     const size_t at = chunks_.size();
-    for (const FormCount &count : chunk.form_counts())
+    for (const FormCount &count : chunk.forms)
     {
         Index::FormEntry &entry = forms_[count.form];
         entry.form = count.form;
         entry.executions += count.executions;
         entry.chunks.insert(at);
     }
-    for (const MemoryPage &page : chunk.memory_pages())
+    for (const MemoryPage &page : chunk.pages)
     {
         Index::PageEntry &entry = pages_[page.number];
         entry.number = page.number;
@@ -347,13 +358,13 @@ void IndexBuilder::add(const Chunk &chunk)
         if (page.uses & MemoryPage::changed)
             entry.changes.insert(at);
     }
-    for (const ContextRegisters &context : chunk.contexts())
+    for (const uint64_t context : chunk.contexts)
     {
-        Index::ContextEntry &entry = contexts_[context.context];
-        entry.context = context.context;
+        Index::ContextEntry &entry = contexts_[context];
+        entry.context = context;
         entry.chunks.insert(at);
     }
-    chunks_.push_back({chunk.instructions(), chunk.epoch(), chunk.window(), chunk.barrier()});
+    chunks_.push_back(chunk.entry);
 }
 
 Index IndexBuilder::finish()

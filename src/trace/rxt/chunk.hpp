@@ -97,6 +97,10 @@ struct Event
                code == EventCode::transfer_known || code == EventCode::transfer_unknown_read ||
                code == EventCode::transfer_unknown_write;
     }
+    bool is_write() const
+    {
+        return code == EventCode::transfer_write || code == EventCode::transfer_unknown_write;
+    }
     // Calls `visit(cell, value)` for each change of an event of registers.
     template <typename Visit> void each_register(Visit visit) const
     {

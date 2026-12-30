@@ -1,9 +1,17 @@
 #pragma once
 #include "progress.hpp"
 #include "store.hpp"
+#include <stdexcept>
 
 namespace chernobog::trace
 {
+// Thrown when a query depends on something that the recording does not have.
+// An empty result would look as if it had not happened.
+struct UnavailableError : std::runtime_error
+{
+    using std::runtime_error::runtime_error;
+};
+
 // Addresses from `first` to `last`, both included.
 struct AddressRange
 {
@@ -11,11 +19,23 @@ struct AddressRange
     uint64_t last = ~uint64_t(0);
 };
 
+// Memory that an instruction reads or writes.
+struct AccessRange
+{
+    AddressRange addresses;
+    bool reads = true, writes = true;
+};
+
 // Which events are wanted. Everything that is set must apply.
 struct Filter
 {
     // Where the instruction starts. Empty stands for every address.
     std::vector<AddressRange> addresses;
+    // Positions in `rxt::Architecture::registers`. The instruction must change
+    // one of them, unless there are none.
+    std::vector<size_t> registers;
+    // The instruction must access one of them, unless there are none.
+    std::vector<AccessRange> accesses;
     // Position in `rxt::Recording::lanes`.
     std::optional<uint32_t> lane;
     std::optional<uint64_t> context, window;
@@ -28,6 +48,7 @@ struct Filter
 class Query
 {
   public:
+    // Throws UnavailableError.
     Query(const Store &store, Filter filter);
 
     // The first event from `event` on.
@@ -37,6 +58,9 @@ class Query
     // At most `limit` events from `event` on, in ascending order.
     std::vector<uint64_t> list(uint64_t event, size_t limit,
                                const Progress *progress = nullptr) const;
+    // The last events before `event`, at most `limit`, in ascending order.
+    std::vector<uint64_t> list_before(uint64_t event, size_t limit,
+                                      const Progress *progress = nullptr) const;
     uint64_t count(Progress *progress = nullptr) const;
     // How often each form was executed, by the position of the lane and the
     // number of the form.
@@ -46,7 +70,7 @@ class Query
     // What a lane has to offer.
     struct Selection
     {
-        // Ascending numbers of the wanted forms. Ignored when all are wanted.
+        // Ascending numbers of the wanted forms. Not used when all are wanted.
         std::vector<uint32_t> forms;
         // The chunks of each group that can contain wanted events.
         std::vector<rxt::ChunkSet> chunks;
@@ -56,13 +80,34 @@ class Query
     {
         uint32_t begin = 0, end = 0;
     };
+    // The instructions of a chunk that are wanted, if they are also in a run.
+    struct Choice
+    {
+        const Section &section;
+        // Flags for each local form and for each position. Empty when all are
+        // wanted.
+        std::vector<uint8_t> forms, positions;
 
+        bool has(uint32_t position) const
+        {
+            return (forms.empty() || forms[section.path[position]]) &&
+                   (positions.empty() || positions[position]);
+        }
+    };
+
+    void check_available() const;
+    // Whether forms are chosen by address or register.
+    bool chooses_forms() const { return !filter_.addresses.empty() || !filter_.registers.empty(); }
     Selection select(uint32_t lane) const;
+    std::vector<uint32_t> select_forms(const Store::LaneData &data) const;
+    rxt::ChunkSet select_by_access(const rxt::Index &group) const;
     bool may_match(const Store::Segment &segment) const;
-    // The instructions of a chunk that fit apart from their address.
+    // The instructions of a chunk that fit by event, context and window.
     std::vector<Run> runs(const Store::Segment &segment, const Section &section) const;
-    // For each local form whether it is wanted. Empty when all are.
-    std::vector<uint8_t> local_forms(const Store::Segment &segment, const Section &section) const;
+    Choice choose(const Store::Segment &segment, const Section &section) const;
+    std::vector<uint8_t> find_accesses(const Store::Segment &segment, const Section &section,
+                                       const std::vector<uint8_t> &forms) const;
+    bool is_wanted(bool write, uint64_t address, uint64_t size) const;
     // Adds what the index knows and returns the segments that must be read.
     std::vector<size_t> count_indexed(std::vector<std::vector<uint64_t>> &executions) const;
 

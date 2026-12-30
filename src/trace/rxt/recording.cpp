@@ -1,6 +1,7 @@
 #include "recording.hpp"
 #include "container.hpp"
 #include "replay.hpp"
+#include "trace/progress.hpp"
 #include <algorithm>
 #include <limits>
 
@@ -322,10 +323,13 @@ std::vector<Index> Recording::index(const Lane &lane) const
     }
     if (next > lane.chunks.size() || (next < lane.chunks.size() && next % index_group))
         fail_invalid("index of the wrong chunks");
+    std::vector<ChunkFacts> rest(lane.chunks.size() - next);
+    for_each_parallel(rest.size(), [&](size_t number)
+                      { rest[number] = ChunkFacts::read(chunk(lane, next + number)); });
     IndexBuilder builder(next);
-    for (; next < lane.chunks.size(); ++next)
+    for (const ChunkFacts &facts : rest)
     {
-        builder.add(chunk(lane, next));
+        builder.add(facts);
         if (builder.size() == index_group)
             groups.push_back(builder.finish());
     }
@@ -336,8 +340,14 @@ std::vector<Index> Recording::index(const Lane &lane) const
 
 bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
 {
+    Sha256 identity;
     for (const PageRef &page : directory_.pages)
-        load(page);
+    {
+        const Digest digest = load(page).header().digest;
+        identity.update({digest.data(), digest.size()});
+    }
+    if (identity.finish() != directory_.identity)
+        fail_invalid("identity of a recording");
     uint64_t done = 0;
     for (const Lane &lane : lanes_)
     {
@@ -356,7 +366,7 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
             while (replay.step(step))
                 ;
             replay.finish();
-            builder.add(chunk);
+            builder.add(ChunkFacts::read(chunk));
             if (builder.size() == index_group)
                 derived.push_back(builder.finish());
             done += chunk.instructions();

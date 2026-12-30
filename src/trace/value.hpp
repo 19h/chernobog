@@ -19,6 +19,8 @@ class Value
     Value() = default;
     static Value boolean(bool value) { return Value(Content(value)); }
     static Value number(uint64_t value) { return Value(Content(value)); }
+    // A number with three decimal places.
+    static Value thousandths(uint64_t value) { return Value(Content(Thousandths{value})); }
     static Value text(std::string value) { return Value(Content(std::move(value))); }
     // As text such as "0x401000", because JSON readers round large numbers.
     static Value address(uint64_t value);
@@ -45,7 +47,14 @@ class Value
     std::string plain() const;
 
   private:
-    using Content = std::variant<std::monostate, bool, uint64_t, std::string, List, Object>;
+    struct Thousandths
+    {
+        uint64_t count;
+
+        std::string text() const;
+    };
+    using Content =
+        std::variant<std::monostate, bool, uint64_t, Thousandths, std::string, List, Object>;
     explicit Value(Content content) : content_(std::move(content)) {}
 
     Content content_;

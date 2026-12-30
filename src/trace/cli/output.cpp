@@ -1,5 +1,12 @@
 #include "output.hpp"
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace chernobog::trace::cli
 {
@@ -47,21 +54,6 @@ void append_csv(const std::string &text, std::string &out)
     out += '"';
 }
 
-std::string render_csv(const Table &table)
-{
-    std::string out;
-    for (const std::string &column : table.columns)
-        out += (out.empty() ? "" : ",") + column;
-    out += '\n';
-    for (const Value &row : table.rows)
-        for (const std::string &column : table.columns)
-        {
-            append_csv(cell(row, column, ""), out);
-            out += &column == &table.columns.back() ? '\n' : ',';
-        }
-    return out;
-}
-
 // Aligned columns. Those for which no row has a value are left out.
 std::string render_columns(const Table &table)
 {
@@ -102,25 +94,42 @@ std::string render_columns(const Table &table)
 }
 } // namespace
 
-std::string render(const Table &table, Format format)
+std::string render_header(const std::vector<std::string> &columns, Format format)
 {
     std::string out;
-    switch (format)
-    {
-    case Format::json:
-        return table.value().json() + '\n';
-    case Format::jsonl:
-        for (const Value &row : table.rows)
-        {
-            row.append_json(out);
-            out += '\n';
-        }
+    if (format != Format::csv)
         return out;
-    case Format::csv:
-        return render_csv(table);
-    default:
-        return render_columns(table);
+    for (const std::string &column : columns)
+        out += (out.empty() ? "" : ",") + column;
+    return out + '\n';
+}
+
+void append_row(const std::vector<std::string> &columns, const Value &row, Format format,
+                std::string &out)
+{
+    if (format != Format::csv)
+    {
+        row.append_json(out);
+        out += '\n';
+        return;
     }
+    for (const std::string &column : columns)
+    {
+        append_csv(cell(row, column, ""), out);
+        out += &column == &columns.back() ? '\n' : ',';
+    }
+}
+
+std::string render(const Table &table, Format format)
+{
+    if (format == Format::json)
+        return table.value().json() + '\n';
+    if (format == Format::text)
+        return render_columns(table);
+    std::string out = render_header(table.columns, format);
+    for (const Value &row : table.rows)
+        append_row(table.columns, row, format, out);
+    return out;
 }
 
 std::string render(const Value &object, Format format)
@@ -142,5 +151,48 @@ std::string render(const Value &object, Format format)
             out += "  " + item.plain() + '\n';
     }
     return out;
+}
+
+StatusLine::StatusLine(const Progress &progress) : progress_(progress)
+{
+#ifdef _WIN32
+    const bool is_visible = _isatty(_fileno(stderr)) != 0;
+#else
+    const bool is_visible = isatty(STDERR_FILENO) != 0;
+#endif
+    if (is_visible)
+        thread_ = std::thread([this] { run(); });
+}
+
+StatusLine::~StatusLine()
+{
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        has_ended_ = true;
+    }
+    ended_.notify_one();
+    if (thread_.joinable())
+        thread_.join();
+}
+
+void StatusLine::run()
+{
+    bool is_shown = false;
+    std::unique_lock<std::mutex> lock(mutex_);
+    // Nothing appears when the operation is fast.
+    for (auto wait = std::chrono::milliseconds(1000);
+         !ended_.wait_for(lock, wait, [this] { return has_ended_; });
+         wait = std::chrono::milliseconds(200))
+    {
+        const uint64_t total = progress_.total();
+        if (!total)
+            continue;
+        const uint64_t done = std::min(progress_.done(), total);
+        std::fprintf(stderr, "\r%3u %%", unsigned(double(done) * 100 / double(total)));
+        std::fflush(stderr);
+        is_shown = true;
+    }
+    if (is_shown)
+        std::fputs("\r     \r", stderr);
 }
 } // namespace chernobog::trace::cli

@@ -24,6 +24,7 @@ enum Status
     damaged = 1,
     usage = 2,
     system_failure = 3,
+    unavailable = 4,
     interrupted = 130
 };
 constexpr uint64_t default_events = 100;
@@ -68,17 +69,25 @@ void print_table(const Table &table, const Arguments &arguments)
 {
     print(render(table, arguments.format));
     if (!table.next.is_missing() && arguments.format != Format::json)
-        warn("there is more; continue with --from " + table.next.plain());
+        warn(std::string("there is more; continue with ") +
+             (arguments.before ? "--before " : "--from ") + table.next.plain());
 }
 
 int run_events(const OpenTrace &trace, const Arguments &arguments)
 {
-    const uint64_t limit = std::min(arguments.limit.value_or(default_events), max_rows);
+    const size_t limit = size_t(std::min(arguments.limit.value_or(default_events), max_rows));
+    if (arguments.before)
+    {
+        print_table(describe_events_before(*trace.store, arguments.filter, *arguments.before, limit,
+                                           &progress),
+                    arguments);
+        return success;
+    }
     if (!arguments.count)
     {
-        print_table(describe_events(*trace.store, arguments.filter, arguments.from, size_t(limit),
-                                    &progress),
-                    arguments);
+        print_table(
+            describe_events(*trace.store, arguments.filter, arguments.from, limit, &progress),
+            arguments);
         return success;
     }
     Filter filter = arguments.filter;
@@ -91,9 +100,45 @@ int run_events(const OpenTrace &trace, const Arguments &arguments)
     return success;
 }
 
+// Rows are written while they are made, so that their number is not limited.
+int run_export(const OpenTrace &trace, const Arguments &arguments)
+{
+    constexpr size_t block = size_t(1) << 20;
+    std::optional<NewFile> file;
+    std::optional<StatusLine> status;
+    if (!arguments.output.empty())
+    {
+        file.emplace(std::filesystem::u8path(arguments.output));
+        status.emplace(progress);
+    }
+    const auto write = [&](std::string &text)
+    {
+        if (file)
+            file->write({text.data(), text.size()});
+        else
+            print(text);
+        text.clear();
+    };
+    std::string text = render_header(event_columns(), arguments.format);
+    visit_events(
+        *trace.store, arguments.filter, arguments.from,
+        [&](const Value &row)
+        {
+            append_row(event_columns(), row, arguments.format, text);
+            if (text.size() >= block)
+                write(text);
+        },
+        &progress);
+    write(text);
+    if (file)
+        file->commit();
+    return success;
+}
+
 int run_verify(const OpenTrace &trace, const Arguments &arguments)
 {
     const rxt::Recording &recording = trace.store->recording();
+    const StatusLine status(progress);
     progress.start(trace.store->events());
     const bool finished = recording.verify(
         [](uint64_t instructions)
@@ -113,8 +158,6 @@ int run_verify(const OpenTrace &trace, const Arguments &arguments)
     return success;
 }
 
-// Writes next to the target and renames at the end, so that a failure leaves
-// nothing behind that looks like a recording.
 int run_import(const Arguments &arguments)
 {
     const std::filesystem::path target = std::filesystem::u8path(arguments.output);
@@ -130,39 +173,15 @@ int run_import(const Arguments &arguments)
     Sha256 hash;
     hash.update(source->bytes());
     const Digest digest = hash.finish();
-    // The file is closed before it is removed.
-    struct Partial
+    ImportReport report;
     {
-        std::filesystem::path path;
-        bool exists = false;
-        ~Partial()
-        {
-            std::error_code ignored;
-            if (exists)
-                std::filesystem::remove(path, ignored);
-        }
-    } partial;
-    partial.path = target;
-    partial.path += ".partial";
-    errno = 0;
-    std::ofstream file(partial.path, std::ios::binary | std::ios::trunc);
-    if (!file)
-        fail_system(arguments.output);
-    partial.exists = true;
-    const auto sink = [&](Bytes bytes)
-    {
-        file.write(reinterpret_cast<const char *>(bytes.data), std::streamsize(bytes.size));
-        if (!file)
-            fail_system(arguments.output);
-    };
-    const ImportReport report =
-        import_trace(source->bytes(), *format,
-                     {{"source-sha256", to_hex({digest.data(), digest.size()})}}, sink, &progress);
-    file.close();
-    if (!file)
-        fail_system(arguments.output);
-    std::filesystem::rename(partial.path, target);
-    partial.exists = false;
+        const StatusLine status(progress);
+        NewFile file(target);
+        report = import_trace(
+            source->bytes(), *format, {{"source-sha256", to_hex({digest.data(), digest.size()})}},
+            [&](Bytes bytes) { file.write(bytes); }, &progress);
+        file.commit();
+    }
     warn_about(report);
     Value result = Value::object();
     result.set("schema", Value::number(report_schema));
@@ -172,29 +191,64 @@ int run_import(const Arguments &arguments)
     return success;
 }
 
-int run(const Arguments &arguments)
+// Checks what the command line says about the recording.
+void complete(Arguments &arguments, const rxt::Recording &recording)
+{
+    if (arguments.filter.lane && *arguments.filter.lane >= recording.lanes().size())
+        throw UsageError("--lane: there is no such lane");
+    const std::vector<rxt::Register> &registers = recording.config().architecture.registers;
+    for (const std::string &name : arguments.registers)
+    {
+        const auto found =
+            std::find_if(registers.begin(), registers.end(),
+                         [&](const rxt::Register &entry) { return entry.name == name; });
+        if (found == registers.end())
+        {
+            std::string names;
+            for (const rxt::Register &entry : registers)
+                names += (names.empty() ? "" : ", ") + entry.name;
+            throw UsageError("--changes: \"" + name + "\" is not one of " +
+                             (names.empty() ? "the registers, of which there are none" : names));
+        }
+        arguments.filter.registers.push_back(size_t(found - registers.begin()));
+    }
+}
+
+int run(Arguments arguments)
 {
     if (arguments.command == Command::import)
         return run_import(arguments);
-    const OpenTrace trace = open_trace(std::filesystem::u8path(arguments.file), &progress);
+    OpenTrace trace;
+    {
+        const StatusLine status(progress);
+        trace = open_trace(std::filesystem::u8path(arguments.file), &progress);
+    }
     if (arguments.command != Command::inspect)
         warn_about(trace.report);
-    if (arguments.filter.lane && *arguments.filter.lane >= trace.store->recording().lanes().size())
-        throw UsageError("--lane: there is no such lane");
+    const Store &store = *trace.store;
+    complete(arguments, store.recording());
     switch (arguments.command)
     {
+    case Command::stats:
+        print(render(describe_statistics(store, summarize(store, &progress), &progress),
+                     arguments.format));
+        return success;
     case Command::verify:
         return run_verify(trace, arguments);
     case Command::events:
         return run_events(trace, arguments);
+    case Command::exports:
+        return run_export(trace, arguments);
     case Command::coverage:
-        print_table(describe_coverage(*trace.store, arguments.filter, arguments.ranges,
-                                      arguments.from,
+        print_table(describe_coverage(store, arguments.filter, arguments.ranges, arguments.from,
                                       size_t(arguments.limit.value_or(~size_t(0) >> 1)), &progress),
                     arguments);
         return success;
     case Command::contexts:
-        print_table(describe_contexts(*trace.store, &progress), arguments);
+        print_table(describe_contexts(store, summarize(store, &progress)), arguments);
+        return success;
+    case Command::windows:
+        print_table(describe_windows(summarize(store, &progress)), arguments);
         return success;
     default:
         print(render(describe_recording(trace), arguments.format));
@@ -228,6 +282,11 @@ int run_program(const std::vector<std::string> &command_line)
     {
         warn("interrupted");
         return interrupted;
+    }
+    catch (const UnavailableError &error)
+    {
+        warn(arguments.file + ": " + error.what());
+        return unavailable;
     }
     catch (const FormatError &error)
     {

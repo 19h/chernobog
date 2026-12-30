@@ -1,5 +1,4 @@
 #include "report.hpp"
-#include "contexts.hpp"
 #include "coverage.hpp"
 #include "effects.hpp"
 #include <algorithm>
@@ -210,6 +209,92 @@ Value describe_event(const Store &store, EffectReader &effects, uint64_t event)
     return row;
 }
 
+Table describe_list(const Store &store, const std::vector<uint64_t> &events, Value next,
+                    const Progress *progress)
+{
+    Table table;
+    table.columns = event_columns();
+    table.next = std::move(next);
+    EffectReader effects(store);
+    for (const uint64_t event : events)
+    {
+        Progress::check(progress);
+        table.rows.push_back(describe_event(store, effects, event));
+    }
+    return table;
+}
+
+// A context or window that several lanes share counts once.
+Value count_contexts(const Summary &summary)
+{
+    std::vector<uint64_t> contexts;
+    for (const ContextSummary &context : summary.contexts)
+        contexts.push_back(context.context);
+    std::sort(contexts.begin(), contexts.end());
+    if (!contexts.empty() && contexts.back() == rxt::unknown_context)
+        return {};
+    return Value::number(
+        uint64_t(std::unique(contexts.begin(), contexts.end()) - contexts.begin()));
+}
+
+uint64_t count_windows(const Summary &summary)
+{
+    uint64_t count = 0;
+    for (size_t at = 0; at < summary.windows.size(); ++at)
+        count += !at || summary.windows[at].window != summary.windows[at - 1].window;
+    return count;
+}
+
+struct PageCounts
+{
+    uint64_t read = 0, changed = 0;
+};
+
+// Different pages of memory that were used.
+PageCounts count_pages(const Store &store)
+{
+    std::vector<std::pair<uint64_t, uint8_t>> pages;
+    for (size_t lane = 0; lane < store.recording().lanes().size(); ++lane)
+        for (const rxt::Index &group : store.lane(lane).index)
+            for (const rxt::Index::PageEntry &page : group.pages)
+                pages.emplace_back(page.number,
+                                   (page.reads.empty() ? 0 : rxt::MemoryPage::read) |
+                                       (page.changes.empty() ? 0 : rxt::MemoryPage::changed));
+    std::sort(pages.begin(), pages.end());
+    PageCounts counts;
+    for (size_t at = 0; at < pages.size();)
+    {
+        const uint64_t number = pages[at].first;
+        uint8_t uses = 0;
+        for (; at < pages.size() && pages[at].first == number; ++at)
+            uses |= pages[at].second;
+        counts.read += (uses & rxt::MemoryPage::read) != 0;
+        counts.changed += (uses & rxt::MemoryPage::changed) != 0;
+    }
+    return counts;
+}
+
+// The bytes of a recording by what they are for.
+Value describe_size(const rxt::Recording &recording)
+{
+    uint64_t execution = 0, code = 0, index = 0;
+    for (const rxt::PageRef &page : recording.directory().pages)
+        if (page.kind == uint8_t(rxt::PageKind::chunk))
+            execution += page.length;
+        else if (page.kind == uint8_t(rxt::PageKind::code))
+            code += page.length;
+        else if (page.kind == uint8_t(rxt::PageKind::index))
+            index += page.length;
+    const uint64_t file = recording.file().size;
+    Value size = Value::object();
+    size.set("file", Value::number(file));
+    size.set("execution", Value::number(execution));
+    size.set("code", Value::number(code));
+    size.set("index", Value::number(index));
+    size.set("other", Value::number(file - execution - code - index));
+    return size;
+}
+
 // Appends rows made from `items`, which are in ascending order of `address`.
 template <typename Item, typename Make>
 void put_rows(Table &table, const std::vector<Item> &items, uint64_t Item::*address, uint64_t from,
@@ -284,25 +369,106 @@ Value describe_recording(const OpenTrace &trace)
     return result;
 }
 
+Value describe_statistics(const Store &store, const Summary &summary, Progress *progress)
+{
+    const rxt::Recording &recording = store.recording();
+    const rxt::Config &config = recording.config();
+    const std::vector<CoveredAddress> addresses =
+        find_coverage(store, Query(store, Filter()), progress);
+    uint64_t versions = 0, bytes = 0;
+    for (const CoveredAddress &entry : addresses)
+        versions += entry.versions;
+    for (const CoveredRange &range : join_coverage(addresses))
+        bytes += range.end - range.begin;
+
+    Value result = Value::object();
+    result.set("schema", Value::number(report_schema));
+    result.set("instructions", Value::number(store.events()));
+    result.set("lanes", Value::number(recording.lanes().size()));
+    result.set("contexts", count_contexts(summary));
+    result.set("windows", Value::number(count_windows(summary)));
+    result.set("gaps", config.has(Capability::transitions) ? Value::number(summary.gaps) : Value());
+    Value outcomes;
+    if (config.has(Capability::outcomes))
+    {
+        outcomes = Value::object();
+        for (const rxt::Outcome outcome : {rxt::Outcome::faulted, rxt::Outcome::partial,
+                                           rxt::Outcome::emulated, rxt::Outcome::rewound})
+            outcomes.set(name_of(outcome), Value::number(summary.outcomes[size_t(outcome)]));
+    }
+    result.set("outcomes", std::move(outcomes));
+    result.set("code_addresses", Value::number(addresses.size()));
+    result.set("code_versions", Value::number(versions));
+    result.set("code_bytes",
+               config.has(Capability::instruction_bytes) ? Value::number(bytes) : Value());
+    const PageCounts pages = count_pages(store);
+    result.set("pages_read", config.has(Capability::reads) ? Value::number(pages.read) : Value());
+    result.set("pages_changed",
+               config.has(Capability::writes) ? Value::number(pages.changed) : Value());
+    result.set("size", describe_size(recording));
+    const uint64_t size = recording.file().size;
+    // Rounded to the nearest thousandth.
+    result.set("bits_per_instruction",
+               store.events()
+                   ? Value::thousandths((size * 8000 + store.events() / 2) / store.events())
+                   : Value());
+    return result;
+}
+
+const std::vector<std::string> &event_columns()
+{
+    static const std::vector<std::string> columns = {"event",     "lane",      "context", "window",
+                                                     "address",   "mode",      "bytes",   "outcome",
+                                                     "after_gap", "registers", "accesses"};
+    return columns;
+}
+
 Table describe_events(const Store &store, const Filter &filter, uint64_t from, size_t limit,
                       const Progress *progress)
 {
-    Table table;
-    table.columns = {"event", "lane",    "context",   "window",    "address", "mode",
-                     "bytes", "outcome", "after_gap", "registers", "accesses"};
     std::vector<uint64_t> events = Query(store, filter).list(from, limit + 1, progress);
+    Value next;
     if (events.size() > limit)
     {
-        table.next = Value::number(events.back());
+        next = Value::number(events.back());
         events.pop_back();
     }
-    EffectReader effects(store);
-    for (const uint64_t event : events)
+    return describe_list(store, events, std::move(next), progress);
+}
+
+Table describe_events_before(const Store &store, const Filter &filter, uint64_t before,
+                             size_t limit, const Progress *progress)
+{
+    std::vector<uint64_t> events = Query(store, filter).list_before(before, limit + 1, progress);
+    Value next;
+    if (events.size() > limit)
     {
-        Progress::check(progress);
-        table.rows.push_back(describe_event(store, effects, event));
+        // The rows before the first one that is shown.
+        next = Value::number(limit ? events[1] : before);
+        events.erase(events.begin());
     }
-    return table;
+    return describe_list(store, events, std::move(next), progress);
+}
+
+void visit_events(const Store &store, const Filter &filter, uint64_t from,
+                  const std::function<void(const Value &)> &visit, Progress *progress)
+{
+    constexpr size_t batch = 4096;
+    const Query query(store, filter);
+    from = std::max(from, filter.begin);
+    const uint64_t end = std::min(filter.end, store.events());
+    if (progress)
+        progress->start(end > from ? end - from : 0);
+    EffectReader effects(store);
+    while (from < end)
+    {
+        const std::vector<uint64_t> events = query.list(from, batch, progress);
+        for (const uint64_t event : events)
+            visit(describe_event(store, effects, event));
+        const uint64_t next = events.size() == batch ? events.back() + 1 : end;
+        Progress::step(progress, next - from);
+        from = next;
+    }
 }
 
 Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
@@ -341,17 +507,36 @@ Table describe_coverage(const Store &store, const Filter &filter, bool ranges, u
     return table;
 }
 
-Table describe_contexts(const Store &store, Progress *progress)
+Table describe_contexts(const Store &store, const Summary &summary)
 {
     Table table;
-    table.columns = {"lane", "name", "context", "instructions"};
-    for (const ContextSummary &context : find_contexts(store, progress))
+    table.columns = {"lane", "name", "context", "instructions", "first", "last"};
+    for (const ContextSummary &context : summary.contexts)
     {
         Value row = Value::object();
         row.set("lane", Value::number(context.lane));
         row.set("name", Value::text(store.recording().lanes()[context.lane].name));
         row.set("context", describe_context(context.context));
         row.set("instructions", Value::number(context.instructions));
+        row.set("first", Value::number(context.first));
+        row.set("last", Value::number(context.last));
+        table.rows.push_back(std::move(row));
+    }
+    return table;
+}
+
+Table describe_windows(const Summary &summary)
+{
+    Table table;
+    table.columns = {"window", "lane", "instructions", "first", "last"};
+    for (const WindowSummary &window : summary.windows)
+    {
+        Value row = Value::object();
+        row.set("window", Value::number(window.window));
+        row.set("lane", Value::number(window.lane));
+        row.set("instructions", Value::number(window.instructions));
+        row.set("first", Value::number(window.first));
+        row.set("last", Value::number(window.last));
         table.rows.push_back(std::move(row));
     }
     return table;

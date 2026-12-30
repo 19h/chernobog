@@ -442,19 +442,31 @@ needs neither IDA nor rax. The plugin does not use recordings yet.
 cmake -S src/trace -B build-trace && cmake --build build-trace --config Release
 
 chernobog-trace inspect run.rxt                      # contents, and how it ended
+chernobog-trace stats run.rxt                        # code and memory used, size
 chernobog-trace verify run.rxt                       # check digests, restore everything
 chernobog-trace events run.rxt --limit 100           # instructions in their order
 chernobog-trace events run.rxt --address 0x401200    # every execution of one address
 chernobog-trace events run.rxt --address 0x401200 --count
+chernobog-trace events run.rxt --before 5000 --changes rax --limit 1
+                                                     # what set RAX before event 5000
+chernobog-trace events run.rxt --writes 0x7ff0:0x8000
+                                                     # what wrote to this memory
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
 chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
 chernobog-trace contexts run.rxt                     # guest threads or CPUs
+chernobog-trace windows run.rxt                      # recording windows
+chernobog-trace export run.rxt -o run.jsonl          # all events (or --format csv)
 ```
 
 `--format` selects `text`, `json`, `jsonl` or `csv`. JSON results have a `schema`
-number, and `next` tells where to go on (`--from`) when `--limit` cut the result.
-`chernobog-trace --help` lists the other options and the exit status. The same
-input always gives the same output.
+number, and `next` tells where to go on (`--from` or `--before`) when `--limit`
+cut the result. `export` has no limit and needs little memory. A file gets its
+name only when it is finished. `chernobog-trace --help` lists the other options
+and the exit status. The same input always gives the same output.
+
+The filters by registers and memory (`--changes`, `--reads`, `--writes`,
+`--accesses`) need a recording that has every such change. For others they fail
+with their own exit status instead of finding nothing.
 
 A recording says which kinds of data it has. Everything else is shown as
 unavailable (`null` in JSON), never as zero: for example, `registers: {}` means

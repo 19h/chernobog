@@ -1,4 +1,3 @@
-#include "trace/contexts.hpp"
 #include "trace/effects.hpp"
 #include "trace/import.hpp"
 #include "trace/query.hpp"
@@ -9,6 +8,7 @@
 #include <cstdio>
 #include <deque>
 #include <map>
+#include <set>
 #include <system_error>
 
 using namespace chernobog::trace;
@@ -184,6 +184,76 @@ bool same_access(const MemoryAccess &found, const ExpectedAccess &expected)
     return true;
 }
 
+std::set<size_t> changed_registers(const ExpectedInstruction &entry,
+                                   const rxt::Architecture &architecture)
+{
+    std::set<size_t> changed;
+    for (const auto &change : entry.changes)
+        for (size_t number = 0; number < architecture.registers.size(); ++number)
+        {
+            const rxt::Register &candidate = architecture.registers[number];
+            if (change.first >= candidate.cell && change.first < candidate.cell + candidate.cells())
+                changed.insert(number);
+        }
+    return changed;
+}
+
+bool matches(const Filter &filter, const ExpectedInstruction &entry,
+             const rxt::Architecture &architecture)
+{
+    const std::set<size_t> changed = changed_registers(entry, architecture);
+    const bool changes = std::any_of(filter.registers.begin(), filter.registers.end(),
+                                     [&](size_t number) { return changed.count(number) != 0; });
+    const auto is_wanted = [&](const ExpectedAccess &access)
+    {
+        // No access of the test wraps around the end of the address space.
+        for (const AccessRange &range : filter.accesses)
+            if ((access.write ? range.writes : range.reads) &&
+                access.address <= range.addresses.last &&
+                access.address + (access.size - 1) >= range.addresses.first)
+                return true;
+        return false;
+    };
+    return (filter.registers.empty() || changes) &&
+           (filter.accesses.empty() ||
+            std::any_of(entry.accesses.begin(), entry.accesses.end(), is_wanted));
+}
+
+void compare_filters(const Store &store, const std::vector<ExpectedInstruction> &expected,
+                     Random &random, const std::string &name)
+{
+    const rxt::Architecture &architecture = store.recording().config().architecture;
+    Filter filter;
+    filter.lane = 0;
+    const std::vector<uint64_t> events = Query(store, filter).list(0, ~size_t(0) >> 1);
+    if (events.size() != expected.size())
+        return check(false, name + " has another number of instructions");
+    for (int round = 0; round < 40; ++round)
+    {
+        filter.registers.clear();
+        filter.accesses.clear();
+        if (random.below(2))
+            filter.registers.push_back(size_t(random.below(architecture.registers.size())));
+        for (uint64_t count = random.below(3); count; --count)
+        {
+            AccessRange range;
+            range.addresses.first =
+                random.below(10) ? 0x7ff0 + random.below(9000) : 0xffffffffffb00000;
+            range.addresses.last = range.addresses.first + random.below(random.below(2) ? 8 : 5000);
+            range.reads = random.below(3);
+            range.writes = !range.reads || random.below(2);
+            filter.accesses.push_back(range);
+        }
+        std::vector<uint64_t> wanted;
+        for (size_t at = 0; at < expected.size(); ++at)
+            if (matches(filter, expected[at], architecture))
+                wanted.push_back(events[at]);
+        const Query query(store, filter);
+        check(query.list(0, expected.size()) == wanted && query.count() == wanted.size(),
+              name + ": instructions with certain effects");
+    }
+}
+
 void compare(const Store &store, uint32_t lane, const std::vector<ExpectedInstruction> &expected,
              const std::string &name)
 {
@@ -205,15 +275,7 @@ void compare(const Store &store, uint32_t lane, const std::vector<ExpectedInstru
         const Effects effects = reader.read(events[at]);
         same = same && std::equal(effects.accesses.begin(), effects.accesses.end(),
                                   entry.accesses.begin(), entry.accesses.end(), same_access);
-        std::map<size_t, bool> changed;
-        for (const auto &change : entry.changes)
-            for (size_t number = 0; number < architecture.registers.size(); ++number)
-            {
-                const rxt::Register &entry_register = architecture.registers[number];
-                if (change.first >= entry_register.cell &&
-                    change.first < entry_register.cell + entry_register.cells())
-                    changed[number] = true;
-            }
+        const std::set<size_t> changed = changed_registers(entry, architecture);
         same = same && changed.size() == effects.registers.size();
         for (const RegisterChange &change : effects.registers)
         {
@@ -255,10 +317,11 @@ void test_writer(uint64_t seed, uint32_t chunk_instructions, size_t instructions
           name + " has its configuration");
     for (uint32_t lane = 0; lane < lanes.size(); ++lane)
         compare(*store, lane, lanes[lane].instructions(), name + " lane " + std::to_string(lane));
+    compare_filters(*store, lanes[0].instructions(), random, name);
     check(recording.lanes()[0].name == "first" && recording.lanes()[0].end->detail == "a detail",
           name + " has its texts");
     uint64_t in_contexts = 0;
-    for (const ContextSummary &context : find_contexts(*store))
+    for (const ContextSummary &context : summarize(*store).contexts)
         in_contexts += context.context == 7 && !context.lane ? context.instructions : 0;
     check(in_contexts == lanes[0].instructions().size(), name + " counts its contexts");
 
