@@ -463,6 +463,8 @@ chernobog-trace events run.rxt --return-of 1200      # where the call at event 1
 chernobog-trace registers run.rxt --event 1200       # registers before and after it
 chernobog-trace memory run.rxt --event 1200 --address 0x7ff0:0x8000
                                                      # what this memory had before it
+chernobog-trace memory run.rxt --event 1200 --address 0x7ff0:0x8000 --uses write \
+    --before 1200 --limit 1                          # what wrote to it last
 chernobog-trace values run.rxt --address 0x401200 --of eax
                                                      # what EAX had there, and how often
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
@@ -651,8 +653,8 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. `functions`: the [functions of the database](#coverage-of-functions) instead of addresses, with `unobserved` also those that did not run. Several recordings can be [put together](#coverage-of-several-recordings) |
-| `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event) |
-| `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"` |
+| `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event), with their `parts` |
+| `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"`. Or `uses`, with `from` or `before`, and `limit`: what used it |
 | `chernobog_trace_values(recording, options)` | `address` or `recorded_address` of an instruction, and `of`: what has the [values](#observed-values); or `places`, a list of such pairs. Filters. `from`, `limit`; or `history` with `from` or `before`, and `limit` |
 | `chernobog_trace_annotations(recording, options)` | Shows [notes in the pseudocode](#notes-in-the-pseudocode). `mode`, `filter`, and `event` for the mode `historical`. Without options, it only answers what is shown |
 | `chernobog_trace_notes(recording, options)` | `function`: an address in it. `mode`, `filter`, `event`: the same notes as text |
@@ -688,7 +690,14 @@ trace("registers", 0, event=1200)["rows"]                   # before, after, set
 trace("memory", 0, event=1200, address=here(), size=64)     # as the program had it
 trace("memory", 0, event=1200, recorded_address="0x7ffff7ffe9e0", moment="after")
 trace("memory", 0, event=1200, physical_address="0x1a50000")  # of a machine
+trace("memory", 0, event=1200, address=here(), uses="all")  # what used it, see below
 ```
+
+With `parts` (`--parts`), each register also has its `usual` name, such as `a0` for
+`x10`; its `parts` with a name of their own, such as `eax` and `ah`; and the
+`fields` of `rflags`, `pstate`, `cpsr` or `fcsr`, such as `ZF`, with what they mean.
+`database_before` and `database_after` tell where a register points to in the
+database. Unknown digits of a value are shown as `?`.
 
 Memory comes in rows of bytes about which the same is known. Nothing is ever shown
 as zero because it is missing:
@@ -713,6 +722,19 @@ bytes. Their contents then come from every address through which the machine has
 used the same physical memory, in all of its address spaces, and from what devices
 have stored there. A page has a place from the first time that an instruction uses
 it with the current translation tables.
+
+`mapped` is what a program had mapped at the address, with the event `from` which it
+was there and the one `until` which it stayed the same. That event is `null` when
+nothing has changed it later.
+
+`uses` (`--uses`) lists what used this memory instead of what it had: each `read`
+and `write` of an instruction, each `change` by something else, and each `gap`,
+where instructions were left out and more uses are possible. It takes one of these,
+several, or `all`. The list has the whole lane of the event in its order. `from`,
+`before` and `limit` choose a part of it, so `before=event, limit=1, uses="write"`
+finds the last write before an event. A row has the whole access, which can be
+larger than the range. `complete` is false when others can have used the memory
+without a trace, as for the bytes that are not `certain`.
 
 Without checkpoints, only memory is known that instructions or the system have used.
 `--record-profile full` makes one at the start of each recording window. It has all

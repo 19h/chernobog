@@ -517,7 +517,71 @@ expect(
     100
     --format
     csv)
+expect(
+    0
+    "~{\"register\":\"ebx\",\"before\":\"0x1079\",\"after\":\"0x1079\"},{\
+\"register\":\"bx\",\"before\":\"0x1079\",\"after\":\"0x1079\"},{\
+\"register\":\"bl\",\"before\":\"0x79\",\"after\":\"0x79\"},{\
+\"register\":\"bh\",\"before\":\"0x10\",\"after\":\"0x10\"}"
+    registers
+    "${FIXTURES}/x86_64.rxt"
+    --event
+    100
+    --parts
+    --format
+    json)
 expect(0 "~not have everything that changes registers" registers "${FIXTURES}/x86_64.rxt" --event 5)
+expect(
+    0
+    "event  kind   context  instruction  address  physical_address  size  bytes
+299    write  0        0x10c        0x13c6   0x53c6            16    b49d1e9c5d7fe9122802b007fbf43781
+"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    300
+    --address
+    0x13d4:0x13d6
+    --uses
+    write
+    --before
+    300
+    --limit
+    1)
+expect(
+    2
+    "~is not one of read, write, change, gap, all"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    300
+    --address
+    0x13d4
+    --uses
+    reads)
+expect(
+    2
+    "~need --uses"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    300
+    --address
+    0x13d4
+    --limit
+    1)
+expect(
+    2
+    "~--after does not fit --uses"
+    memory
+    "${FIXTURES}/paged.rxt"
+    --event
+    300
+    --address
+    0x13d4
+    --uses
+    all
+    --after)
 expect(2 "~registers needs --event" registers "${FIXTURES}/x86_64.rxt")
 expect(2 "~there is no event 3600" registers "${FIXTURES}/x86_64.rxt" --event 3600)
 expect(

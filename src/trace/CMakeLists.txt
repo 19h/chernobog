@@ -108,6 +108,8 @@ add_library(
     kinds.cpp
     mapping.cpp
     memory_search.cpp
+    memory_uses.cpp
+    memory_walk.cpp
     note_facts.cpp
     note_request.cpp
     notes.cpp

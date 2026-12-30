@@ -88,6 +88,55 @@ struct MemoryState
     std::optional<MappedMemory> mapping;
 };
 
+// Something that used or changed memory.
+struct MemoryUse
+{
+    enum class Kind : uint8_t
+    {
+        // By an instruction.
+        read,
+        write,
+        // Something else has written it: the operating system, or a device.
+        change,
+        // Execution was left out, so that there can be more uses.
+        gap
+    };
+    Kind kind = Kind::read;
+    // The instruction, or the next one of the lane for something that happened
+    // outside of the instructions. Missing when there is none.
+    std::optional<uint64_t> event;
+    // The whole access, which can be larger than the wanted range. The address is
+    // the one that the instruction used, and is missing when a device has written
+    // to physical memory. Nothing of this is known when it is about all memory.
+    std::optional<uint64_t> address, physical;
+    std::optional<uint64_t> size;
+    // Empty when they are not known.
+    std::vector<uint8_t> bytes;
+};
+
+struct MemoryUses
+{
+    // In the order in which they happened.
+    std::vector<MemoryUse> uses;
+    // The event at which the list goes on, or before which it does when it was
+    // read backwards.
+    std::optional<uint64_t> next;
+    // Whether the recording has everything that uses the memory, apart from what
+    // was left out.
+    bool is_complete = false;
+};
+
+// Which uses of memory are wanted.
+struct MemoryUseOrder
+{
+    bool has_reads = true, has_writes = true, has_changes = true, has_gaps = true;
+    // From this event on, or only before it.
+    uint64_t event = 0;
+    bool is_backwards = false;
+    // Uses at the same event are not separated, so that there can be some more.
+    size_t limit = 0;
+};
+
 // The most bytes of memory that can be restored at once. A different event can
 // tell each of them, so that the answer is much larger.
 constexpr uint64_t max_memory = uint64_t(1) << 16;
@@ -110,6 +159,11 @@ class StateReader
     // the recording does not tell about them.
     MemoryState physical_memory(uint64_t event, Moment moment, uint64_t address, uint64_t size,
                                 Progress *progress = nullptr) const;
+    // What used and changed the memory that the event finds in this range, in the
+    // whole lane. In a machine that is the same physical memory, whatever its
+    // address was then. Memory of a program is the one of its address space.
+    MemoryUses memory_uses(uint64_t event, const AddressRange &range, bool is_physical,
+                           const MemoryUseOrder &order, Progress *progress = nullptr) const;
     // Where the page of a virtual address of a machine is for an event. Nothing
     // when the recording does not tell.
     std::optional<rxt::Place> page(uint64_t event, uint64_t address,

@@ -246,6 +246,7 @@ def check_states(recording):
         checked += 1
     if "reads" not in available:
         return checked
+    uses = sum(check_uses(recording, row) for row in rows[::150])
     # What the program reads from memory that it cannot write is in the database, too.
     distance = int(rows[0]["database_address"], 16) - int(rows[0]["address"], 16)
     for start in idautils.Segments():
@@ -274,8 +275,47 @@ def check_states(recording):
                 "where the database has this memory",
             )
             constants += 1
-    print("[chernobog][trace] %d states, %d constants" % (checked, constants))
+    print(
+        "[chernobog][trace] %d states, %d constants, %d uses of memory" % (checked, constants, uses)
+    )
     return checked
+
+
+def check_uses(recording, row):
+    """Compare what used the memory of an instruction with the events; return their number."""
+    count = 0
+    for access in row["accesses"][:2]:
+        place = {"recorded_address": access["address"], "size": access["size"]}
+        kind = access["kind"]
+        found = answer("memory", recording, event=row["event"], uses=kind, limit=40, **place)
+        first = int(access["address"], 16)
+        options = {name: row[name] for name in ("lane", "space") if row[name] is not None}
+        options[kind + "s"] = "%#x:%#x" % (first, first + access["size"])
+        events = answer("events", recording, limit=40, **options)["rows"]
+        same = sorted({use["event"] for use in found["rows"]})
+        require(
+            same == [event["event"] for event in events][: len(same)] and len(same) > 0,
+            "what used the memory at %s" % access["address"],
+        )
+        last = answer(
+            "memory",
+            recording,
+            event=row["event"],
+            uses=kind,
+            before=row["event"] + 1,
+            limit=1,
+            **place,
+        )["rows"]
+        require(
+            any(
+                (use["address"], use["size"], use["database_address"])
+                == (access["address"], access["size"], row["database_address"])
+                for use in last
+            ),
+            "the use of memory by event %d" % row["event"],
+        )
+        count += len(found["rows"])
+    return count
 
 
 def check_values(recording):

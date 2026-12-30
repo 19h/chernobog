@@ -147,6 +147,74 @@ const Aliases &aliases_of(rxt::Isa isa)
     }
 }
 
+// Names of whole registers that disassemblers prefer to those of the recording.
+bool is_usual(rxt::Isa isa, const std::string &name)
+{
+    if (isa == rxt::Isa::riscv64)
+        // The others are numbers behind "x" and "f".
+        return name != "fp" && (name[0] != 'f' || name[1] < '0' || name[1] > '9');
+    return name == "lr" || (name == "sp" && isa != rxt::Isa::x86_64);
+}
+
+std::vector<BitField> list_fields(rxt::Isa isa, const std::string &name)
+{
+    if (isa == rxt::Isa::x86_64 && name == "rflags")
+        return {{"ID", "CPUID can be used", 21},
+                {"VIP", "virtual interrupt pending", 20},
+                {"VIF", "virtual interrupts", 19},
+                {"AC", "alignment check", 18},
+                {"VM", "virtual 8086 mode", 17},
+                {"NT", "nested task", 14},
+                {"IOPL", "privilege for ports", 12, 2},
+                {"OF", "overflow", 11},
+                {"DF", "strings go down", 10},
+                {"IF", "interrupts", 9},
+                {"TF", "single steps", 8},
+                {"SF", "negative", 7},
+                {"ZF", "zero", 6},
+                {"AF", "carry of the low 4 bits", 4},
+                {"PF", "even parity", 2},
+                {"CF", "carry", 0}};
+    if (isa == rxt::Isa::aarch64 && name == "pstate")
+        return {{"N", "negative", 31},
+                {"Z", "zero", 30},
+                {"C", "carry", 29},
+                {"V", "overflow", 28},
+                {"TCO", "tags are not checked", 25},
+                {"DIT", "timing without data", 24},
+                {"UAO", "user access override", 23},
+                {"PAN", "no access to user memory", 22},
+                {"SS", "single steps", 21},
+                {"IL", "illegal state", 20},
+                {"SSBS", "speculative store bypass", 12},
+                {"BTYPE", "kind of the last branch", 10, 2},
+                {"D", "debug exceptions are masked", 9},
+                {"A", "SErrors are masked", 8},
+                {"I", "IRQs are masked", 7},
+                {"F", "FIQs are masked", 6},
+                {"EL", "exception level", 2, 2},
+                {"SP", "stack pointer of the exception level", 0}};
+    if (isa == rxt::Isa::aarch32 && name == "cpsr")
+        return {{"N", "negative", 31},
+                {"Z", "zero", 30},
+                {"C", "carry", 29},
+                {"V", "overflow", 28},
+                {"Q", "saturation", 27},
+                {"J", "Java bytecode", 24},
+                {"GE", "greater or equal, for each byte", 16, 4},
+                {"E", "big-endian data", 9},
+                {"A", "asynchronous aborts are masked", 8},
+                {"I", "IRQs are masked", 7},
+                {"F", "FIQs are masked", 6},
+                {"T", "Thumb", 5},
+                {"M", "mode", 0, 5}};
+    if (isa == rxt::Isa::riscv64 && name == "fcsr")
+        return {{"FRM", "rounding mode", 5, 3}, {"NV", "invalid operation", 4},
+                {"DZ", "division by zero", 3},  {"OF", "overflow", 2},
+                {"UF", "underflow", 1},         {"NX", "inexact", 0}};
+    return {};
+}
+
 std::string in_small_letters(std::string name)
 {
     for (char &character : name)
@@ -203,6 +271,38 @@ RegisterPart find_register(const rxt::Architecture &architecture, const std::str
             return part;
     }
     throw UnavailableError("the recording does not have the register \"" + name + "\"");
+}
+
+RegisterLayout describe_layout(rxt::Isa isa, const rxt::Register &entry)
+{
+    RegisterLayout layout;
+    layout.fields = list_fields(isa, entry.name);
+    const size_t size = (entry.bits + 7u) / 8;
+    for (const auto &[name, alias] : aliases_of(isa))
+    {
+        if (alias.name != entry.name || name == entry.name || alias.size > size)
+            continue;
+        if (alias.size == size)
+        {
+            if (is_usual(isa, name) && layout.usual_name.empty())
+                layout.usual_name = name;
+            continue;
+        }
+        const NamedPart next{name, alias.offset, alias.size};
+        const bool is_known =
+            std::any_of(layout.parts.begin(), layout.parts.end(), [&next](const NamedPart &part)
+                        { return part.offset == next.offset && part.size == next.size; });
+        // The bits of a register with fields are not numbers.
+        if (!is_known && layout.fields.empty())
+            layout.parts.push_back(next);
+    }
+    std::stable_sort(layout.parts.begin(), layout.parts.end(),
+                     [](const NamedPart &first, const NamedPart &second)
+                     {
+                         return std::make_pair(-int(first.size), first.offset) <
+                                std::make_pair(-int(second.size), second.offset);
+                     });
+    return layout;
 }
 
 std::string name_first_bytes(rxt::Isa isa, const std::string &name, size_t size)

@@ -1,5 +1,6 @@
 #include "state.hpp"
 #include "memory_search.hpp"
+#include "memory_uses.hpp"
 #include <algorithm>
 
 namespace chernobog::trace
@@ -61,6 +62,21 @@ MemoryState StateReader::physical_memory(uint64_t event, Moment moment, uint64_t
     if (!store_.recording().config().has(rxt::Capability::translations))
         throw UnavailableError("the recording does not tell about physical memory");
     return MemorySearch(store_, event, moment, {address, size, true}, progress).run();
+}
+
+MemoryUses StateReader::memory_uses(uint64_t event, const AddressRange &range, bool is_physical,
+                                    const MemoryUseOrder &order, Progress *progress) const
+{
+    using rxt::Capability;
+    const rxt::Config &config = store_.recording().config();
+    if (is_physical && !config.has(Capability::translations))
+        throw UnavailableError("the recording does not tell about physical memory");
+    if (order.has_reads && !config.has(Capability::reads))
+        throw UnavailableError("the recording does not have the memory reads");
+    if (order.has_writes && !config.has(Capability::writes))
+        throw UnavailableError("the recording does not have the memory writes");
+    const MemoryWalk::Range wanted{range.first, range.last - range.first + 1, is_physical};
+    return UseSearch(store_, event, wanted, order, progress).run();
 }
 
 std::optional<rxt::Place> StateReader::page(uint64_t event, uint64_t address,

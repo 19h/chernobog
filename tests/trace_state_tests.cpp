@@ -3,6 +3,7 @@
 #include "trace/rxt/writer.hpp"
 #include "trace/state.hpp"
 #include "trace_contents.hpp"
+#include "trace_uses.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -526,6 +527,51 @@ size_t test_memory(const Store &store, const StateReader &reader, const LaneMode
     return certain;
 }
 
+void test_uses(const Store &store, const LaneModel &lane, uint32_t number, uint64_t instruction,
+               bool has_changes, Random &random, const std::string &name)
+{
+    const Moments &now = lane.moments[size_t(instruction)];
+    const Region &region = regions[random.below(std::size(regions))];
+    const uint64_t address = region.address + random.below(region.size);
+    const uint64_t size =
+        1 + random.below(std::min<uint64_t>(random.below(3) ? 16 : 300, 0 - address));
+    std::vector<MemoryUse> uses;
+    for (const Fact &fact : lane.facts)
+    {
+        const bool is_everywhere = !fact.address && (!fact.size || fact.size == ~uint64_t(0));
+        const bool is_here =
+            fact.kind == Fact::gap ||
+            (fact.space == now.space && (is_everywhere || fact.address - address < size ||
+                                         address - fact.address < fact.size));
+        if (fact.kind == Fact::look || !is_here)
+            continue;
+        MemoryUse use;
+        use.kind = fact.kind == Fact::read     ? MemoryUse::Kind::read
+                   : fact.kind == Fact::write  ? MemoryUse::Kind::write
+                   : fact.kind == Fact::change ? MemoryUse::Kind::change
+                                               : MemoryUse::Kind::gap;
+        if (fact.instruction < lane.moments.size())
+            use.event = store.event_of(number, fact.instruction);
+        if (!is_everywhere)
+        {
+            use.address = fact.address;
+            use.size = fact.size;
+        }
+        use.bytes = fact.bytes;
+        uses.push_back(std::move(use));
+    }
+    bool is_complete = has_changes;
+    for (uint64_t at = 0; at < size; ++at)
+        is_complete &= !now.is_shared || address + at - shared_address >= shared_size;
+    const uint64_t event = *store.event_of(number, instruction);
+    const std::string wrong =
+        UseList(std::move(uses))
+            .check(store, event, {address, address + (size - 1)}, false, is_complete, random);
+    check(wrong.empty(), name + ": uses of " + std::to_string(size) + " bytes at " +
+                             std::to_string(address) + " for event " + std::to_string(event) +
+                             ", " + wrong);
+}
+
 void test_random(uint32_t chunk_instructions, bool has_changes, uint64_t seed)
 {
     const std::string name = "random program " + std::to_string(seed) + " with chunks of " +
@@ -569,6 +615,8 @@ void test_random(uint32_t chunk_instructions, bool has_changes, uint64_t seed)
         certain += test_memory(store, reader, lane, number, instruction, has_changes, random, name);
         test_registers(store, reader, config, lane.moments[size_t(instruction)],
                        *store.event_of(number, instruction), name);
+        if (round % 4 == 0)
+            test_uses(store, lane, number, instruction, has_changes, random, name);
     }
     check(certain > 1000 || !has_changes, name + " tells much about its memory");
 }
@@ -594,6 +642,8 @@ void test_unavailable(const std::string &folder)
     check(is_unavailable([&] { reader.registers(0); }), "a recording without registers");
     check(is_unavailable([&] { reader.memory(0, Moment::before, 0, 1); }),
           "a recording without memory");
+    check(is_unavailable([&] { reader.memory_uses(0, {0, 0}, false, {}); }),
+          "a recording without uses of memory");
 }
 } // namespace
 

@@ -634,6 +634,8 @@ void write_states(const fs::path &path)
     lane.change(2, 7);
     lane.access(true, base + 0x2002, 2, 0x0605);
     lane.instruction(lane.site(base + 0x1000, 0, {nop, 1}));
+    lane.change(0, base + 0x2004);
+    lane.change(1, 0x3041);
     lane.instruction(lane.site(base + 0x1001, 0, {nop, 1}));
 
     Output unloaded;
@@ -659,6 +661,25 @@ void test_states(const std::string &folder, const Place &place)
     check_text(get(registers, {"mapping"}) + get(registers, {"context"}) +
                    get(registers, {"certain"}),
                "\"verified\"1true", "what is known about all of them");
+    const Value parts = desk.ask("registers", 0, R"({"event":2,"parts":true})");
+    check_text(rows(parts, {"register", "database_before", "database_after", "usual"}),
+               "rax - 0x12004 -, rflags - - -, xmm0 - - -",
+               "registers with addresses of the program");
+    const std::vector<Value> &described = *parts.find("rows")->items();
+    check_text(get(described[0], {"parts"}),
+               R"([{"register":"eax","before":"0x1234","after":"0x23402004"},)"
+               R"({"register":"ax","before":"0x1234","after":"0x2004"},)"
+               R"({"register":"al","before":"0x34","after":"0x4"},)"
+               R"({"register":"ah","before":"0x12","after":"0x20"}])",
+               "the parts of a register");
+    std::string flags;
+    for (const Value &field : *described[1].find("fields")->items())
+        flags += *field.find("name")->get_text() + field.find("before")->json() +
+                 field.find("after")->json() + ' ';
+    check_text(flags,
+               "IDnull0 VIPnull0 VIFnull0 ACnull0 VMnull0 NTnull0 IOPLnull3 OFnull0 DFnull0 "
+               "IFnull0 TFnull0 SFnull0 ZFnull1 AFnull0 PFnull0 CFnull1 ",
+               "the flags of a register");
 
     const std::vector<const char *> columns = {
         "address", "database_address", "size", "bytes", "source", "from", "certain", "missing"};
@@ -671,8 +692,22 @@ void test_states(const std::string &folder, const Place &place)
                "nothing\"before\"\"verified\"", "what was asked");
     check_text(get(before, {"mapped"}),
                R"({"address":"0x558123402000","size":"0x1000","access":"rw-","shared":false,)"
-               R"("offset":"0x1800","name":"/bin/first"})",
+               R"("offset":"0x1800","name":"/bin/first","from":1,"until":null})",
                "what is mapped there");
+    const std::vector<const char *> used = {"event",   "kind", "instruction", "database_address",
+                                            "address", "size", "bytes"};
+    const Value uses =
+        desk.ask("memory", 0, R"({"event":1,"address":"0x12000","size":6,"uses":"all"})");
+    check_text(rows(uses, used) + " " + get(uses, {"complete"}) + get(uses, {"next"}),
+               "1 change - - 0x558123402000 4 01020304, "
+               "1 write 0x558123401000 0x11000 0x558123402002 2 0506 truenull",
+               "what used the memory of the program");
+    const Value last = desk.ask(
+        "memory", 0,
+        R"({"event":3,"recorded_address":"0x558123402000","uses":["read","write"],"before":3})");
+    check_text(rows(last, used) + " " + get(last, {"next"}),
+               "1 write 0x558123401000 0x11000 0x558123402002 2 0506 null",
+               "the last accesses before an event");
     check_text(
         rows(desk.ask("memory", 0, R"({"event":2,"recorded_address":"0x558123402000","size":4})"),
              columns),
@@ -699,7 +734,11 @@ void test_states(const std::string &folder, const Place &place)
           R"({"event":1,"recorded_address":1,"size":0})",
           R"({"event":1,"recorded_address":1,"size":1048577})",
           R"({"event":1,"recorded_address":"0xffffffffffffffff","size":2})",
-          R"({"event":1,"recorded_address":1,"moment":"later"})"})
+          R"({"event":1,"recorded_address":1,"moment":"later"})",
+          R"({"event":1,"recorded_address":1,"uses":"execute"})",
+          R"({"event":1,"recorded_address":1,"uses":"all","moment":"after"})",
+          R"({"event":1,"recorded_address":1,"uses":"all","from":1,"before":2})",
+          R"({"event":1,"recorded_address":1,"limit":2})"})
         check_text(error_of(desk.ask("memory", 0, options)), "\"invalid\"",
                    std::string("a question about memory that makes no sense: ") + options);
     check_text(error_of(desk.ask("registers")), "\"invalid\"", "registers without an event");
@@ -729,6 +768,11 @@ void test_states(const std::string &folder, const Place &place)
         rows(desk.ask("memory", machine, R"({"event":300,"physical_address":"0x53d4","size":4})"),
              {"physical_address", "size", "bytes", "source", "missing"}),
         "0x53d4 2 3781 write -, 0x53d6 2 - - changed", "memory of a machine at a physical address");
+    check_text(rows(desk.ask("memory", machine,
+                             R"({"event":300,"physical_address":"0x53d4","size":4,"uses":"write",)"
+                             R"("limit":1})"),
+                    {"event", "kind", "instruction", "address", "physical_address", "size"}),
+               "299 write 0x10c 0x13c6 0x53c6 16", "what used physical memory");
 }
 
 void test_values(const std::string &folder, const Place &place)
@@ -754,7 +798,7 @@ void test_values(const std::string &folder, const Place &place)
     check_text(rows(ask(R"({"address":"0x11000","of":"write[0x12002,2]"})"), columns),
                "0x605 - - 1 100.000 1", "memory of the program that an instruction writes");
     check_text(rows(ask(R"({"recorded_address":"0x401000","of":"al"})"), columns),
-               "0x34 - - 1 100.000 3", "an instruction outside of the program");
+               "0x4 - - 1 100.000 3", "an instruction outside of the program");
     check_text(rows(ask(R"({"recorded_address":"0x558123401000","of":"next"})"), columns),
                "0x558123401001 - 0x11001 1 100.000 1", "a recorded address");
     const std::string places = R"("places":[{"recorded_address":"0x558123401000","of":"rax"},)"

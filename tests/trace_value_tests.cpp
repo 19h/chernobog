@@ -140,6 +140,55 @@ void test_registers()
               name_first_bytes(Isa::x86_64, "al", 4).empty() &&
               name_first_bytes(Isa::aarch64, "xmm1", 8).empty(),
           "names of the first bytes");
+    struct Layout
+    {
+        Isa isa;
+        const char *name;
+        uint16_t bits;
+        // The usual name, the parts and the first field.
+        const char *text;
+    };
+    const Layout layouts[] = {
+        {Isa::x86_64, "rcx", 64, " ecx+0,4 cx+0,2 cl+0,1 ch+1,1"},
+        {Isa::x86_64, "r9", 64, " r9d+0,4 r9w+0,2 r9b+0,1"},
+        {Isa::x86_64, "ymm3", 256, " xmm3+0,16"},
+        {Isa::x86_64, "rflags", 64, " ID"},
+        {Isa::x86_64, "fs_base", 64, ""},
+        {Isa::aarch64, "x30", 64, "lr w30+0,4"},
+        {Isa::aarch64, "x8", 64, " w8+0,4"},
+        {Isa::aarch64, "sp", 64, " wsp+0,4"},
+        {Isa::aarch64, "v2", 128, " d2+0,8 s2+0,4 h2+0,2 b2+0,1"},
+        {Isa::aarch64, "pstate", 64, " N"},
+        {Isa::riscv64, "x8", 64, "s0"},
+        {Isa::riscv64, "f10", 64, "fa0"},
+        {Isa::riscv64, "fcsr", 32, " FRM"},
+        {Isa::aarch32, "r13", 32, "sp"},
+        {Isa::aarch32, "r11", 32, ""},
+        {Isa::aarch32, "d1", 64, " s2+0,4 s3+4,4"},
+        {Isa::aarch32, "d16", 64, ""},
+        {Isa::aarch32, "cpsr", 32, " N"},
+    };
+    for (const Layout &example : layouts)
+    {
+        rxt::Register entry;
+        entry.name = example.name;
+        entry.bits = example.bits;
+        const RegisterLayout layout = describe_layout(example.isa, entry);
+        std::string text = layout.usual_name;
+        for (const NamedPart &part : layout.parts)
+            text += ' ' + part.name + '+' + std::to_string(part.offset) + ',' +
+                    std::to_string(part.size);
+        unsigned end = example.bits;
+        for (const BitField &field : layout.fields)
+        {
+            check(field.count && field.first + field.count <= end, "fields do not overlap");
+            end = field.first;
+        }
+        if (!layout.fields.empty())
+            text += std::string(" ") + layout.fields.front().name;
+        check(text == example.text,
+              std::string("the layout of ") + example.name + " is \"" + text + '"');
+    }
 }
 
 void test_places()

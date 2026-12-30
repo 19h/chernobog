@@ -69,8 +69,8 @@ Options for events, export, coverage and values:
                        this position in the list of values, counted from 0
   --before N           The last events before this one (events, and values with
                        --history)
-  --limit N            Print at most N rows (events and values: 100, coverage:
-                       all), or the values of at most N events
+  --limit N            Print at most N rows (coverage: all, others: 100), or the
+                       values of at most N events
   --count              Print only the number of events (events)
   --return-of N        The event with which execution went on after the call at
                        event N had returned (events). No filter fits this one
@@ -89,9 +89,18 @@ Options for registers and memory:
   --physical-address A[:B]
                        The same with a physical address of a machine (memory).
                        One of both must be given.
-  --after             The memory after the event instead of that before it
+  --after              The memory after the event instead of that before it
                        (memory). What the system does between two events belongs
                        to the memory before the second one.
+  --parts              Also parts of registers with their names, and the bits of
+                       flags (registers)
+  --uses KIND          What used this memory in the whole lane instead of what
+                       it had (memory): read, write, change by something else
+                       than an instruction, gap where instructions were left
+                       out, or all. It can be repeated. --from, --before and
+                       --limit choose a part of the list, which begins with the
+                       first event otherwise. Uses at the same event stay
+                       together, so there can be a few more.
 A row of memory has bytes about which the same is known. `source` tells what has
 shown them: a read or a write of the event `from`, a change by something else
 before this event, or contents that the recorder has told before it, as for a
@@ -268,6 +277,10 @@ const Option options[] = {
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.event = parse_number(value, option); }},
     {"--after", only(Command::memory), nullptr, &Arguments::after},
+    {"--uses", only(Command::memory),
+     [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.uses.push_back(value); }},
+    {"--parts", only(Command::registers), nullptr, &Arguments::parts},
     {"--changes", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.names.registers.push_back(value); }},
     {"--reads", selecting,
@@ -307,17 +320,19 @@ const Option options[] = {
              throw UsageError(option + ": \"" + value + "\" is not a range of events");
          std::tie(arguments.filter.begin, arguments.filter.end) = *range;
      }},
-    {"--from", selecting,
+    {"--from", selecting | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.from = parse_number(value, option); }},
     {"--of", only(Command::values),
      [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.places.push_back(value); }},
     {"--history", only(Command::values), nullptr, &Arguments::history},
-    {"--before", only(Command::events) | only(Command::values),
+    {"--before", only(Command::events) | only(Command::values) | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.before = parse_number(value, option); }},
-    {"--limit", only(Command::events) | only(Command::coverage) | only(Command::values),
+    {"--limit",
+     only(Command::events) | only(Command::coverage) | only(Command::values) |
+         only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
     {"--count", only(Command::events), nullptr, &Arguments::count},
@@ -381,6 +396,13 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         throw UsageError(std::string(command_names[size_t(command)]) + " needs --event");
     if (command == Command::memory && arguments.memory.size() != 1)
         throw UsageError("memory needs one --address or --physical-address");
+    if (command == Command::memory)
+    {
+        if (arguments.uses.empty() && (arguments.from || arguments.before || arguments.limit))
+            throw UsageError("--from, --before and --limit need --uses");
+        if (!arguments.uses.empty() && arguments.after)
+            throw UsageError("--after does not fit --uses");
+    }
     if (command == Command::values)
     {
         const std::vector<AddressRange> &addresses = arguments.filter.addresses;

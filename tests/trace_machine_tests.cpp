@@ -3,11 +3,13 @@
 #include "trace/rxt/writer.hpp"
 #include "trace/state.hpp"
 #include "trace_contents.hpp"
+#include "trace_uses.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <deque>
 #include <map>
+#include <memory>
 #include <tuple>
 
 using namespace chernobog::trace;
@@ -87,6 +89,14 @@ std::optional<rxt::Place> look_up(const Told &told, const std::optional<rxt::Tab
     return std::nullopt;
 }
 
+// An access or a change with virtual addresses, which can be in several pages.
+struct Whole
+{
+    uint64_t address, size;
+    // Empty when they were not observed.
+    std::vector<uint8_t> bytes = {};
+};
+
 // Something that a lane tells about physical memory.
 struct Fact
 {
@@ -106,6 +116,9 @@ struct Fact
     uint64_t address = 0, size = 0;
     // Empty when they were not observed.
     std::vector<uint8_t> bytes = {};
+    // What this is a part of, and where in it. Null for physical addresses.
+    std::shared_ptr<const Whole> whole = nullptr;
+    uint64_t offset = 0;
 
     bool contains(uint64_t at) const { return !size || at - address < size; }
 };
@@ -265,6 +278,7 @@ class LaneModel
         const auto parts = find(access);
         // What a device or an unknown page returns can be anything.
         std::vector<uint8_t> bytes = random_bytes(access.size);
+        const auto whole = std::make_shared<Whole>(Whole{access.address, access.size});
         for (const auto &[part, place] : parts)
         {
             const auto first = bytes.begin() + ptrdiff_t(part.address - access.address);
@@ -276,8 +290,12 @@ class LaneModel
             Fact fact{is_write ? Fact::write : Fact::read, moments.size(), place, part.size};
             if (is_known)
                 fact.bytes.assign(first, first + ptrdiff_t(part.size));
+            fact.whole = whole;
+            fact.offset = part.address - access.address;
             facts.push_back(std::move(fact));
         }
+        if (is_known)
+            whole->bytes = bytes;
         uint64_t value = 0;
         for (uint64_t at = 0; at < access.size; ++at)
             value |= uint64_t(bytes[size_t(at)]) << (8 * at);
@@ -365,12 +383,14 @@ class LaneModel
         {
             const Range changed = range(40);
             const std::vector<uint8_t> bytes = random_bytes(changed.size);
+            const auto whole = std::make_shared<Whole>(Whole{changed.address, changed.size, bytes});
             for (const auto &[part, place] : find(changed))
             {
-                const auto first = bytes.begin() + ptrdiff_t(part.address - changed.address);
+                const uint64_t offset = part.address - changed.address;
+                const auto first = bytes.begin() + ptrdiff_t(offset);
                 const std::vector<uint8_t> contents(first, first + ptrdiff_t(part.size));
                 store(place, contents);
-                facts.push_back({Fact::change, next, place, part.size, contents});
+                facts.push_back({Fact::change, next, place, part.size, contents, whole, offset});
             }
             writer_.memory(changed.address, {bytes.data(), bytes.size()});
         }
@@ -379,12 +399,20 @@ class LaneModel
             // Sometimes all pages, and those of others behind them.
             const bool is_long = !random_.below(4);
             const Range changed = is_long ? Range{0, page_count * rxt::page_size} : range(40);
+            const uint64_t size = is_long ? uint64_t(1) << 40 : changed.size;
+            const auto whole = std::make_shared<Whole>(Whole{changed.address, size});
             for (const auto &[part, place] : find(changed))
             {
                 scramble(place, part.size);
-                facts.push_back({Fact::change, next, place, part.size});
+                facts.push_back({Fact::change,
+                                 next,
+                                 place,
+                                 part.size,
+                                 {},
+                                 whole,
+                                 part.address - changed.address});
             }
-            writer_.memory_unknown(changed.address, is_long ? uint64_t(1) << 40 : changed.size);
+            writer_.memory_unknown(changed.address, size);
         }
         else if (kind < 20)
         {
@@ -518,16 +546,79 @@ struct Machine
         check(is_same, name + ": pages of instruction " + std::to_string(instruction));
     }
 
+    // Some memory near the start of a page.
+    Range pick()
+    {
+        const uint64_t longest = random.below(4) ? 40 : random.below(8) ? 300 : 5 * rxt::page_size;
+        const uint64_t size = 1 + random.below(longest);
+        const uint64_t middle = (1 + random.below(page_count - 1)) * rxt::page_size;
+        return {middle - std::min(middle, random.below(size + edge)), size};
+    }
+
+    void test_uses(uint32_t lane, uint64_t instruction)
+    {
+        const LaneModel &model = lanes[lane];
+        const Moments &now = model.moments[size_t(instruction)];
+        const bool is_physical = !random.below(3);
+        const auto [address, size] = pick();
+        // The physical memory that the instruction finds there.
+        std::vector<Range> places;
+        for (uint64_t at = address; at < address + size;)
+        {
+            const uint64_t offset = at % rxt::page_size;
+            const uint64_t length = std::min(address + size - at, rxt::page_size - offset);
+            const auto place = look_up(now.told, now.tables, at / rxt::page_size);
+            if (is_physical)
+                places.push_back({at, length});
+            else if (place && !place->is_device)
+                places.push_back({place->frame * rxt::page_size + offset, length});
+            at += length;
+        }
+        std::vector<MemoryUse> uses;
+        const Whole *last = nullptr;
+        for (const Fact &fact : model.facts)
+        {
+            const bool is_here = std::any_of(places.begin(), places.end(),
+                                             [&](const Range &place)
+                                             {
+                                                 return fact.contains(place.address) ||
+                                                        fact.address - place.address < place.size;
+                                             });
+            if (fact.kind == Fact::look || !is_here || (fact.whole && fact.whole.get() == last))
+                continue;
+            last = fact.whole.get();
+            MemoryUse use;
+            use.kind = fact.kind == Fact::read     ? MemoryUse::Kind::read
+                       : fact.kind == Fact::write  ? MemoryUse::Kind::write
+                       : fact.kind == Fact::change ? MemoryUse::Kind::change
+                                                   : MemoryUse::Kind::gap;
+            use.event = fact.instruction < model.moments.size() ? event_of(lane, fact.instruction)
+                                                                : std::nullopt;
+            if (last)
+                use.address = last->address;
+            if (fact.size && !fact.offset)
+                use.physical = fact.address;
+            if (fact.size)
+                use.size = last ? last->size : fact.size;
+            use.bytes = last ? last->bytes : fact.bytes;
+            uses.push_back(std::move(use));
+        }
+        const uint64_t event = *store.event_of(lane, instruction);
+        const std::string wrong = UseList(std::move(uses))
+                                      .check(store, event, {address, address + size - 1},
+                                             is_physical, has_changes && !places.empty(), random);
+        check(wrong.empty(), name + ": uses of " + std::to_string(size) + " bytes at " +
+                                 (is_physical ? "physical " : "") + std::to_string(address) +
+                                 " for event " + std::to_string(event) + ", " + wrong);
+    }
+
     void test_memory(uint32_t lane, uint64_t instruction)
     {
         const Moments &now = lanes[lane].moments[size_t(instruction)];
         const uint64_t event = *store.event_of(lane, instruction);
         const Moment moment = random.below(2) ? Moment::before : Moment::after;
         const bool is_physical = !random.below(3);
-        const uint64_t longest = random.below(4) ? 40 : random.below(8) ? 300 : 5 * rxt::page_size;
-        const uint64_t size = 1 + random.below(longest);
-        const uint64_t middle = (1 + random.below(page_count - 1)) * rxt::page_size;
-        const uint64_t address = middle - std::min(middle, random.below(size + edge));
+        const auto [address, size] = pick();
         const std::string text = name + (is_physical ? ": physical memory" : ": memory") +
                                  " of event " + std::to_string(event) + " at " +
                                  std::to_string(address) + " with " + std::to_string(size) +
@@ -636,6 +727,8 @@ void test_random(uint32_t chunk_instructions, bool has_changes, uint64_t seed)
         machine.test_memory(lane, instruction);
         if (round % 8 == 0)
             machine.test_pages(lane, instruction);
+        if (round % 4 == 0)
+            machine.test_uses(lane, instruction);
     }
     check(machine.certain > 1000 || !has_changes, name + " tells much about its memory");
 }

@@ -64,6 +64,10 @@ struct Arguments
     // addresses.
     std::vector<AddressRange> memory;
     bool is_physical = false;
+    // Which uses of the memory are printed instead of its contents, if any.
+    std::vector<std::string> uses;
+    // Print the parts of registers, too.
+    bool parts = false;
     // What has the wanted values at the address of the filter, and whether they
     // are printed one after the other.
     std::vector<std::string> places;

@@ -129,17 +129,30 @@ int run_events(const OpenTrace &trace, const Arguments &arguments)
     return success;
 }
 
+StateReport describe_state(const Store &store, const Arguments &arguments)
+{
+    const uint64_t event = *arguments.event;
+    if (arguments.command == Command::registers)
+        return describe_registers(store, event, arguments.parts);
+    const AddressRange &range = arguments.memory.front();
+    if (arguments.uses.empty())
+        return describe_memory(store, event, arguments.after ? Moment::after : Moment::before,
+                               range, arguments.is_physical, &progress);
+    MemoryUseOrder order;
+    choose_uses(order, arguments.uses);
+    order.is_backwards = arguments.before.has_value();
+    order.event = arguments.before.value_or(arguments.from);
+    order.limit = size_t(std::min<uint64_t>(arguments.limit.value_or(default_uses), max_rows));
+    return describe_memory_uses(store, event, range, arguments.is_physical, order, &progress);
+}
+
 // Prints the registers or the memory at an event.
 int run_state(const Store &store, const Arguments &arguments)
 {
     StateReport report;
     try
     {
-        report = arguments.command == Command::registers
-                     ? describe_registers(store, *arguments.event)
-                     : describe_memory(store, *arguments.event,
-                                       arguments.after ? Moment::after : Moment::before,
-                                       arguments.memory.front(), arguments.is_physical, &progress);
+        report = describe_state(store, arguments);
     }
     catch (const std::invalid_argument &error)
     {
@@ -154,6 +167,9 @@ int run_state(const Store &store, const Arguments &arguments)
     const Value *certain = report.facts.find("certain");
     if (certain && !*certain->get_boolean())
         warn("the recording does not have everything that changes registers");
+    const Value *complete = report.facts.find("complete");
+    if (complete && !*complete->get_boolean())
+        warn("the recording does not have everything that uses this memory");
     return success;
 }
 
