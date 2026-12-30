@@ -182,10 +182,11 @@ database, and is checked again for every print:
 
 - **Proved:** the expression has this value for every index of the loop, by symbolic
   evaluation.
-- The rotation must be the helper `__ROL4__` or `__ROR4__` in the ctree. A decompiler
-  that uses `__builtin_rotateleft32` instead gives no match. That was the case for every
-  loop that was tried for this chapter, so there is no example. Look at the name in your
+- The rotation must be the helper `__ROL4__` or `__ROR4__` in the ctree. Since IDA 9.5,
+  the decompiler uses names of GCC and Clang builtins for programs that were not built
+  with MSVC. A rotation under such a name gives no match. Look at the name in your
   pseudocode when the note is missing.
+- There is no example, because no match could be reproduced for this chapter.
 
 ## Constants
 
@@ -209,7 +210,8 @@ The microcode gets the number. The database does not change.
 
 ### Example
 
-Hex-Rays folds most 4-byte constants without help. It leaves smaller ones:
+Since IDA 9.4, Hex-Rays reads some constants from read-only memory on x64 by itself. It
+leaves those of this example:
 
 ```c
 // CHERNOBOG_DISABLE=1

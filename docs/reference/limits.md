@@ -36,6 +36,7 @@ one was reproduced.
 | AArch64 `CBNZ` or `TBNZ` on the zero register | The [function is cut off](../specifications/x86/control-flow-repair.md#zero-register-branches) in the same way | `CHERNOBOG_IDA_ZERO_REGISTER=0` before the file is loaded |
 | `CHERNOBOG_WRITABLE_CONST=2` and a read through a pointer in a global variable | The value is a [part of the pointer](../specifications/hikari/data.md#writable-constants) | `CHERNOBOG_WRITABLE_CONST=1` |
 | A dispatcher of the [state constants](../specifications/hikari/flattening.md#proof-and-assumptions) that also counts or stores something | The effect is lost for the edges that were replaced | None with an option |
+| Several jumps through one table, where the first index is a constant from read-only memory, for example an interpreter with its bytecode in `.rodata` | The pseudocode ends at the first jump with `__asm { jmp … }`, and the handlers are missing. The same code with writable bytecode is complete | `CHERNOBOG_DISABLE=1` |
 
 ## Time
 

@@ -285,7 +285,8 @@ index:
   return (unsigned int)unlock(a1) + 1;
 ```
 
-A constant index into a read-only table needs no plugin. Hex-Rays folds it.
+A constant index into a read-only table can need no plugin. Since IDA 9.4, Hex-Rays reads
+read-only memory on x64 by itself.
 
 ### Last form, in the ctree
 

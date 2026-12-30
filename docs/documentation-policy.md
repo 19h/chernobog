@@ -82,6 +82,9 @@ These words have one meaning in this documentation.
 - Remove what does not matter and mark the place with `…`.
 - An example shows how chernobog behaves. It is not a measurement of an IDA release,
   so it does not name one.
+- A statement about what IDA or Hex-Rays does by itself needs a release: its release
+  notes, or a run in it. For the pseudocode without chernobog, set
+  `CHERNOBOG_DISABLE=1`, because the test runner switches on automatic mode.
 - Commands use paths relative to the repository and work when they are pasted.
 
 ## Sources

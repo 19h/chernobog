@@ -60,6 +60,9 @@ lists the cases that are known to be wrong.
   `CHERNOBOG_IDA_KNOWN_FLAGS=0`. Of their 2275 functions, 2 were
   [cut off](../specifications/x86/control-flow-repair.md#known-conditions) by default, one in
   `gzip` and one in `diff`.
+- **Each supported release.** The examples in these pages, and the count above, have not
+  been repeated in IDA 9.4 and in 9.5. Names, casts and the order of statements can differ
+  there, and so can what the decompiler finds by itself.
 - **CI has no IDA.** The probes run by hand, on the platform of the person who runs them.
 - **Windows.** CI builds the plugin there, and runs only the tests of emulation, prefixes,
   semantic MBA and CoBRA.

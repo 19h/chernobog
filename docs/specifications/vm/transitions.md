@@ -168,16 +168,11 @@ kinds of use:
 ### Example
 
 This program decodes a string byte by byte in one handler, calls `strlen` in another
-one, and clears the buffer with `memset`. The decompiler shows nothing of it:
+one, and clears the buffer with `memset`. The pseudocode shows the handlers and both
+calls, but not the text. Deobfuscation makes it worse here: the
+[handlers disappear](../../reference/limits.md#known-wrong-results).
 
-```c
-void text_run()
-{
-  __asm { jmp     (text_handlers - 202248h)[rdi+rax*8]; switch 3 cases }
-}
-```
-
-The temporal strings do:
+The temporal strings have the text:
 
 ```text
 chernobog_vm_temporal_strings(0x201174, {"args":[],"objects":[]},

@@ -73,23 +73,8 @@ instruction:
 2011a5  jmp     qword ptr [rdi+rax*8]   ; dispatch
 ```
 
-The bytecode is `05 24 3d 2c 4d`. IDA finds the table, so the pseudocode is a loop
-around a `switch`. It shows the handlers, but not the program that the bytecode encodes:
-
-```c
-  while ( 1 )
-  {
-    switch ( v10 )
-    {
-      case 0LL:
-        return (unsigned int)v8;
-      case 1LL:
-        ++v8;
-        v10 = (unsigned __int8)*v9++;
-        LOBYTE(v10) = __builtin_rotateleft8(v11 ^ v10, 3) + 7;
-        v11 ^= v10;
-        break;
-```
+The bytecode is `05 24 3d 2c 4d`. The pseudocode shows the handlers as the cases of a
+`switch`, but not the program that the bytecode encodes.
 
 A capture with this bytecode shows the program. The transfers of
 `chernobog_vm_trace_walk` are, in order:
