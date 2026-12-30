@@ -197,8 +197,8 @@ Value describe_scope(const Scope &scope)
     if (scope.context)
         value.set("context", Value::number(*scope.context));
     if (scope.begin || scope.end != no_end)
-        value.set("events",
-                  Value::text(std::to_string(scope.begin) + ':' + std::to_string(scope.end)));
+        value.set("events", Value::text(std::to_string(scope.begin) + ':' +
+                                        (scope.end == no_end ? "" : std::to_string(scope.end))));
     return value;
 }
 

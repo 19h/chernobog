@@ -79,6 +79,8 @@ expect(0 "${first}\n" events "${WORK}/machine.txt" --limit 1 --format jsonl)
 expect(0 "~xmm0=0x00000000000000010000000000000002\n$" events "${WORK}/machine.txt" --from 2)
 expect(0 "~there is more. continue with --from 2\n$" events "${WORK}/user.txt" --limit 2)
 expect(0 "2\n" events "${WORK}/user.txt" --count --events 1:3)
+expect(0 "2\n" events "${WORK}/user.txt" --count --events :2)
+expect(2 "~--events: .3:3. is not a range of events" events "${WORK}/user.txt" --events 3:3)
 expect(0 "{\"schema\":1,\"count\":3}\n" events "${WORK}/user.txt" --count --address 0x1000:0x1001
        --address 4097:8193 --format json --from 1)
 expect(0 "~^event  lane  process  space  [^\n]*  accesses\nchernobog-trace: " events "${WORK}/user.txt" --address 0x3000)

@@ -158,4 +158,17 @@ void Workspace::set_attachments(const std::string &name, const std::vector<Attac
                          attachment.choice, attachment.scope);
     transaction.commit();
 }
+
+std::vector<Workspace::Recording> Workspace::recordings()
+{
+    std::vector<Recording> recordings;
+    std::optional<Database> database = open(Database::Access::read);
+    if (!database)
+        return recordings;
+    Statement rows = database->query("SELECT path, key, COUNT(DISTINCT database) FROM attachment "
+                                     "GROUP BY path, key ORDER BY path, key");
+    while (rows.step())
+        recordings.push_back({rows.text(0), rows.text(1), rows.number(2)});
+    return recordings;
+}
 } // namespace chernobog::trace

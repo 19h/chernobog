@@ -113,6 +113,10 @@ void test_options()
     check(options.events("events") == std::make_pair(uint64_t(2), uint64_t(9)) &&
               !options.events("missing"),
           "events");
+    check(parse_events("5:") == std::make_pair(uint64_t(5), ~uint64_t(0)) &&
+              parse_events(":0x5") == std::make_pair(uint64_t(0), uint64_t(5)) &&
+              !parse_events("5") && !parse_events("5:5") && !parse_events("a:"),
+          "ranges of events that are open");
     check(options.has("texts") && !options.has("none") && !options.has("missing"),
           "whether there is an option");
     check_text(message_of<std::invalid_argument>([&] { options.finish(); }),
@@ -594,6 +598,63 @@ void test_restoring(const std::string &folder, const Place &place)
     }
 }
 
+// What concerns all databases of a user.
+void test_management(const std::string &folder, const Place &place)
+{
+    const fs::path first = place.root / "a.rxt", second = place.root / "b.txt";
+    fs::copy_file(folder + "/machine.rxt", first);
+    write_trace(second, 20);
+    make_old(first);
+    make_old(second);
+    Desk desk(place, "/one.i64"), other(place, "/two.i64");
+    const std::vector<const char *> file = {"name", "file", "usable", "databases", "recording"};
+    check_text(get(desk.ask("known"), {"rows"}) + get(desk.ask("cache"), {"rows"}), "[][]",
+               "nothing is known yet");
+    desk.wait(desk.attach(first));
+    desk.ask("describe", 0, R"({"name":"Boot","tags":["x"]})");
+    other.wait(other.attach(first));
+    const uint64_t trace = other.attach(second);
+    other.wait(trace);
+    const Value kept = other.ask("select", trace, R"({"keep_active":true,"events":"5:"})");
+    check_text(get(kept, {"active"}) + get(kept, {"scope"}), R"(false{"events":"5:"})",
+               "a change of a recording that is not the active one");
+    const Value known = desk.ask("known");
+    check_text(rows(known, file), "Boot present yes 2 1, b present yes 1 -", "known files");
+    check_text(get(known.find("rows")->items()->front(), {"tags"}), R"(["x"])", "their tags");
+
+    const Value cache = desk.ask("cache");
+    check_text(get(cache, {"place"}), Value::text(place.cache().u8string()).json(),
+               "where the cache is");
+    check(cache.find("rows")->items()->size() == 2, "what the cache has: " + cache.json());
+    check_text(error_of(desk.ask("cache", 0, R"({"remove":"no key"})")), "\"invalid\"",
+               "an entry that the cache does not have");
+    check_text(error_of(desk.ask("cache", 0, R"({"remove_all":true,"remove_stale":true})")),
+               "\"invalid\"", "two orders at once");
+    fs::remove(second);
+    check_text(rows(desk.ask("known"), file), "Boot present yes 2 1, b missing yes 1 -",
+               "the cache replaces a file");
+    check_text(rows(desk.ask("cache", 0, R"({"remove_stale":true})"), {"format", "instructions"}),
+               "rxt " + get(desk.ask("status"), {"details", "instructions"}),
+               "without the missing file");
+    check_text(rows(desk.ask("known"), file), "Boot present yes 2 1, b missing no 1 -",
+               "a file that is lost");
+    check_text(get(desk.ask("cache", 0, R"({"remove_all":true})"), {"rows"}), "[]",
+               "an empty cache");
+    check(fs::exists(first), "recordings stay");
+    check_text(get(desk.ask("status"), {"status"}), "\"ready\"", "and can be used");
+
+    Program program(0x10000);
+    Session poor("", program.image, Session::Places{});
+    const auto ask = [&](const char *name)
+    {
+        return parse_json(answer(poor, program, {name, 0, "", ""},
+                                 [](const std::function<void(Progress *)> &work)
+                                 { work(nullptr); }));
+    };
+    check_text(error_of(ask("cache")) + get(ask("known"), {"rows"}), "\"storage\"[]",
+               "a session without places");
+}
+
 void test_changes(const Place &place)
 {
     // A trace without modules, so that somebody tells the address.
@@ -703,6 +764,7 @@ int main(int argc, char **argv)
     test_workspace(root / "workspace");
     test_answers(folder, Place(root / "answers"));
     test_restoring(folder, Place(root / "restoring"));
+    test_management(folder, Place(root / "management"));
     test_changes(Place(root / "changes"));
     test_cancelling(Place(root / "cancelling"));
     fs::remove_all(root);

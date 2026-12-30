@@ -206,7 +206,7 @@ Applied after microcode optimization for additional cleanup:
 - **String Decryption** - Decrypts strings visible only at Ctree maturity
 
 ### Scripting
-- **IDC Orchestration** - 100 `chernobog_*` functions registered in IDA's IDC
+- **IDC Orchestration** - 102 `chernobog_*` functions registered in IDA's IDC
   interpreter cover the whole plugin: introspection, runtime options,
   analysis-only detection, per-function and database-wide deobfuscation,
   pseudocode extraction, the native pre-lifting passes, bounded rax
@@ -519,13 +519,28 @@ records that are not understood are counted, reported and marked as gaps.
 
 The plugin finds the program of the current database in a recording, and then
 speaks of it with the addresses of the database, wherever the program was loaded
-and wherever the database has been moved to:
+and wherever the database has been moved to.
+
+**Chernobog → Execution Traces** lists the recordings of the current database.
+*Import* opens recordings and older traces, and *Attach* offers those that other
+databases use. They load in the background, and loading can be cancelled. For the
+selected recording, the tabs show and change
+
+- its name, tags and notes, with what it has recorded and whether it is complete,
+- where the program of the database is in it,
+- the window, process, thread or CPU and the events that are used,
+- the modules that were loaded.
+
+*Activate*, or a double click, chooses the recording that everything else uses.
+*Cache* shows what was derived from recordings, and removes it.
+
+Scripts can do the same:
 
 ```python
 import ida_expr, ida_idaapi, json
 
 def trace(name, *arguments, **options):
-    texts = [json.dumps(argument) for argument in arguments]
+    texts = [json.dumps(argument, ensure_ascii=False) for argument in arguments]
     if options:
         texts.append(json.dumps(json.dumps(options)))
     value = ida_expr.idc_value_t()
@@ -564,10 +579,11 @@ versions. An address space of a machine is never presented as a process.
 |---|---|
 | `chernobog_trace_import(path, options)` | `temporary`: forget it with the session |
 | `chernobog_trace_status(recording, options)` | `wait`: milliseconds until it should be loaded |
-| `chernobog_trace_select(recording, options)` | `modules`, `base`, `spaces`, `all_spaces`, or `automatic` to drop them. `window`, `lane`, `context` and `events` (`"100:200"`) limit later questions, `everything` ends that. |
+| `chernobog_trace_select(recording, options)` | `modules`, `base`, `spaces`, `all_spaces`, or `automatic` to drop them. `window`, `lane`, `context` and `events` (`"100:200"`, `"100:"`) limit later questions, `everything` ends that. `keep_active`: change it without making it the active one. |
 | `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count` |
 | `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `recorded`: addresses of the recording instead of the database |
+| `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
 
 The filters are `address` (`"0x401200"`, or `"0x401200:0x401300"` without the last
 one, or a list) and `program` for the program of the database, or
@@ -579,8 +595,9 @@ one, or a list) and `program` for the program of the database, or
 Attached recordings, their names and choices are remembered for the file of the
 database, outside of it: in the user's directory for data, or in the file that
 `CHERNOBOG_TRACE_WORKSPACE` names. The database itself is not changed. Each open
-database has recordings of its own. A recording that was moved or deleted can
-still be used while its copy is in the cache.
+database has recordings of its own. When a file is missing, another file with the
+same contents that was used before takes its place, or the converted copy of an
+older trace in the cache.
 
 ### Environment Variables
 
@@ -839,6 +856,8 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_windows(recording)` | Recording windows |
 | `chernobog_trace_events(recording, options)` | Executed instructions in their order |
 | `chernobog_trace_coverage(recording, options)` | Executed addresses with counts |
+| `chernobog_trace_known()` | Recordings that this or other databases have used |
+| `chernobog_trace_cache(options)` | Data that was derived from recordings; can be removed |
 
 Conventions:
 
@@ -1094,7 +1113,9 @@ on failure paths, since a missing attribute is a runtime error in IDC.
 `tests/ida_trace_probe.py` attaches a recording to the program or library that ran
 in it (`CHERNOBOG_TRACE_PROBE`). It compares the coverage with single events and
 with the bytes of the database, also after the program was rebased and patched,
-and checks that nothing in the database has changed.
+and checks that nothing in the database has changed. `tests/ida_trace_view_probe.py`
+uses the window for recordings in the graphical IDA, where `xvfb-run` can take the
+place of a display.
 
 The program-model test target is independent of both the IDA SDK and rax;
 it also provides optional reproducible [hashing benchmarks](tests/PROGRAM_MODEL_BENCHMARK.md).

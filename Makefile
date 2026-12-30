@@ -144,7 +144,7 @@ ifeq ($(HOST_OS),Darwin)
 	@echo "Signing plugin (macOS)..."
 	@codesign -s - -f ~/.idapro/plugins/$(PLUGIN_NAME)*.dylib 2>/dev/null || true
 endif
-	@cp python/chernobog_evidence.py ~/.idapro/plugins/
+	@cp python/chernobog_evidence.py python/chernobog_trace_view.py ~/.idapro/plugins/
 	@echo "Done!"
 
 help:

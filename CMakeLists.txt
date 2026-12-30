@@ -593,18 +593,20 @@ target_link_libraries(
     chernobog PRIVATE chernobog_mba_sdk libz3 chernobog::rax ${_chernobog_thread_libraries}
                       chernobog_mba_smt_core chernobog::trace)
 
-# IDA's Python companion provides the linked evidence inspection workspace.
-set_property(
-    TARGET chernobog
-    APPEND
-    PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/python/chernobog_evidence.py")
-add_custom_command(
-    TARGET chernobog
-    POST_BUILD
-    COMMAND
-        "${CMAKE_COMMAND}" -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/python/chernobog_evidence.py"
-        "$<TARGET_FILE_DIR:chernobog>/chernobog_evidence.py")
+# IDA's Python companions provide the workspaces for evidence and for execution recordings.
+foreach(_companion IN ITEMS chernobog_evidence.py chernobog_trace_view.py)
+    set_property(
+        TARGET chernobog
+        APPEND
+        PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/python/${_companion}")
+    add_custom_command(
+        TARGET chernobog
+        POST_BUILD
+        COMMAND
+            "${CMAKE_COMMAND}" -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/python/${_companion}"
+            "$<TARGET_FILE_DIR:chernobog>/${_companion}")
+endforeach()
 
 # Keep the embedded C ABI private. This prevents symbol interposition if viy and Chernobog, each
 # with a potentially different pinned rax, are loaded into the same IDA process.

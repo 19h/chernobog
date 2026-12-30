@@ -43,6 +43,21 @@ error_t idaapi idc_trace_list(idc_value_t *, idc_value_t *result)
     return reply(question, result);
 }
 
+error_t idaapi idc_trace_known(idc_value_t *, idc_value_t *result)
+{
+    trace::Question question;
+    question.name = "known";
+    return reply(question, result);
+}
+
+error_t idaapi idc_trace_cache(idc_value_t *arguments, idc_value_t *result)
+{
+    trace::Question question;
+    question.name = "cache";
+    question.options = text_of(arguments[0]);
+    return reply(question, result);
+}
+
 // Questions about one recording without and with options.
 error_t ask_about(const char *name, const idc_value_t *arguments, bool has_options,
                   idc_value_t *result)
@@ -106,6 +121,7 @@ error_t idaapi idc_trace_coverage(idc_value_t *arguments, idc_value_t *result)
 }
 
 const char args_none[] = {0};
+const char args_options[] = {VT_STR, 0};
 const char args_recording[] = {VT_LONG, 0};
 const char args_recording_options[] = {VT_LONG, VT_STR, 0};
 const char args_path_options[] = {VT_STR, VT_STR, 0};
@@ -143,6 +159,10 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_coverage", idc_trace_coverage, args_recording_options,
      "chernobog_trace_coverage(recording, options)",
      "Executed addresses, compared with this database", true},
+    {"chernobog_trace_known", idc_trace_known, args_none, "chernobog_trace_known()",
+     "Recordings that this or other databases have used"},
+    {"chernobog_trace_cache", idc_trace_cache, args_options, "chernobog_trace_cache(options)",
+     "Data that was derived from recordings; can be removed", true},
 };
 const size_t trace_entry_count = sizeof trace_entries / sizeof trace_entries[0];
 } // namespace chernobog::idc

@@ -46,7 +46,8 @@ Options for events, export and coverage:
   --lane N             Only this lane; `inspect` lists them
   --context N          Only this guest thread or CPU
   --window N           Only this recording window
-  --events A:B         Only events from A up to but not including B
+  --events A:B         Only events from A up to but not including B. One of them
+                       can be left out.
   --from N             Start at this event, or at this address for coverage
   --before N           The last events before this one (events)
   --limit N            Print at most N rows (events: 100, coverage: all)
@@ -200,7 +201,12 @@ const Option options[] = {
      { arguments.filter.window = parse_number(value, option); }},
     {"--events", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
-     { std::tie(arguments.filter.begin, arguments.filter.end) = parse_range(value, option); }},
+     {
+         const std::optional<std::pair<uint64_t, uint64_t>> range = parse_events(value);
+         if (!range)
+             throw UsageError(option + ": \"" + value + "\" is not a range of events");
+         std::tie(arguments.filter.begin, arguments.filter.end) = *range;
+     }},
     {"--from", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.from = parse_number(value, option); }},

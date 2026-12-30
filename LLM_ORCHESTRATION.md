@@ -288,7 +288,7 @@ and has a helper that encodes them.
 |---|---|
 | `chernobog_trace_import(path, options)` | as `status`; it loads in the background |
 | `chernobog_trace_status(recording, options)` | `recording`, `status` (`loading`, `ready`, `partial`, `failed`, `cancelled`), `mapping`, `failure`, `warnings`, `details`, `program`, … Use the option `wait` instead of polling. |
-| `chernobog_trace_list()` | `rows` |
+| `chernobog_trace_list()`, `chernobog_trace_known()`, `chernobog_trace_cache(options)` | `rows` |
 | `chernobog_trace_select(recording, options)`, `chernobog_trace_describe(recording, options)` | as `status` |
 | `chernobog_trace_cancel(recording)` | `was_loading` |
 | `chernobog_trace_detach(recording)` | `recording` |

@@ -163,6 +163,7 @@ class Session
     // When the program was moved, everything is mapped again.
     void set_program(DatabaseImage program);
     const DatabaseImage &program() const { return program_; }
+    const Places &places() const { return places_; }
 
     // Collects the results of jobs and looks whether files were changed.
     void update();

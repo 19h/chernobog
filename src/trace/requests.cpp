@@ -490,6 +490,7 @@ Value ask_select(const Context &context, Options &options)
     const MappingChoice choice = read_choice(options);
     const Scope scope = read_scope(options);
     const bool is_automatic = options.flag("automatic"), is_everything = options.flag("everything");
+    const bool keeps_active = options.flag("keep_active");
     options.finish();
     if (is_automatic && !choice.is_automatic())
         throw std::invalid_argument("\"automatic\" does not fit another choice of the program");
@@ -514,7 +515,8 @@ Value ask_select(const Context &context, Options &options)
     }
     if (is_everything || !scope.is_everything())
         context.session.set_scope(number, scope);
-    context.session.activate(number);
+    if (!keeps_active)
+        context.session.activate(number);
     return describe_attachment(context, *context.session.find(number));
 }
 
@@ -689,12 +691,131 @@ Value ask_coverage(const Context &context, Options &options)
     return finish_answer(std::move(start), std::move(table));
 }
 
+// A file that can be attached.
+struct KnownFile
+{
+    std::string path, key, name;
+    std::vector<std::string> tags;
+    bool is_present = false;
+    // Whether the cache could replace a missing file.
+    bool is_converted = false;
+    uint64_t databases = 0;
+};
+
+std::vector<KnownFile> find_known_files(const Session::Places &places)
+{
+    std::vector<KnownFile> files;
+    std::optional<Workspace> workspace;
+    if (places.workspace)
+    {
+        workspace.emplace(*places.workspace);
+        for (const Workspace::Recording &recording : workspace->recordings())
+        {
+            KnownFile &file = files.emplace_back();
+            file.path = recording.path;
+            file.key = recording.key;
+            file.databases = recording.databases;
+        }
+    }
+    const std::unique_ptr<Cache> cache = places.cache ? Cache::open(*places.cache) : nullptr;
+    for (const Cache::Entry &entry : cache ? cache->entries() : std::vector<Cache::Entry>())
+        for (const Cache::Source &source : entry.sources)
+        {
+            auto file = std::find_if(files.begin(), files.end(), [&](const KnownFile &known)
+                                     { return known.path == source.path; });
+            if (file == files.end())
+            {
+                file = files.insert(files.end(), KnownFile());
+                file->path = source.path;
+                file->key = entry.key;
+            }
+            file->is_converted |= file->key == entry.key && entry.format != SourceFormat::rxt;
+        }
+    for (KnownFile &file : files)
+    {
+        const std::filesystem::path path = std::filesystem::u8path(file.path);
+        std::error_code failure;
+        file.is_present = std::filesystem::is_regular_file(path, failure);
+        file.name = path.stem().u8string();
+        if (!workspace || file.key.empty())
+            continue;
+        const Workspace::Labels labels = workspace->labels(file.key);
+        file.tags = labels.tags;
+        if (!labels.name.empty())
+            file.name = labels.name;
+    }
+    return files;
+}
+
+Value ask_known(const Context &context, Options &options)
+{
+    options.finish();
+    std::vector<KnownFile> files;
+    context.run([&](Progress *) { files = find_known_files(context.session.places()); });
+    Table table;
+    for (const KnownFile &file : files)
+    {
+        Value row = Value::object(), number;
+        for (const std::unique_ptr<Attachment> &attachment : context.session.attachments())
+            if (attachment->path.u8string() == file.path ||
+                (!file.key.empty() && attachment->key == file.key))
+                number = Value::number(attachment->number);
+        row.set("name", Value::text(file.name));
+        row.set("tags", list_texts(file.tags));
+        row.set("path", Value::text(file.path));
+        row.set("key", describe_text(file.key));
+        row.set("file", Value::text(name_of(file.is_present ? Cache::SourceState::present
+                                                            : Cache::SourceState::missing)));
+        row.set("usable", Value::boolean(file.is_present || file.is_converted));
+        row.set("databases", Value::number(file.databases));
+        // As what it is attached to this database.
+        row.set("recording", std::move(number));
+        table.rows.push_back(std::move(row));
+    }
+    return table.value();
+}
+
+Value ask_cache(const Context &context, Options &options)
+{
+    const std::string key = options.text("remove").value_or("");
+    const bool removes_stale = options.flag("remove_stale"),
+               removes_all = options.flag("remove_all");
+    options.finish();
+    if (!key.empty() + removes_stale + removes_all > 1)
+        throw std::invalid_argument(
+            "only one of the entries, the stale ones or all can be removed");
+    const std::optional<std::filesystem::path> &place = context.session.places().cache;
+    if (!place)
+        throw RequestError("storage", "there is no place for a cache");
+    std::vector<Cache::Entry> entries;
+    context.run(
+        [&](Progress *)
+        {
+            if (removes_all)
+                Cache::remove_all(*place);
+            // Listing must also be possible where nothing can be written.
+            const bool changes = (removes_stale || !key.empty()) && std::filesystem::exists(*place);
+            const std::unique_ptr<Cache> cache =
+                changes ? Cache::create(*place) : Cache::open(*place);
+            if (!key.empty() && !(cache && cache->remove(key)))
+                throw std::invalid_argument("the cache has no such entry");
+            if (removes_stale && cache)
+                cache->remove_stale();
+            if (cache)
+                entries = cache->entries();
+        });
+    Value result = describe_cache(entries).value();
+    result.set("place", Value::text(place->u8string()));
+    return result;
+}
+
 using Handler = Value (*)(const Context &, Options &);
 const std::map<std::string, Handler> handlers = {
     {"import", ask_import},   {"status", ask_status},     {"list", ask_list},
     {"select", ask_select},   {"describe", ask_describe}, {"detach", ask_detach},
     {"cancel", ask_cancel},   {"modules", ask_modules},   {"contexts", ask_contexts},
     {"windows", ask_windows}, {"events", ask_events},     {"coverage", ask_coverage},
+    {"known", ask_known},     {"cache", ask_cache},
 };
 
 } // namespace

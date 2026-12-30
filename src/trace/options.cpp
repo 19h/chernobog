@@ -56,6 +56,20 @@ std::optional<AddressRange> parse_addresses(const std::string &text)
     return AddressRange{*first, *end - 1};
 }
 
+std::optional<std::pair<uint64_t, uint64_t>> parse_events(const std::string &text)
+{
+    const size_t colon = text.find(':');
+    if (colon == std::string::npos)
+        return std::nullopt;
+    const auto parse = [](const std::string &part, uint64_t open)
+    { return part.empty() ? std::optional<uint64_t>(open) : parse_number(part); };
+    const std::optional<uint64_t> begin = parse(text.substr(0, colon), 0);
+    const std::optional<uint64_t> end = parse(text.substr(colon + 1), ~uint64_t(0));
+    if (!begin || !end || *begin >= *end)
+        return std::nullopt;
+    return std::make_pair(*begin, *end);
+}
+
 Options::Options(const std::string &json) : Options(json.empty() ? Value() : parse_json(json)) {}
 
 Options::Options(Value object) : object_(std::move(object))
@@ -172,10 +186,10 @@ std::optional<std::pair<uint64_t, uint64_t>> Options::events(const std::string &
     const std::optional<std::string> text = this->text(name);
     if (!text)
         return std::nullopt;
-    const std::optional<AddressRange> range = parse_addresses(*text);
-    if (!range || text->find(':') == std::string::npos)
+    const std::optional<std::pair<uint64_t, uint64_t>> range = parse_events(*text);
+    if (!range)
         refuse(name, "a range \"A:B\"");
-    return std::make_pair(range->first, range->last + 1);
+    return range;
 }
 
 void Options::finish() const

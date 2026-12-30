@@ -47,6 +47,15 @@ class Workspace
     // Replaces all of them.
     void set_attachments(const std::string &database, const std::vector<Attachment> &attachments);
 
+    // A file that is attached to one database or more.
+    struct Recording
+    {
+        std::string path, key;
+        uint64_t databases = 0;
+    };
+    // In ascending order of their paths.
+    std::vector<Recording> recordings();
+
   private:
     // Brings an older file up to date. Nothing when there is no file to read.
     std::optional<Database> open(Database::Access access);

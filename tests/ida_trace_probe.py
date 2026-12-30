@@ -16,7 +16,6 @@ import traceback
 import ida_auto
 import ida_bytes
 import ida_expr
-import ida_ida
 import ida_idaapi
 import ida_loader
 import ida_nalt

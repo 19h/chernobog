@@ -11,6 +11,9 @@ std::optional<uint64_t> parse_number(const std::string &text);
 // One address, or "A:B" for the addresses from A up to B without B. Nothing for
 // other text and for an empty range.
 std::optional<AddressRange> parse_addresses(const std::string &text);
+// "A:B" for the events from A up to B without B. Without A it starts at the
+// first event, and without B nothing ends it.
+std::optional<std::pair<uint64_t, uint64_t>> parse_events(const std::string &text);
 
 // The members of a JSON object, each of which can be missing or null. The
 // functions throw std::invalid_argument for a member of another kind.
@@ -31,7 +34,7 @@ class Options
     std::vector<uint32_t> positions(const std::string &name);
     std::vector<std::string> texts(const std::string &name);
     std::vector<AddressRange> addresses(const std::string &name);
-    // Events "A:B" without B.
+    // As for `parse_events`.
     std::optional<std::pair<uint64_t, uint64_t>> events(const std::string &name);
 
     // Refuses members that nobody has asked for. They are mistakes, and to
