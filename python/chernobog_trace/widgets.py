@@ -102,6 +102,9 @@ class Hub(QtCore.QObject):
         self.rows = []
         self.problem = None
         self.revision = None
+        self.selection = None
+        # The recording and the number of the event that the timeline shows, or nothing.
+        self.shown_event = None
         self.widgets = []
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.poll)
@@ -142,6 +145,7 @@ class Hub(QtCore.QObject):
         has_progress = rows != self.rows
         has_changed = revision != self.revision
         self.rows, self.revision, self.problem = rows, revision, answer["problem"]
+        self.selection = answer["selection"]
         if has_changed:
             self.changed.emit()
         elif has_progress:
@@ -168,6 +172,27 @@ class TraceWindow(ida_kernwin.PluginForm):
         self.is_asking = False
         # Whether something was changed while a question was asked.
         self.is_late = False
+        self.parent = None
+
+    def open_below_code(self, title, other=None):
+        """Shows the window below the disassembly, or in the place of another open window.
+
+        What leads to code must not cover it.
+        """
+        if self.parent is not None:
+            ida_kernwin.activate_widget(self.GetWidget(), True)
+            return
+        # Otherwise IDA makes a tab of it, whatever else is wanted.
+        self.Show(title, options=self.WOPN_CREATE_ONLY)
+        place, neighbor = self.WOPN_DP_TAB, other
+        if other is None or ida_kernwin.find_widget(other) is None:
+            codes = (ida_kernwin.find_widget("IDA View-%s" % letter) for letter in "ABCDEFGH")
+            code = next((widget for widget in codes if widget is not None), None)
+            place = self.WOPN_DP_BOTTOM
+            neighbor = ida_kernwin.get_widget_title(code) if code is not None else None
+        ida_kernwin.display_widget(
+            self.GetWidget(), self.WOPN_PERSIST | self.WOPN_RESTORE | place, neighbor
+        )
 
     def OnCreate(self, form):
         self.parent = self.FormToPyQtWidget(form)

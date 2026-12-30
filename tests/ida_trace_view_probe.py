@@ -119,7 +119,9 @@ def check_layout(form):
 
 def use_window():
     module = view.TraceModule()
-    require(len(module.actions) == 3, "the actions")
+    wanted = [view.MANAGER_ACTION, view.TIMELINE_ACTION, view.HERE_ACTION]
+    wanted += [view.COVERAGE_ACTION, view.COLORS_ACTION]
+    require(module.actions == wanted, "the actions: %s" % module.actions)
     require(ida_kernwin.process_ui_action(view.MANAGER_ACTION), "the action does not work")
     form = module.manager
     wait_until(form.parent.isVisible, "the window")

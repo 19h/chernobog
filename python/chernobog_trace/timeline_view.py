@@ -303,6 +303,7 @@ class TimelineWindow(TraceWindow):
         if not event:
             self.position.setText("")
             return
+        self.hub.shown_event = (self.number, event["event"])
         details = self.recording.status["details"]
         parts = [
             "Event %s of %s" % (number_text(event["event"]), number_text(details["instructions"])),

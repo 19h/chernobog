@@ -173,6 +173,8 @@ Value describe_look(const OverlayLook &look)
     result.set("palette", describe_text(look.palette.name()));
     result.set("stops", describe_stops(look.palette));
     result.set("opacity", Value::number(look.opacity()));
+    // Whether the background decides about it.
+    result.set("automatic", Value::boolean(!look.chosen_opacity));
     result.set("unobserved", Value::boolean(look.shows_unobserved));
     result.set("views", std::move(views));
     result.set("palettes", std::move(palettes));

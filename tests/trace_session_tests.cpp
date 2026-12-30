@@ -858,9 +858,10 @@ void test_overlay(const std::string &folder, const Place &place)
     check_text(show(nothing), "false false -", "nothing is shown at first");
     const std::string viridis = R"(["#440154","#482878","#3e4989","#31688e","#26828e","#1f9e89",)"
                                 R"("#35b779","#6ece58","#b5de2b","#fde725"])";
-    const std::string usual = R"({"colors":"frequency","palette":"viridis","stops":)" + viridis +
-                              R"(,"opacity":40,"unobserved":true,"views":["disassembly",)"
-                              R"("pseudocode","functions"],"palettes":{"viridis":)";
+    const std::string usual =
+        R"({"colors":"frequency","palette":"viridis","stops":)" + viridis +
+        R"(,"opacity":40,"automatic":true,"unobserved":true,"views":["disassembly",)"
+        R"("pseudocode","functions"],"palettes":{"viridis":)";
     check_text(get(nothing, {"look"}).substr(0, usual.size()), usual, "the usual look");
     check_text(get(nothing, {"look", "palettes", "viridis"}) +
                    get(nothing, {"look", "palettes", "grays"}),

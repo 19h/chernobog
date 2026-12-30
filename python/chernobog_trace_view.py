@@ -12,6 +12,8 @@ MENU = "ChernobogMenu"
 MANAGER_ACTION = "chernobog:traces"
 TIMELINE_ACTION = "chernobog:timeline"
 HERE_ACTION = "chernobog:timeline_here"
+COVERAGE_ACTION = "chernobog:coverage"
+COLORS_ACTION = "chernobog:coverage_colors"
 # Windows that show code of the database.
 CODE_WINDOWS = (ida_kernwin.BWN_DISASM, ida_kernwin.BWN_PSEUDOCODE)
 
@@ -47,7 +49,8 @@ class Menus(ida_kernwin.UI_Hooks):
 
     def finish_populating_widget_popup(self, widget, popup, _context=None):
         if ida_kernwin.get_widget_type(widget) in CODE_WINDOWS:
-            ida_kernwin.attach_action_to_popup(widget, popup, HERE_ACTION, "Chernobog/")
+            for name in (HERE_ACTION, COLORS_ACTION):
+                ida_kernwin.attach_action_to_popup(widget, popup, name, "Chernobog/")
 
 
 class TraceModule(ida_idaapi.plugmod_t):
@@ -58,6 +61,7 @@ class TraceModule(ida_idaapi.plugmod_t):
         self.hub = None
         self.manager = None
         self.timeline = None
+        self.coverage = None
         ida_kernwin.create_menu(MENU, "Chernobog", "Help")
         actions = (
             (
@@ -78,6 +82,18 @@ class TraceModule(ida_idaapi.plugmod_t):
                 Action(self.show_address, is_for_code=True),
                 "All executions of this instruction in the active recording",
             ),
+            (
+                COVERAGE_ACTION,
+                "Execution Coverage",
+                Action(self.open_coverage),
+                "Which code ran, and colors for it in the windows of IDA",
+            ),
+            (
+                COLORS_ACTION,
+                "Show or hide coverage colors",
+                Action(self.switch_colors),
+                "Color what ran in the active recording, or remove these colors",
+            ),
         )
         self.actions = [
             name
@@ -86,7 +102,7 @@ class TraceModule(ida_idaapi.plugmod_t):
                 ida_kernwin.action_desc_t(name, title, handler, None, tip, -1)
             )
         ]
-        for name in (MANAGER_ACTION, TIMELINE_ACTION):
+        for name in (MANAGER_ACTION, TIMELINE_ACTION, COVERAGE_ACTION, COLORS_ACTION):
             ida_kernwin.attach_action_to_menu("Chernobog/", name, ida_kernwin.SETMENU_APP)
         self.menus = Menus()
         self.menus.hook()
@@ -116,12 +132,11 @@ class TraceModule(ida_idaapi.plugmod_t):
         return self.manager
 
     def open_timeline(self, number=None):
-        from chernobog_trace import timeline_view
+        from chernobog_trace import coverage_view, timeline_view
 
         if self.timeline is None or self.timeline.is_closed:
             self.timeline = timeline_view.TimelineWindow(self.find_hub())
-        options = ida_kernwin.PluginForm.WOPN_PERSIST | ida_kernwin.PluginForm.WOPN_DP_BOTTOM
-        self.timeline.Show(timeline_view.TITLE, options=options)
+        self.timeline.open_below_code(timeline_view.TITLE, coverage_view.TITLE)
         if number is not None:
             self.timeline.show(number)
         return self.timeline
@@ -134,9 +149,35 @@ class TraceModule(ida_idaapi.plugmod_t):
         text = location_text(address) or "%#x" % address
         window.show(place=(text, {"address": address}))
 
+    def open_coverage(self):
+        from chernobog_trace import coverage_view, timeline_view
+
+        if self.coverage is None or self.coverage.is_closed:
+            show_place = weakref.WeakMethod(self.show_place)
+            self.coverage = coverage_view.CoverageWindow(
+                self.find_hub(), lambda *arguments: show_place()(*arguments)
+            )
+        self.coverage.open_below_code(coverage_view.TITLE, timeline_view.TITLE)
+        return self.coverage
+
+    def show_place(self, number, name, options):
+        """Shows only the executions of a place in a recording."""
+        self.open_timeline().show(number, place=(name, options))
+
+    def switch_colors(self):
+        from chernobog_trace import TraceError, coverage_look
+
+        if self.coverage is not None and not self.coverage.is_closed:
+            self.coverage.colors_button.click()
+            return
+        try:
+            coverage_look.switch_colors()
+        except TraceError as error:
+            ida_kernwin.warning("Chernobog: %s" % error)
+
     def __del__(self):
         self.menus.unhook()
-        for window in (self.timeline, self.manager):
+        for window in (self.coverage, self.timeline, self.manager):
             if window is not None and not window.is_closed:
                 window.Close(ida_kernwin.PluginForm.WCLS_SAVE)
         for name in self.actions:

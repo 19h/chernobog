@@ -178,6 +178,8 @@ Value ask_list(const Context &context, Options &options)
     Value result = table.value();
     // While it stays the same, "status" and "bookmarks" have the same answers.
     result.set("revision", Value::number(context.session.revision()));
+    // The same for "events" and "coverage".
+    result.set("selection", Value::number(context.session.selection()));
     // Why the list is lost with the session.
     result.set("problem", describe_text(context.session.problem()));
     return result;

@@ -12,6 +12,7 @@ import time
 import traceback
 
 import ida_auto
+import ida_kernwin
 import ida_loader
 import ida_pro
 from PySide6 import QtCore, QtWidgets
@@ -77,6 +78,12 @@ def check_apart(parent, parts):
         require(parent.rect().contains(area), "a part is outside of the window")
         for other in areas[:number]:
             require(not area.intersects(other), "parts overlap")
+
+
+def check_beside_code(parent):
+    """A window that leads to code does not cover it, and the code does not cover the window."""
+    code = ida_kernwin.PluginForm.FormToPyQtWidget(ida_kernwin.find_widget("IDA View-A"))
+    require(parent.isVisible() and code.isVisible(), "one window covers the other one")
 
 
 def run(main, name):

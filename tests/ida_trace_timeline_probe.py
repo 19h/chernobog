@@ -26,6 +26,7 @@ sys.path.append(os.path.join(os.path.dirname(python), "tests"))
 
 from trace_view_tools import (
     check_apart,
+    check_beside_code,
     check_buttons,
     place,
     recording,
@@ -429,6 +430,7 @@ def use_window():
     check_navigation(window, events)
     check_filter(window, program)
     check_following(window, program)
+    check_beside_code(window.parent)
     check_bookmarks(window)
     check_menu(window)
     check_speed(window, count)

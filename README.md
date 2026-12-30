@@ -710,13 +710,13 @@ Two more colors have a fixed meaning: `attempted` when no execution completed, a
 in `meaning`, and in `scale` some numbers with their colors. The palettes
 `viridis`, `cividis`, `plasma` and `grays` get brighter from the first color to
 the last one, so that people who do not see all colors can use them; `palettes`
-under `look` in the answer has their colors. A list of
-2 to 16 colors such as `["#202060", "#ffe060"]` is possible, too. `opacity` is a
-number from 5 to 95, or 0 for one that keeps text legible. `background` is the
-color behind the text, such as `"#202020"`: with it, all colors differ from the
+under `look` in the answer has their colors. A list of 2 to 16 colors such as
+`["#202060", "#ffe060"]` is possible, too. `opacity` is a number from 5 to 95, or 0
+for one that keeps text legible, which is `automatic` in the answer. `background` is
+the color behind the text, such as `"#202020"`: with it, all colors differ from the
 background, and the list of functions can have them, because its colors cannot be
-transparent. `views` limits the windows to some of `disassembly`, `pseudocode`
-and `functions`.
+transparent. `views` limits the windows to some of `disassembly`, `pseudocode` and
+`functions`.
 
 A line of pseudocode has the color of the instructions that its statement was
 made from, and the highest number of them. When two statements were made from the
@@ -728,6 +728,43 @@ The colors follow the recordings: another scope, an address space or a file that
 was read again changes them after the next question. When they cannot be shown any
 longer, `shown` is false and `problem` tells why. Without options, the function
 only answers what is shown.
+
+### Browse the Execution Coverage
+
+**Chernobog → Execution Coverage** lists the functions of the database with how much
+of them ran, and chooses the colors for the windows of IDA. It opens below the
+disassembly.
+
+*What ran in* chooses the executions:
+
+| Choice | Observed in |
+|---|---|
+| The active recording | All of it, or the part that was selected for it |
+| A part of the active recording | A window, or a range of events. *Current* takes the current event of the timeline. |
+| One process, thread or CPU of it | The one that you choose |
+| Any of the checked recordings | At least one of them |
+| Each of the checked recordings | All of them |
+| Only the checked recordings | At least one of them, and none of the others |
+
+Only recordings whose place in the database is known can be checked.
+
+*Colors show* whether code ran, how often, or when it ran first. The last one needs
+a single recording. The line below explains the colors. Code that was *not observed*
+did not run in these recordings, which does not mean that it never runs. The palettes
+get brighter from the least to the greatest number; *Choose colors…* makes one of
+your own. An *Automatic* opacity keeps text legible on the background of the theme.
+IDA remembers these choices.
+
+*Show colors* turns the colors on and off. *Show or hide coverage colors* in the
+menu and in the context menus of the disassembly and of the pseudocode does the
+same without the window. The colors stay when the window is closed. They are never
+stored in the database, and a color of your own stays visible.
+
+Click a title to sort by it, and type a part of a name or an address to find
+functions. Enter or a double click goes to the disassembly, F5 to the pseudocode.
+The context menu also opens the timeline with all recorded executions of a
+function. *Other code* counts the addresses at which something else ran than the
+database shows; these are not part of the other numbers.
 
 ### Browse the Execution Timeline
 
@@ -1299,6 +1336,9 @@ and checks that nothing in the database has changed. `tests/ida_trace_view_probe
 uses the window for recordings in the graphical IDA, where `xvfb-run` can take the
 place of a display. `tests/ida_trace_timeline_probe.py` does the same with the
 timeline, and compares where its keys lead with a list of all events.
+`tests/ida_trace_coverage_probe.py` compares every choice of the window for coverage
+with the answers about it; for combinations it needs a second recording of the same
+program (`CHERNOBOG_TRACE_OTHER`).
 `tests/ida_trace_overlay_probe.py` finds the pixels of every visible line in the
 disassembly, the graph, the pseudocode and the list of functions, and compares
 their colors with the coverage, also where the user has chosen a color.
