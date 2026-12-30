@@ -90,6 +90,7 @@ plugin before and after the change.
 | [VMP_STACK_TOP_STORES](VMP_STACK_TOP_STORES.md) | A store to the stack top before RET |
 | [VMP_STACK_ALIAS_INVALIDATION](VMP_STACK_ALIAS_INVALIDATION.md) | PUSHA and POPA invalidate aliases |
 | [VMP_RET_IMM16_STACK_TRANSFER](VMP_RET_IMM16_STACK_TRANSFER.md) | RET with a stack adjustment |
+| [STACK_STUBS](STACK_STUBS.md) | 32-bit stack stubs, executed in QEMU, and a count in two WARBIRD files |
 | [VMP_CORRELATED_JOINS](VMP_CORRELATED_JOINS.md) | An exact target where paths join |
 | [VMP_TARGET_COVERS](VMP_TARGET_COVERS.md) | A finite target set in place of one target |
 | [VMP_MICROCODE](VMP_MICROCODE.md) | How stack transfers appear in microcode |
@@ -117,6 +118,12 @@ plugin before and after the change.
 | [VMP_INDIRECT_JUMP_MEMORY](VMP_INDIRECT_JUMP_MEMORY.md) | JMP through a direct memory operand |
 | [VMP_INDIRECT_JUMP_STACK](VMP_INDIRECT_JUMP_STACK.md) | JMP through stack memory |
 
+## Calls
+
+| Record | Subject |
+|---|---|
+| [NATIVE_FORWARDERS](NATIVE_FORWARDERS.md) | Callers with inlined forwarding functions, compared with the original program |
+
 ## Dataflow and ownership
 
 | Record | Subject |
@@ -127,6 +134,7 @@ plugin before and after the change.
 | [VMP_OWNERLESS_128](VMP_OWNERLESS_128.md) | The limit of 128 instructions on a protected initializer |
 | [VMP_PROTECTED_OWNERLESS_97](VMP_PROTECTED_OWNERLESS_97.md) | A region of 97 instructions under that limit |
 | [VMP_OVERSIZED_OWNER_CACHE](VMP_OVERSIZED_OWNER_CACHE.md) | Inventory of functions over the limit |
+| [NATIVE_PROOF_OWNERSHIP](NATIVE_PROOF_OWNERSHIP.md) | Receipts across saving, reopening, rebasing and undo |
 | [VMP_NATIVE_TOPOLOGY](VMP_NATIVE_TOPOLOGY.md) | Revocation after a change of the control flow |
 | [VMP_NATIVE_METADATA_UPDATES](VMP_NATIVE_METADATA_UPDATES.md) | Revalidation after a change of function metadata |
 | [VMP_NATIVE_EDGE_BENCHMARK](VMP_NATIVE_EDGE_BENCHMARK.md) | 46 annotated transfers, first measurement |

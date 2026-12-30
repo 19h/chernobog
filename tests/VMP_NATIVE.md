@@ -98,7 +98,8 @@ negative controls are decoded in IDA, not executed.
 **Per-session lifecycle checkpoint**
 
 This checkpoint is historical. Persistent ownership and later lifecycle results
-are recorded in [NATIVE_PROOF_OWNERSHIP.md](../docs/NATIVE_PROOF_OWNERSHIP.md).
+are recorded in
+[NATIVE_PROOF_OWNERSHIP.md](../docs/records/native-x86/NATIVE_PROOF_OWNERSHIP.md).
 
 The native engine now retains at most 4,096 ownership records for its new
 stack-transfer and flag facts. Records include supporting instruction bytes,
