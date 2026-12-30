@@ -126,10 +126,10 @@ expect(0 "~^event  lane  process  space  [^\n]*  before  after\nchernobog-trace:
 # Coverage and contexts
 expect(
     0
-    "address,size,executions,versions
-0x1000,1,2,1
-0x1001,2,1,1
-0x2000,1,1,1
+    "address,size,executions,retired,versions
+0x1000,1,2,,1
+0x1001,2,1,,1
+0x2000,1,1,,1
 "
     coverage
     "${WORK}/user.txt"
@@ -240,7 +240,7 @@ $"
     csv)
 expect(
     0
-    "offset,size,executions,versions\n0x500,1,3,1\n0x501,1,2,1\n"
+    "offset,size,executions,retired,versions\n0x500,1,3,3,1\n0x501,1,2,2,1\n"
     coverage
     "${programs}"
     --module
@@ -253,7 +253,9 @@ expect(
     csv)
 expect(
     0
-    "begin_offset  end_offset  instructions  executions\n0x1000        0x1003      2             2\n"
+    "begin_offset  end_offset  instructions  executions  retired
+0x1000        0x1003      2             2           2
+"
     coverage
     "${programs}"
     --module
@@ -334,14 +336,27 @@ expect(
     json)
 expect(
     0
-    "address         size  executions  versions
-0x7f0000000501  1     1           1
-0x7f0000100501  1     1           1
+    "address         size  executions  retired  versions
+0x7f0000000501  1     1           1        1
+0x7f0000100501  1     1           1        1
 "
     coverage
     "${programs}"
     --type
     return)
+expect(
+    0
+    "offset  size  executions  retired  first  versions
+0x1000  1     1           1        0      1
+0x1001  2     8           8        1      1
+0x1003  1     5           5        5      1
+0x1006  2     2           1        17     1
+"
+    coverage
+    "${programs}"
+    --module
+    0
+    --first)
 expect(
     0
     "1\n"

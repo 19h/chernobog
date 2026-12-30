@@ -52,14 +52,26 @@ void visit_events(const Store &store, const Filter &filter, uint64_t from,
 // result also has "certain" and "reason".
 Table describe_call_end(const Store &store, const CallEnd &end, Progress *progress = nullptr);
 void set_call_end(Value &result, const CallEnd &end);
-// Executed addresses, or ranges of them, from address `from` on. With images in
-// the filter, all addresses are offsets from the first byte of the image.
-Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
-                        size_t limit, Progress *progress = nullptr);
-// The same for coverage that was found already. `relative` tells that the
-// addresses are such offsets.
-Table describe_coverage(const Store &store, const std::vector<CoveredAddress> &addresses,
-                        bool relative, bool ranges, uint64_t from, size_t limit);
+// What is shown of coverage.
+struct CoverageView
+{
+    // Ranges of addresses instead of single ones.
+    bool ranges = false;
+    // The first event and the number of recordings.
+    bool shows_first = false, shows_recordings = false;
+    // From this address on.
+    uint64_t from = 0;
+    size_t limit = size_t(max_rows);
+    // Whether the addresses are offsets from the first byte of an image, and
+    // whether the recording tells which executions did not complete.
+    bool is_relative = false, has_failures = false;
+};
+// Executed addresses. With images in the filter, they are offsets from the first
+// byte of the image. The last two members of the view are not used.
+Table describe_coverage(const Store &store, const Filter &filter, CoverageView view,
+                        Progress *progress = nullptr);
+// The same for coverage that was found already.
+Table describe_coverage(const std::vector<CoveredAddress> &addresses, const CoverageView &view);
 // Guest threads or CPUs, and recording windows.
 Table describe_contexts(const Store &store, const Summary &summary, Progress *progress = nullptr);
 Table describe_windows(const Summary &summary);

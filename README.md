@@ -457,6 +457,7 @@ chernobog-trace events run.rxt --return-of 1200      # where the call at event 1
                                                      # had returned
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
 chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
+chernobog-trace coverage run.rxt --first             # with the first event of each
 chernobog-trace contexts run.rxt                     # guest threads or CPUs
 chernobog-trace spaces run.rxt                       # address spaces and their processes
 chernobog-trace modules run.rxt                      # loaded images
@@ -493,6 +494,11 @@ If it is not clear how execution came to the end of the call, or if a part was
 left out, they find nothing and say why. For the kernel of a machine the result is
 marked as not certain, because a CPU can go on with another thread, which the
 recording does not show.
+
+`coverage` counts in `executions` how often an instruction was started, and in
+`retired` how often it completed. The others faulted, or were undone and ran
+again. `retired` is missing when the recording does not tell. `versions` is more
+than one where different code or modes ran at an address.
 
 `modules` has one row for each image and address, so an image that is loaded again
 gets another number, and a forked process has its own copies. With `--module`,
@@ -603,7 +609,7 @@ versions. An address space of a machine is never presented as a process.
 | `chernobog_trace_select(recording, options)` | `modules`, `base`, `spaces`, `all_spaces`, or `automatic` to drop them. `window`, `lane`, `context` and `events` (`"100:200"`, `"100:"`) limit later questions, `everything` ends that. `keep_active`: change it without making it the active one. |
 | `chernobog_trace_describe(recording, options)` | `name`, `tags` (a list), `notes` |
 | `chernobog_trace_events(recording, options)` | Filters. `from` or `before`, `limit`, `count`. Or only `return_of` or `call_of` with the number of an event: the other end of a call, with `certain` and a `reason` if it is not |
-| `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `recorded`: addresses of the recording instead of the database |
+| `chernobog_trace_coverage(recording, options)` | Filters. `from`, `limit`, `count`, `ranges`, `first`: the first event of each address, `recorded`: addresses of the recording instead of the database. Several recordings can be [put together](#coverage-of-several-recordings) |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
 
 The filters are `address` (`"0x401200"`, or `"0x401200:0x401300"` without the last
@@ -619,6 +625,28 @@ database, outside of it: in the user's directory for data, or in the file that
 database has recordings of its own. When a file is missing, another file with the
 same contents that was used before takes its place, or the converted copy of an
 older trace in the cache.
+
+#### Coverage of several recordings
+
+The first argument of `chernobog_trace_coverage` is 0 when the options name the
+recordings. Their executions are added up by the address in the database, however
+the program was loaded in each of them.
+
+```python
+trace("coverage", 0, recordings=[1, 2, 3])["rows"]          # what any of them ran
+trace("coverage", 0, all_recordings=True, shared=True)      # what all of them ran
+trace("coverage", 0, recordings=[1, 2], without=[3])        # what only 1 or 2 ran
+trace("coverage", 1, without=[2, 3], first=True)            # the same for one, with
+                                                            # its first events
+```
+
+`recordings` in a row tells how many of them have the address. In the answer it
+lists each recording with its own counts and state; one that is `partial` can have
+run more than it shows. `all_recordings` takes those whose `mapping` is `verified`
+or `manual`, and `unusable` tells why others were left out. The limits that were
+set with `chernobog_trace_select()` apply to each recording. Other limits by
+windows, events, threads, processes or modules mean something else in every
+recording, and are refused.
 
 ### Environment Variables
 

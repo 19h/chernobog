@@ -419,7 +419,7 @@ Value describe_statistics(const Store &store, const Summary &summary, Progress *
 {
     const rxt::Recording &recording = store.recording();
     const rxt::Config &config = recording.config();
-    const std::vector<CoveredAddress> addresses = find_coverage(store, Filter(), progress);
+    const std::vector<CoveredAddress> addresses = find_coverage(store, Filter(), {}, progress);
     uint64_t versions = 0, bytes = 0;
     for (const CoveredAddress &entry : addresses)
         versions += entry.versions;
@@ -532,46 +532,64 @@ void visit_events(const Store &store, const Filter &filter, uint64_t from,
     }
 }
 
-Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
-                        size_t limit, Progress *progress)
+Table describe_coverage(const Store &store, const Filter &filter, CoverageView view,
+                        Progress *progress)
 {
-    return describe_coverage(store, find_coverage(store, filter, progress), !filter.images.empty(),
-                             ranges, from, limit);
+    view.is_relative = !filter.images.empty();
+    view.has_failures = store.recording().config().has(Capability::outcomes);
+    return describe_coverage(
+        find_coverage(store, filter, {view.has_failures, view.shows_first}, progress), view);
 }
 
-Table describe_coverage(const Store &store, const std::vector<CoveredAddress> &addresses,
-                        bool relative, bool ranges, uint64_t from, size_t limit)
+Table describe_coverage(const std::vector<CoveredAddress> &addresses, const CoverageView &view)
 {
-    const bool sized = store.recording().config().has(Capability::instruction_bytes);
+    // What ranges and single addresses have in common.
+    const auto set_counts = [&](Value &row, const auto &entry)
+    {
+        row.set("executions", Value::number(entry.executions));
+        row.set("retired",
+                view.has_failures ? Value::number(entry.executions - entry.failures) : Value());
+        if (view.shows_first)
+            row.set("first", Value::number(entry.first));
+    };
     // A name tells from where the numbers count.
     Table table;
-    if (ranges)
+    if (view.ranges)
     {
-        const std::string begin = relative ? "begin_offset" : "begin";
-        const std::string end = relative ? "end_offset" : "end";
-        table.columns = {begin, end, "instructions", "executions"};
-        put_rows(table, join_coverage(addresses), &CoveredRange::begin, from, limit,
+        const std::string begin = view.is_relative ? "begin_offset" : "begin";
+        const std::string end = view.is_relative ? "end_offset" : "end";
+        table.columns = {begin, end, "instructions", "executions", "retired"};
+        if (view.shows_first)
+            table.columns.push_back("first");
+        put_rows(table, join_coverage(addresses), &CoveredRange::begin, view.from, view.limit,
                  [&](const CoveredRange &range)
                  {
                      Value row = Value::object();
                      row.set(begin, Value::address(range.begin));
                      row.set(end, Value::address(range.end));
                      row.set("instructions", Value::number(range.instructions));
-                     row.set("executions", Value::number(range.executions));
+                     set_counts(row, range);
                      return row;
                  });
         return table;
     }
-    const std::string address = relative ? "offset" : "address";
-    table.columns = {address, "size", "executions", "versions"};
-    put_rows(table, addresses, &CoveredAddress::address, from, limit,
+    const std::string address = view.is_relative ? "offset" : "address";
+    table.columns = {address, "size", "executions", "retired"};
+    if (view.shows_first)
+        table.columns.push_back("first");
+    table.columns.push_back("versions");
+    if (view.shows_recordings)
+        table.columns.push_back("recordings");
+    put_rows(table, addresses, &CoveredAddress::address, view.from, view.limit,
              [&](const CoveredAddress &entry)
              {
                  Value row = Value::object();
                  row.set(address, Value::address(entry.address));
-                 row.set("size", sized && entry.size ? Value::number(entry.size) : Value());
-                 row.set("executions", Value::number(entry.executions));
+                 row.set("size", entry.size ? Value::number(entry.size) : Value());
+                 set_counts(row, entry);
                  row.set("versions", Value::number(entry.versions));
+                 if (view.shows_recordings)
+                     row.set("recordings", Value::number(entry.recordings));
                  return row;
              });
     return table;

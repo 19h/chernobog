@@ -377,7 +377,7 @@ void test_answers(const std::string &folder, const Place &place)
                "0x11006 0 unknown",
                "coverage of changed code");
     check_text(get(desk.ask("coverage", 0, R"({"count":true})"), {"coverage"}),
-               R"({"addresses":5,"executions":18,"matching":10,)"
+               R"({"addresses":5,"executions":18,"retired":16,"matching":10,)"
                R"("code":{"same":2,"relocated":1,"different":1,"unknown":1}})",
                "how much code is the same");
     check_text(rows(desk.ask("events", 0, R"({"events":"12:16"})"),
@@ -390,12 +390,21 @@ void test_answers(const std::string &folder, const Place &place)
     const Store store(file, file->bytes());
     Filter filter;
     check_text(get(desk.ask("coverage", 0, R"({"recorded":true})"), {"rows"}),
-               get(describe_coverage(store, filter, false, 0, 1000).value(), {"rows"}),
+               get(describe_coverage(store, filter, {}).value(), {"rows"}),
                "coverage of the recording");
     filter.images = {2};
-    check_text(get(desk.ask("coverage", 0, R"({"module":2})"), {"rows"}),
-               get(describe_coverage(store, filter, false, 0, 1000).value(), {"rows"}),
+    CoverageView view;
+    view.shows_first = true;
+    check_text(get(desk.ask("coverage", 0, R"({"module":2,"first":true})"), {"rows"}),
+               get(describe_coverage(store, filter, view).value(), {"rows"}),
                "coverage of a module");
+    check_text(rows(desk.ask("coverage", 0, R"({"first":true})"),
+                    {"address", "executions", "retired", "first"}),
+               "0x11000 1 1 0, 0x11001 8 8 1, 0x11003 6 6 5, 0x11004 1 0 15, 0x11006 2 1 17",
+               "attempts and the first event");
+    check_text(rows(desk.ask("coverage", 0, R"({"first":true,"ranges":true,"events":"8:"})"),
+                    {"begin", "executions", "retired", "first"}),
+               "0x11001 13 11 9", "attempts and the first event of a range");
     check_text(get(desk.ask("modules"), {"rows"}), get(describe_modules(store).value(), {"rows"}),
                "modules");
     check_text(get(desk.ask("contexts"), {"rows"}),
@@ -493,6 +502,103 @@ void test_answers(const std::string &folder, const Place &place)
     check_text(rows(desk.ask("list"), {"recording", "active"}), "1 yes, 3 no",
                "the rest is still there");
     check(fs::exists(folder + "/machine.rxt"), "the file of a detached recording stays");
+}
+
+// A trace with one-byte instructions at these offsets from 0x401000.
+void write_offsets(const fs::path &path, const std::string &offsets)
+{
+    std::ofstream file(path, std::ios::binary | std::ios::trunc);
+    for (const char offset : offsets)
+        file << "INS 0x000000000040100" << offset << "  x86_64   90\n";
+}
+
+// Questions about several recordings of the same program.
+void test_several(const std::string &folder, const Place &place)
+{
+    Desk desk(place, "/several.i64");
+    const auto attach = [&](const char *name, const std::string &offsets)
+    {
+        const fs::path path = place.root / name;
+        write_offsets(path, offsets);
+        const uint64_t number = desk.attach(path);
+        desk.wait(number);
+        desk.ask("select", number, R"({"base":"0x400000"})");
+        return number;
+    };
+    check(attach("a.txt", "01232") == 1 && attach("b.txt", "0245") == 2 &&
+              attach("c.txt", "0026") == 3,
+          "three recordings");
+    desk.wait(desk.attach(folder + "/machine.rxt"));
+    const auto coverage = [&](const std::string &options, uint64_t recording = 0)
+    {
+        return rows(desk.ask("coverage", recording, options),
+                    {"address", "executions", "recordings"});
+    };
+    check_text(coverage(R"({"recordings":[1,2]})"),
+               "0x11000 2 2, 0x11001 1 1, 0x11002 3 2, 0x11003 1 1, 0x11004 1 1, 0x11005 1 1",
+               "coverage of two recordings");
+    check_text(coverage(R"({"recordings":[1,2,3],"shared":true})"), "0x11000 4 3, 0x11002 4 3",
+               "addresses that all have");
+    check_text(coverage(R"({"recordings":[1,2],"without":3})"),
+               "0x11001 1 1, 0x11003 1 1, 0x11004 1 1, 0x11005 1 1",
+               "addresses that another one does not have");
+    check_text(coverage(R"({"recordings":[1,2],"shared":true,"without":3})"), "",
+               "nothing is left");
+    check_text(coverage(R"({"without":[2,3]})", 1), "0x11001 1 1, 0x11003 1 1",
+               "one recording without others");
+    check_text(coverage(R"({"recordings":[2,1,2],"address":"0x11002:0x11004"})"),
+               "0x11002 3 2, 0x11003 1 1", "some addresses of two recordings");
+
+    const Value all =
+        desk.ask("coverage", 0, R"({"all_recordings":true,"without":3,"count":true})");
+    // The database has another instruction at three of the addresses.
+    check_text(get(all, {"coverage"}),
+               R"({"addresses":4,"executions":4,"retired":null,"matching":1,)"
+               R"("code":{"same":1,"relocated":0,"different":3,"unknown":0}})",
+               "counts of two recordings");
+    std::string parts;
+    for (const Value &part : *all.find("recordings")->items())
+        for (const char *name :
+             {"recording", "name", "mapping", "without", "addresses", "executions"})
+            parts += part.find(name)->plain() + ' ';
+    check_text(parts, "1 a manual no 4 5 2 b manual no 4 4 3 c manual yes 3 4 ",
+               "what each recording has");
+    const std::string reason =
+        R"("code":"unmapped","message":"recording 4: the recording is of another processor"})";
+    check_text(get(all, {"unusable"}), "[{\"recording\":4," + reason + "]",
+               "recordings that cannot be used");
+    check_text(rows(desk.ask("coverage", 1, R"({"first":true,"without":2})"),
+                    {"address", "first", "retired"}),
+               "0x11001 1 -, 0x11003 3 -", "first events that other recordings do not have");
+
+    // The scope of each recording applies.
+    desk.ask("select", 1, R"({"events":"0:2"})");
+    check_text(coverage(R"({"recordings":[1,3]})"),
+               "0x11000 3 2, 0x11001 1 1, 0x11002 1 1, "
+               "0x11006 1 1",
+               "a part of one recording");
+    check_text(coverage(R"({"recordings":[1,3],"everything":true,"shared":true})"),
+               "0x11000 3 2, 0x11002 3 2", "everything of both");
+
+    for (const char *options :
+         {R"({"recordings":[1],"all_recordings":true})", R"({"recordings":[1,2],"without":2})",
+          R"({"recordings":[1,2],"events":"0:3"})", R"({"recordings":[1,2],"module":0})",
+          R"({"recordings":[1,2],"first":true})", R"({"recordings":[]})",
+          R"({"recordings":[1,2],"recorded":true})"})
+        check_text(error_of(desk.ask("coverage", 0, options)), "\"invalid\"",
+                   std::string("options that do not fit: ") + options);
+    check_text(error_of(desk.ask("coverage", 1, R"({"recordings":[1,2]})")), "\"invalid\"",
+               "one recording and several ones");
+    check_text(error_of(desk.ask("coverage", 1, R"({"shared":true})")), "\"invalid\"",
+               "nothing to share");
+    check_text(error_of(desk.ask("coverage", 0, R"({"recordings":[1,9]})")), "\"no-recording\"",
+               "a recording that does not exist");
+    check_text(get(desk.ask("coverage", 0, R"({"recordings":[1,4]})"), {"error"}), "{" + reason,
+               "a recording without the program");
+    for (const uint64_t number : {1, 2, 3})
+        desk.ask("detach", number);
+    check_text(error_of(desk.ask("coverage", 0, R"({"all_recordings":true})")), "\"no-recording\"",
+               "no recording has the program");
 }
 
 void write_trace(const fs::path &path, size_t lines)
@@ -789,6 +895,7 @@ int main(int argc, char **argv)
     test_options();
     test_workspace(root / "workspace");
     test_answers(folder, Place(root / "answers"));
+    test_several(folder, Place(root / "several"));
     test_restoring(folder, Place(root / "restoring"));
     test_management(folder, Place(root / "management"));
     test_changes(Place(root / "changes"));

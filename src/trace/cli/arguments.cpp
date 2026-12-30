@@ -70,6 +70,7 @@ Options for events, export and coverage:
                        and the next one.
   --call-of N          The call from which the return at event N came (events)
   --ranges             Join adjacent instructions (coverage)
+  --first              Print also the first event at each address (coverage)
 The first nine can be repeated. One of several addresses, registers, accesses,
 modules, spaces, processes or types is enough, but each kind of option has to
 apply.
@@ -247,6 +248,7 @@ const Option options[] = {
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.call_of = parse_number(value, option); }},
     {"--ranges", only(Command::coverage), nullptr, &Arguments::ranges},
+    {"--first", only(Command::coverage), nullptr, &Arguments::first},
     {"--cache", caching, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.cache = value; }},
     {"--no-cache", reading, nullptr, &Arguments::no_cache},

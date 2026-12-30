@@ -317,10 +317,15 @@ int run(Arguments arguments)
     case Command::exports:
         return run_export(trace, arguments);
     case Command::coverage:
-        print_table(describe_coverage(store, arguments.filter, arguments.ranges, arguments.from,
-                                      size_t(arguments.limit.value_or(~size_t(0) >> 1)), &progress),
-                    arguments);
+    {
+        CoverageView view;
+        view.ranges = arguments.ranges;
+        view.shows_first = arguments.first;
+        view.from = arguments.from;
+        view.limit = size_t(arguments.limit.value_or(~size_t(0) >> 1));
+        print_table(describe_coverage(store, arguments.filter, view, &progress), arguments);
         return success;
+    }
     case Command::contexts:
         print_table(describe_contexts(store, find_summary(), &progress), arguments);
         return success;

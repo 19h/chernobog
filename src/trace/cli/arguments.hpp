@@ -56,6 +56,8 @@ struct Arguments
     // Print only the number of events.
     bool count = false;
     bool ranges = false;
+    // Print the first event of each address.
+    bool first = false;
     // Directory of the cache, or empty for the default.
     std::string cache;
     bool no_cache = false;

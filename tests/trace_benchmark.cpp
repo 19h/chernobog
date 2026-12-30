@@ -142,6 +142,8 @@ void run(const std::string &name)
                        join_coverage(find_coverage(*fresh, {}));
                    }),
            0);
+    report("coverage with failures, first events",
+           measure(20, [&] { find_coverage(*store, {}, {true, true}); }), 0);
     report("contexts, windows and outcomes", measure(5, [&] { summarize(*store); }), 0);
     report("address spaces and images", measure(5, [&] { History history(*store); }), 0);
     if (!store->history().images().empty())

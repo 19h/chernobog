@@ -206,12 +206,14 @@ void test_filter(const Store &store, const std::vector<Expected> &all, const Fil
                  Random &random, const std::string &name)
 {
     std::vector<uint64_t> expected;
-    std::map<uint64_t, uint64_t> addresses;
+    // Executions and the first event of each address.
+    using Counts = std::map<uint64_t, std::pair<uint64_t, uint64_t>>;
+    Counts addresses;
     for (uint64_t event = 0; event < all.size(); ++event)
         if (matches(filter, all[size_t(event)], event))
         {
             expected.push_back(event);
-            ++addresses[all[size_t(event)].form->address];
+            ++addresses.try_emplace(all[size_t(event)].form->address, 0, event).first->second.first;
         }
     const Query query(store, filter);
     check(query.count() == expected.size(), name + ": number of events");
@@ -235,9 +237,9 @@ void test_filter(const Store &store, const std::vector<Expected> &all, const Fil
                   std::vector<uint64_t>(after - ptrdiff_t(earlier), after),
               name + ": some earlier events");
     }
-    std::map<uint64_t, uint64_t> covered;
-    for (const CoveredAddress &entry : find_coverage(store, filter))
-        covered[entry.address] = entry.executions;
+    Counts covered;
+    for (const CoveredAddress &entry : find_coverage(store, filter, {false, true}))
+        covered[entry.address] = {entry.executions, entry.first};
     check(covered == addresses, name + ": coverage");
 }
 
@@ -434,6 +436,89 @@ void test_coverage()
           "covered ranges");
 }
 
+// Puts random code of several recordings together and compares it with sets of
+// addresses.
+void test_combinations()
+{
+    Random random{7};
+    // Few addresses, so that they meet. One of them does not know its bytes, and
+    // the last two only their mode.
+    std::vector<rxt::Form> forms(24);
+    for (size_t number = 0; number < forms.size(); ++number)
+    {
+        forms[number].address = number / 4;
+        forms[number].mode = number % 4 == 3 ? rxt::unknown_mode : uint8_t(number % 4 / 2);
+        forms[number].bytes.assign(number % 4 ? 1 : 0, uint8_t(number % 4 ? 0x90 : 0));
+    }
+    for (int round = 0; round < 300; ++round)
+    {
+        const std::string name = "combination " + std::to_string(round);
+        const size_t count = 1 + size_t(random.below(4)), wanted = 1 + size_t(random.below(count));
+        const bool is_shared = random.below(2);
+        std::vector<std::vector<CoveredCode>> recordings(count);
+        std::map<uint64_t, CoveredAddress> expected;
+        std::map<uint64_t, size_t> others;
+        for (size_t number = 0; number < count; ++number)
+        {
+            uint64_t last = ~uint64_t(0);
+            for (const rxt::Form &form : forms)
+            {
+                if (random.below(3))
+                    continue;
+                const uint64_t executions = 1 + random.below(9);
+                const CoveredCode code{form.address, &form, executions, random.below(executions),
+                                       random.below(100)};
+                recordings[number].push_back(code);
+                if (number >= wanted)
+                {
+                    ++others[form.address];
+                    continue;
+                }
+                CoveredAddress &address = expected[form.address];
+                address.recordings =
+                    address.executions ? address.recordings + (last != form.address) : 1;
+                last = form.address;
+                address.size = std::max(address.size, uint32_t(form.bytes.size()));
+                address.executions += code.executions;
+                address.failures += code.failures;
+                address.first = std::min(address.first, code.first);
+            }
+        }
+        for (auto address = expected.begin(); address != expected.end();)
+            if (others.count(address->first) || (is_shared && address->second.recordings != wanted))
+                address = expected.erase(address);
+            else
+                ++address;
+        const std::vector<CoveredAddress> found =
+            join_code(combine_code(std::move(recordings), wanted, is_shared));
+        bool is_same = found.size() == expected.size();
+        for (const CoveredAddress &entry : found)
+        {
+            const auto wanted_entry = expected.find(entry.address);
+            is_same = is_same && wanted_entry != expected.end();
+            if (!is_same)
+                break;
+            const CoveredAddress &other = wanted_entry->second;
+            is_same = entry.size == other.size && entry.executions == other.executions &&
+                      entry.failures == other.failures && entry.first == other.first &&
+                      entry.recordings == other.recordings && entry.versions;
+        }
+        check(is_same, name);
+    }
+
+    // What one recording does not know makes no other version.
+    const auto versions = [&](std::vector<size_t> numbers)
+    {
+        std::vector<std::vector<CoveredCode>> recordings;
+        for (const size_t number : numbers)
+            recordings.push_back({{0, &forms[number], 1}});
+        return join_code(combine_code(recordings, recordings.size(), false)).front().versions;
+    };
+    check(versions({1, 1}) == 1 && versions({1, 2}) == 2, "versions with different modes");
+    check(versions({0, 1}) == 1 && versions({0, 0}) == 1, "versions without bytes");
+    check(versions({1, 3}) == 1 && versions({0, 1, 3}) == 1, "versions without a mode");
+}
+
 void test_files(const std::string &folder)
 {
     bool failed = false;
@@ -470,6 +555,7 @@ int main(int argc, char **argv)
     test_files(folder);
     test_parallel_work();
     test_coverage();
+    test_combinations();
     test_limits(folder);
     test_unavailable(folder);
     for (const char *name : {"x86_64.rxt", "aarch64.rxt", "riscv64.rxt", "aarch32.rxt",

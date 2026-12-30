@@ -77,6 +77,12 @@ class Query
     // How often each form was executed, by the position of the lane and the
     // number of the form.
     std::vector<std::vector<uint64_t>> executions(Progress *progress = nullptr) const;
+    // How many of these did not complete, because the instruction faulted or was
+    // undone. Zero can also mean that the recording does not tell.
+    std::vector<std::vector<uint64_t>> failures(Progress *progress = nullptr) const;
+    // The first event of each form, or `no_event`.
+    static constexpr uint64_t no_event = ~uint64_t(0);
+    std::vector<std::vector<uint64_t>> first_events(Progress *progress = nullptr) const;
     // How many of the events ran in each address space, by its position in
     // `History::spaces`. The last number is for those without one.
     std::vector<uint64_t> count_by_space(Progress *progress = nullptr) const;
@@ -162,6 +168,14 @@ class Query
     bool is_wanted(bool write, uint64_t address, uint64_t size) const;
     // Adds what the index knows and returns the segments that must be read.
     std::vector<size_t> count_indexed(std::vector<std::vector<uint64_t>> &executions) const;
+    // The first segment from a chunk of the lane on that has a form and can have
+    // wanted events.
+    std::optional<size_t> find_segment(uint32_t lane, uint32_t form, size_t chunk) const;
+    // Finds the first events of forms in a segment and removes these forms.
+    void find_first(size_t segment, std::vector<uint32_t> &forms,
+                    std::vector<uint64_t> &events) const;
+    // One number for every form of every lane.
+    std::vector<std::vector<uint64_t>> for_forms(uint64_t value) const;
 
     const Store &store_;
     Filter filter_;

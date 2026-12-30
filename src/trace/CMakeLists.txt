@@ -94,6 +94,7 @@ add_library(
     cache.cpp
     calls.cpp
     coverage.cpp
+    coverage_request.cpp
     database.cpp
     effects.cpp
     file.cpp
@@ -104,10 +105,12 @@ add_library(
     kinds.cpp
     mapping.cpp
     options.cpp
+    program_code.cpp
     progress.cpp
     query.cpp
     report.cpp
     report_parts.cpp
+    request_parts.cpp
     requests.cpp
     session.cpp
     sha256.cpp

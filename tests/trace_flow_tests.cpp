@@ -832,7 +832,8 @@ void test_types(const Store &store, const Recorded &recorded,
         }
 
         std::vector<uint64_t> expected;
-        std::map<uint64_t, uint64_t> addresses, covered;
+        // Executions, those that did not complete, and the first event.
+        std::map<uint64_t, std::array<uint64_t, 3>> addresses, covered;
         SettingReader settings(store);
         for (uint64_t event = 0; event < recorded.events.size(); ++event)
         {
@@ -855,7 +856,11 @@ void test_types(const Store &store, const Recorded &recorded,
                   filter.flows.contains(step.flow)))
                 continue;
             expected.push_back(event);
-            ++addresses[step.address];
+            std::array<uint64_t, 3> &counts =
+                addresses.try_emplace(step.address, std::array<uint64_t, 3>{0, 0, event})
+                    .first->second;
+            ++counts[0];
+            counts[1] += !step.is_completed();
         }
         const Query query(store, filter);
         check(query.count() == expected.size(), title + ": number of events");
@@ -870,8 +875,8 @@ void test_types(const Store &store, const Recorded &recorded,
         check(query.previous(event) ==
                   (after == expected.begin() ? std::nullopt : std::optional<uint64_t>(after[-1])),
               title + ": previous event");
-        for (const CoveredAddress &entry : find_coverage(store, filter))
-            covered[entry.address] = entry.executions;
+        for (const CoveredAddress &entry : find_coverage(store, filter, {true, true}))
+            covered[entry.address] = {entry.executions, entry.failures, entry.first};
         check(covered == addresses, title + ": coverage");
     }
 }

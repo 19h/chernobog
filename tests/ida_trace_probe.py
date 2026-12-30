@@ -80,7 +80,7 @@ def database_digest():
 def check_coverage(recording):
     """Compare the coverage with the bytes of the database, without the plugin."""
     base = ida_nalt.get_imagebase()
-    rows = all_rows("coverage", recording, 0, limit=1000)
+    rows = all_rows("coverage", recording, 0, limit=1000, first=True)
     require(rows, "the program did not run")
     codes = {}
     for row in rows:
@@ -94,10 +94,20 @@ def check_coverage(recording):
         {name: count for name, count in counts["code"].items() if count} == codes,
         "the counts of the code",
     )
+    if counts["retired"] is not None:
+        failed = answer(
+            "events", recording, program=True, count=True, type=["faulted", "partial", "rewound"]
+        )["count"]
+        require(counts["retired"] == counts["executions"] - failed, "retired instructions")
+    combined = answer("coverage", 0, recordings=[recording], count=True)
+    require(combined["coverage"] == counts, "one recording as a list")
+    nothing = error_of("coverage", recording, without=[recording])
+    require(nothing == "invalid", "a recording without itself")
     # A few of them with their events.
     for row in rows[:: max(1, len(rows) // 40)]:
         event = answer("events", recording, address=row["address"], limit=1)["rows"][0]
         require(event["database_address"] == row["address"], "the address of an event")
+        require(event["event"] == row["first"], "the first event of %s" % row["address"])
         count = answer("events", recording, address=row["address"], count=True)["count"]
         require(count == row["executions"], "the executions of %s" % row["address"])
         recorded = bytes.fromhex(event["bytes"])

@@ -1,28 +1,10 @@
 #pragma once
+#include "program_code.hpp"
 #include "report.hpp"
 #include "session.hpp"
 
 namespace chernobog::trace
 {
-// What a database has from an address on, with an item of each for every byte.
-struct DatabaseCode
-{
-    std::vector<uint8_t> bytes;
-    // Whether the database has the byte.
-    std::vector<bool> is_known;
-    // Whether the loader changes it, as for `compare_code`.
-    std::vector<bool> is_fixed;
-};
-
-// The database that a session belongs to.
-class DatabaseReader
-{
-  public:
-    virtual ~DatabaseReader() = default;
-    // Is called in the thread that asks.
-    virtual DatabaseCode read(uint64_t address, size_t size) = 0;
-};
-
 // Something that a script or a window wants to know or to change.
 struct Question
 {
