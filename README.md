@@ -454,6 +454,10 @@ chernobog-trace events run.rxt --writes 0x7ff0:0x8000
 chernobog-trace coverage run.rxt --format csv        # executed addresses with counts
 chernobog-trace coverage run.rxt --ranges            # the same, joined to ranges
 chernobog-trace contexts run.rxt                     # guest threads or CPUs
+chernobog-trace spaces run.rxt                       # address spaces and their processes
+chernobog-trace modules run.rxt                      # loaded images
+chernobog-trace events run.rxt --module 2 --address 0x1200
+                                                     # by offset in an image
 chernobog-trace windows run.rxt                      # recording windows
 chernobog-trace export run.rxt -o run.jsonl          # all events (or --format csv)
 ```
@@ -467,6 +471,14 @@ and the exit status. The same input always gives the same output.
 The filters by registers and memory (`--changes`, `--reads`, `--writes`,
 `--accesses`) need a recording that has every such change. For others they fail
 with their own exit status instead of finding nothing.
+
+`modules` has one row for each image and address, so an image that is loaded again
+gets another number, and a forked process has its own copies. With `--module`,
+addresses of instructions count from the first byte of the image, and `coverage`
+adds up what ran at the same offset, wherever the images were. An address space
+belongs to a process, which gets another one when it runs another program. For a
+machine it stands for the translation tables that a CPU used. These do not tell
+which process of the guest ran, so no process is shown.
 
 A recording says which kinds of data it has. Everything else is shown as
 unavailable (`null` in JSON), never as zero: for example, `registers: {}` means

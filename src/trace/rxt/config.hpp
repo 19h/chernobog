@@ -87,7 +87,12 @@ enum class Capability : uint64_t
     // a gap or a window lies between them.
     transitions = 1 << 14,
     // Registers that change outside the recorded instructions are reported.
-    external_registers = 1 << 15
+    external_registers = 1 << 15,
+    // The privilege and the translation tables of every instruction.
+    domains = 1 << 16,
+    // Threads that start or end, and the end of processes. For a machine, the
+    // CPUs that start or stop.
+    lifecycle = 1 << 17
 };
 
 struct Config

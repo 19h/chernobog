@@ -236,7 +236,7 @@ void test_filter(const Store &store, const std::vector<Expected> &all, const Fil
               name + ": some earlier events");
     }
     std::map<uint64_t, uint64_t> covered;
-    for (const CoveredAddress &entry : find_coverage(store, query))
+    for (const CoveredAddress &entry : find_coverage(store, filter))
         covered[entry.address] = entry.executions;
     check(covered == addresses, name + ": coverage");
 }

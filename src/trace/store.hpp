@@ -7,6 +7,8 @@
 
 namespace chernobog::trace
 {
+class History;
+
 // Consecutive instructions of a chunk that ran in one context and window
 // without a gap between them.
 struct Span
@@ -104,6 +106,11 @@ class Store
     uint64_t events() const { return segments_.empty() ? 0 : segments_.back().end(); }
     // The segment of an event, which must exist.
     size_t segment_of(uint64_t event) const;
+    // The event of an instruction of a lane, or nothing when the lane has fewer
+    // instructions.
+    std::optional<uint64_t> event_of(uint32_t lane, uint64_t instruction) const;
+    // Nothing when the lane has no instructions.
+    std::optional<uint64_t> last_event(uint32_t lane) const;
 
     // The chunk of a segment without its path.
     rxt::Chunk chunk(size_t segment) const;
@@ -114,7 +121,12 @@ class Store
     Execution execution(uint64_t event) const;
     Execution execution(size_t segment, const Section &section, uint32_t position) const;
 
-    // Checks every digest and restores every instruction. Progress counts them.
+    // What the system around the instructions did. The first call reads every
+    // chunk, while others wait. It lives as long as the store.
+    const History &history(Progress *progress = nullptr) const;
+
+    // Checks every digest, restores every instruction and reads every event.
+    // Progress counts the instructions.
     void verify(Progress *progress = nullptr) const;
 
   private:
@@ -138,5 +150,7 @@ class Store
     mutable std::unordered_map<size_t, Entry> cache_;
     mutable std::list<size_t> uses_;
     mutable size_t cached_bytes_ = 0;
+    mutable std::mutex history_mutex_;
+    mutable std::shared_ptr<const History> history_;
 };
 } // namespace chernobog::trace

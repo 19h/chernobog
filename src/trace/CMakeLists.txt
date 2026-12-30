@@ -95,6 +95,7 @@ add_library(
     database.cpp
     effects.cpp
     file.cpp
+    history.cpp
     progress.cpp
     query.cpp
     report.cpp
@@ -116,6 +117,7 @@ add_library(
     rxt/replay.cpp
     rxt/rule.cpp
     rxt/shadow.cpp
+    rxt/system.cpp
     rxt/transcript.cpp
     rxt/writer.cpp
     $<TARGET_OBJECTS:chernobog_trace_sqlite>
@@ -149,6 +151,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_query_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_query
              COMMAND chernobog_trace_query_tests "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_history_tests "${_trace_root}/tests/trace_history_tests.cpp")
+    target_link_libraries(chernobog_trace_history_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_history
+             COMMAND chernobog_trace_history_tests "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_import_tests "${_trace_root}/tests/trace_import_tests.cpp")
     target_link_libraries(chernobog_trace_import_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_import

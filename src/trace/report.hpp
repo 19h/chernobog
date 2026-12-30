@@ -32,22 +32,29 @@ Value describe_recording(const OpenTrace &trace);
 Value describe_statistics(const Store &store, const Summary &summary, Progress *progress = nullptr);
 // Events from number `from` on.
 Table describe_events(const Store &store, const Filter &filter, uint64_t from, size_t limit,
-                      const Progress *progress = nullptr);
+                      Progress *progress = nullptr);
 // The last events before number `before`, in ascending order. The result goes on
 // before `next`.
 Table describe_events_before(const Store &store, const Filter &filter, uint64_t before,
-                             size_t limit, const Progress *progress = nullptr);
+                             size_t limit, Progress *progress = nullptr);
 // The columns of both, and all events from number `from` on, one after the
 // other.
 const std::vector<std::string> &event_columns();
 void visit_events(const Store &store, const Filter &filter, uint64_t from,
                   const std::function<void(const Value &)> &visit, Progress *progress = nullptr);
-// Executed addresses, or ranges of them, from address `from` on.
+// Executed addresses, or ranges of them, from address `from` on. With images in
+// the filter, all addresses are offsets from the first byte of the image.
 Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
                         size_t limit, Progress *progress = nullptr);
 // Guest threads or CPUs, and recording windows.
-Table describe_contexts(const Store &store, const Summary &summary);
+Table describe_contexts(const Store &store, const Summary &summary, Progress *progress = nullptr);
 Table describe_windows(const Summary &summary);
+// Address spaces: programs that processes ran, or translation tables of a
+// machine. "program" is the number of a module.
+Table describe_spaces(const Store &store, Progress *progress = nullptr);
+// Loaded images. Throws UnavailableError when the recording has none and does
+// not tell that there were none.
+Table describe_modules(const Store &store, Progress *progress = nullptr);
 // What is in a cache, and what was put into it.
 Table describe_cache(const std::vector<Cache::Entry> &entries);
 Value describe_added(const Cache::Added &added);

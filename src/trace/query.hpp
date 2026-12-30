@@ -1,6 +1,5 @@
 #pragma once
-#include "progress.hpp"
-#include "store.hpp"
+#include "history.hpp"
 #include <stdexcept>
 
 namespace chernobog::trace
@@ -36,6 +35,13 @@ struct Filter
     std::vector<size_t> registers;
     // The instruction must access one of them, unless there are none.
     std::vector<AccessRange> accesses;
+    // Positions in `History::images`. The instruction must be in one of them
+    // while it is loaded, unless there are none. `addresses` then count from
+    // the first byte of the image.
+    std::vector<uint32_t> images;
+    // Positions in `History::spaces`. The instruction must run in one of them,
+    // unless there are none.
+    std::vector<uint32_t> spaces;
     // Position in `rxt::Recording::lanes`.
     std::optional<uint32_t> lane;
     std::optional<uint64_t> context, window;
@@ -48,8 +54,9 @@ struct Filter
 class Query
 {
   public:
-    // Throws UnavailableError.
-    Query(const Store &store, Filter filter);
+    // Throws UnavailableError. The progress is used when images or address
+    // spaces are wanted and nobody has asked for the history yet.
+    Query(const Store &store, Filter filter, Progress *progress = nullptr);
 
     // The first event from `event` on.
     std::optional<uint64_t> next(uint64_t event, const Progress *progress = nullptr) const;
@@ -67,11 +74,20 @@ class Query
     std::vector<std::vector<uint64_t>> executions(Progress *progress = nullptr) const;
 
   private:
+    // An image that is wanted, with ascending numbers of the forms in it.
+    struct ImagePart
+    {
+        // Position in `History::images`.
+        uint32_t image;
+        std::vector<uint32_t> forms;
+    };
     // What a lane has to offer.
     struct Selection
     {
         // Ascending numbers of the wanted forms. Not used when all are wanted.
         std::vector<uint32_t> forms;
+        // The wanted images of the lane.
+        std::vector<ImagePart> parts;
         // The chunks of each group that can contain wanted events.
         std::vector<rxt::ChunkSet> chunks;
     };
@@ -96,15 +112,33 @@ class Query
     };
 
     void check_available() const;
-    // Whether forms are chosen by address or register.
-    bool chooses_forms() const { return !filter_.addresses.empty() || !filter_.registers.empty(); }
+    // Whether forms are chosen by address, image or register.
+    bool chooses_forms() const
+    {
+        return !filter_.addresses.empty() || !filter_.images.empty() || !filter_.registers.empty();
+    }
     Selection select(uint32_t lane) const;
     std::vector<uint32_t> select_forms(const Store::LaneData &data) const;
+    std::vector<ImagePart> select_images(uint32_t lane) const;
+    // Leaves only those that change a wanted register.
+    void keep_changing(const Store::LaneData &data, std::vector<uint32_t> &forms) const;
     rxt::ChunkSet select_by_access(const rxt::Index &group) const;
-    bool may_match(const Store::Segment &segment) const;
-    // The instructions of a chunk that fit by event, context and window.
-    std::vector<Run> runs(const Store::Segment &segment, const Section &section) const;
-    Choice choose(const Store::Segment &segment, const Section &section) const;
+    bool is_wanted_space(const std::optional<uint32_t> &space) const;
+    // Whether all instructions of a segment find an image at its addresses, or
+    // none of them. Nothing when it depends on the instruction.
+    std::optional<bool> is_present(uint32_t image, size_t segment) const;
+    bool may_match(size_t segment) const;
+    // Whether all instructions of a segment with a wanted form are wanted, as
+    // far as images and address spaces decide it.
+    bool is_uniform(size_t segment) const;
+    // The instructions of a chunk that fit by event, context, window and
+    // address space.
+    std::vector<Run> runs(size_t segment, const Section &section) const;
+    Choice choose(size_t segment, const Section &section) const;
+    // A flag for each local form that is one of `wanted`, which ascend.
+    static std::vector<uint8_t> flag_forms(const rxt::Chunk &chunk,
+                                           const std::vector<uint32_t> &wanted);
+    std::vector<uint8_t> find_in_images(size_t segment, const Section &section) const;
     std::vector<uint8_t> find_accesses(const Store::Segment &segment, const Section &section,
                                        const std::vector<uint8_t> &forms) const;
     bool is_wanted(bool write, uint64_t address, uint64_t size) const;
@@ -113,6 +147,8 @@ class Query
 
     const Store &store_;
     Filter filter_;
+    // Only when the filter needs it.
+    const History *history_ = nullptr;
     std::vector<Selection> lanes_;
 };
 } // namespace chernobog::trace

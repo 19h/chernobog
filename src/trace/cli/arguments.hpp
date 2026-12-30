@@ -21,6 +21,8 @@ enum class Command : uint8_t
     exports,
     coverage,
     contexts,
+    spaces,
+    modules,
     windows,
     import,
     index,

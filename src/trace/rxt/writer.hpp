@@ -51,6 +51,12 @@ class LaneWriter
     void gap(std::optional<uint64_t> instructions);
     // Registers may have changed, so that none is known any more.
     void forget_registers();
+    // Something that `decode_system_event` reads, with a code from
+    // `EventCode::first_optional` on.
+    void system_event(uint16_t code, Output payload)
+    {
+        add_event(EventCode(code), std::move(payload));
+    }
 
     // These describe the next instruction in the order of its effects. An
     // access whose contents are known has at most eight bytes. No access wraps

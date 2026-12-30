@@ -1,7 +1,9 @@
 #include "report.hpp"
 #include "coverage.hpp"
 #include "effects.hpp"
+#include "history.hpp"
 #include <algorithm>
+#include <map>
 
 namespace chernobog::trace
 {
@@ -31,6 +33,8 @@ constexpr CapabilityName capability_names[] = {
     {Capability::outcomes, "outcomes"},
     {Capability::transitions, "transitions"},
     {Capability::external_registers, "external-registers"},
+    {Capability::domains, "domains"},
+    {Capability::lifecycle, "lifecycle"},
 };
 
 const char *name_of(rxt::Isa isa)
@@ -59,6 +63,25 @@ const char *name_of(rxt::Outcome outcome)
 {
     constexpr const char *names[] = {"faulted", "partial", "emulated", "rewound"};
     return names[uint8_t(outcome) - 1];
+}
+
+Value describe_format(rxt::ImageFormat format)
+{
+    constexpr const char *names[] = {nullptr, "elf", "mach-o", "pe", "dyld-cache"};
+    const char *name = names[uint8_t(format)];
+    return name ? Value::text(name) : Value();
+}
+
+template <typename Number> Value describe_number(const std::optional<Number> &number)
+{
+    return number ? Value::number(*number) : Value();
+}
+
+// Adds how a thread or a process ended.
+void set_ending(Value &row, const std::optional<rxt::Ending> &ending)
+{
+    row.set("end", ending ? Value::text(ending->is_killed ? "killed" : "exited") : Value());
+    row.set("status", ending ? Value::number(ending->status) : Value());
 }
 
 Value describe_mode(rxt::Isa isa, uint8_t mode)
@@ -158,17 +181,48 @@ Value describe_lane(const Store &store, uint32_t number)
     return row;
 }
 
-Value describe_event(const Store &store, EffectReader &effects, uint64_t event)
+// The process of an address space, when it belongs to one.
+Value describe_process(const History &history, const std::optional<uint32_t> &space)
 {
+    const AddressSpace::OfProcess *owner = space ? history.spaces()[*space].process() : nullptr;
+    return owner ? Value::number(owner->process) : Value();
+}
+
+// What the rows of events need besides the store.
+struct EventReader
+{
+    const Store &store;
+    const History &history;
+    EffectReader effects;
+    SettingReader settings;
+
+    EventReader(const Store &source, Progress *progress)
+        : store(source), history(source.history(progress)), effects(source), settings(source)
+    {
+    }
+};
+
+Value describe_event(EventReader &reader, uint64_t event)
+{
+    const Store &store = reader.store;
     const rxt::Config &config = store.recording().config();
     const Execution execution = store.execution(event);
     const rxt::Form &form = *execution.form;
+    const Setting setting = reader.settings.setting(event);
+    const std::optional<uint32_t> image = reader.settings.image(execution, setting);
     Value row = Value::object();
     row.set("event", Value::number(event));
     row.set("lane", Value::number(execution.lane));
+    row.set("process", describe_process(reader.history, setting.space));
+    row.set("space", describe_number(setting.space));
     row.set("context", describe_context(execution.context));
     row.set("window", Value::number(execution.window));
+    row.set("privilege", describe_number(setting.privilege));
     row.set("address", Value::address(form.address));
+    row.set("module", describe_number(image));
+    row.set("offset",
+            image ? Value::address(form.address - reader.history.images()[*image].module.base)
+                  : Value());
     row.set("mode", describe_mode(config.architecture.isa, form.mode));
     row.set("bytes",
             form.bytes.empty() ? Value() : Value::bytes({form.bytes.data(), form.bytes.size()}));
@@ -187,7 +241,7 @@ Value describe_event(const Store &store, EffectReader &effects, uint64_t event)
     const bool has_accesses = config.has(Capability::reads) || config.has(Capability::writes);
     Effects known;
     if (has_registers || has_accesses)
-        known = effects.read(event);
+        known = reader.effects.read(event);
     Value registers, accesses;
     if (has_registers)
     {
@@ -210,16 +264,16 @@ Value describe_event(const Store &store, EffectReader &effects, uint64_t event)
 }
 
 Table describe_list(const Store &store, const std::vector<uint64_t> &events, Value next,
-                    const Progress *progress)
+                    Progress *progress)
 {
     Table table;
     table.columns = event_columns();
     table.next = std::move(next);
-    EffectReader effects(store);
+    EventReader reader(store, progress);
     for (const uint64_t event : events)
     {
         Progress::check(progress);
-        table.rows.push_back(describe_event(store, effects, event));
+        table.rows.push_back(describe_event(reader, event));
     }
     return table;
 }
@@ -373,8 +427,7 @@ Value describe_statistics(const Store &store, const Summary &summary, Progress *
 {
     const rxt::Recording &recording = store.recording();
     const rxt::Config &config = recording.config();
-    const std::vector<CoveredAddress> addresses =
-        find_coverage(store, Query(store, Filter()), progress);
+    const std::vector<CoveredAddress> addresses = find_coverage(store, Filter(), progress);
     uint64_t versions = 0, bytes = 0;
     for (const CoveredAddress &entry : addresses)
         versions += entry.versions;
@@ -417,16 +470,16 @@ Value describe_statistics(const Store &store, const Summary &summary, Progress *
 
 const std::vector<std::string> &event_columns()
 {
-    static const std::vector<std::string> columns = {"event",     "lane",      "context", "window",
-                                                     "address",   "mode",      "bytes",   "outcome",
-                                                     "after_gap", "registers", "accesses"};
+    static const std::vector<std::string> columns = {
+        "event",  "lane",   "process", "space", "context", "window",    "privilege", "address",
+        "module", "offset", "mode",    "bytes", "outcome", "after_gap", "registers", "accesses"};
     return columns;
 }
 
 Table describe_events(const Store &store, const Filter &filter, uint64_t from, size_t limit,
-                      const Progress *progress)
+                      Progress *progress)
 {
-    std::vector<uint64_t> events = Query(store, filter).list(from, limit + 1, progress);
+    std::vector<uint64_t> events = Query(store, filter, progress).list(from, limit + 1, progress);
     Value next;
     if (events.size() > limit)
     {
@@ -437,9 +490,10 @@ Table describe_events(const Store &store, const Filter &filter, uint64_t from, s
 }
 
 Table describe_events_before(const Store &store, const Filter &filter, uint64_t before,
-                             size_t limit, const Progress *progress)
+                             size_t limit, Progress *progress)
 {
-    std::vector<uint64_t> events = Query(store, filter).list_before(before, limit + 1, progress);
+    std::vector<uint64_t> events =
+        Query(store, filter, progress).list_before(before, limit + 1, progress);
     Value next;
     if (events.size() > limit)
     {
@@ -454,17 +508,17 @@ void visit_events(const Store &store, const Filter &filter, uint64_t from,
                   const std::function<void(const Value &)> &visit, Progress *progress)
 {
     constexpr size_t batch = 4096;
-    const Query query(store, filter);
+    const Query query(store, filter, progress);
+    EventReader reader(store, progress);
     from = std::max(from, filter.begin);
     const uint64_t end = std::min(filter.end, store.events());
     if (progress)
         progress->start(end > from ? end - from : 0);
-    EffectReader effects(store);
     while (from < end)
     {
         const std::vector<uint64_t> events = query.list(from, batch, progress);
         for (const uint64_t event : events)
-            visit(describe_event(store, effects, event));
+            visit(describe_event(reader, event));
         const uint64_t next = events.size() == batch ? events.back() + 1 : end;
         Progress::step(progress, next - from);
         from = next;
@@ -474,31 +528,35 @@ void visit_events(const Store &store, const Filter &filter, uint64_t from,
 Table describe_coverage(const Store &store, const Filter &filter, bool ranges, uint64_t from,
                         size_t limit, Progress *progress)
 {
-    const std::vector<CoveredAddress> addresses =
-        find_coverage(store, Query(store, filter), progress);
+    const std::vector<CoveredAddress> addresses = find_coverage(store, filter, progress);
     const bool sized = store.recording().config().has(Capability::instruction_bytes);
+    // A name tells from where the numbers count.
+    const bool relative = !filter.images.empty();
     Table table;
     if (ranges)
     {
-        table.columns = {"begin", "end", "instructions", "executions"};
+        const std::string begin = relative ? "begin_offset" : "begin";
+        const std::string end = relative ? "end_offset" : "end";
+        table.columns = {begin, end, "instructions", "executions"};
         put_rows(table, join_coverage(addresses), &CoveredRange::begin, from, limit,
                  [&](const CoveredRange &range)
                  {
                      Value row = Value::object();
-                     row.set("begin", Value::address(range.begin));
-                     row.set("end", Value::address(range.end));
+                     row.set(begin, Value::address(range.begin));
+                     row.set(end, Value::address(range.end));
                      row.set("instructions", Value::number(range.instructions));
                      row.set("executions", Value::number(range.executions));
                      return row;
                  });
         return table;
     }
-    table.columns = {"address", "size", "executions", "versions"};
+    const std::string address = relative ? "offset" : "address";
+    table.columns = {address, "size", "executions", "versions"};
     put_rows(table, addresses, &CoveredAddress::address, from, limit,
              [&](const CoveredAddress &entry)
              {
                  Value row = Value::object();
-                 row.set("address", Value::address(entry.address));
+                 row.set(address, Value::address(entry.address));
                  row.set("size", sized && entry.size ? Value::number(entry.size) : Value());
                  row.set("executions", Value::number(entry.executions));
                  row.set("versions", Value::number(entry.versions));
@@ -507,19 +565,118 @@ Table describe_coverage(const Store &store, const Filter &filter, bool ranges, u
     return table;
 }
 
-Table describe_contexts(const Store &store, const Summary &summary)
+Table describe_contexts(const Store &store, const Summary &summary, Progress *progress)
 {
+    const History &history = store.history(progress);
+    std::map<std::pair<uint32_t, uint64_t>, rxt::Ending> endings;
+    for (const ThreadEnd &thread : history.thread_ends())
+        endings[{thread.lane, thread.context}] = thread.ending;
+    SettingReader settings(store);
     Table table;
-    table.columns = {"lane", "name", "context", "instructions", "first", "last"};
+    table.columns = {"lane",  "name", "process", "context", "instructions",
+                     "first", "last", "end",     "status"};
     for (const ContextSummary &context : summary.contexts)
     {
+        Progress::check(progress);
+        const auto only = history.only_space(store.segment_of(context.first));
+        const auto ending = endings.find({context.lane, context.context});
         Value row = Value::object();
         row.set("lane", Value::number(context.lane));
         row.set("name", Value::text(store.recording().lanes()[context.lane].name));
+        row.set("process",
+                describe_process(history, only ? *only : settings.setting(context.first).space));
         row.set("context", describe_context(context.context));
         row.set("instructions", Value::number(context.instructions));
         row.set("first", Value::number(context.first));
         row.set("last", Value::number(context.last));
+        set_ending(row, ending == endings.end() ? std::nullopt
+                                                : std::optional<rxt::Ending>(ending->second));
+        table.rows.push_back(std::move(row));
+    }
+    return table;
+}
+
+Table describe_spaces(const Store &store, Progress *progress)
+{
+    const History &history = store.history(progress);
+    // The last program that was loaded, if there are several.
+    std::map<uint32_t, uint32_t> programs;
+    for (size_t image = 0; image < history.images().size(); ++image)
+        if (history.images()[image].module.is_program && history.images()[image].space)
+            programs[*history.images()[image].space] = uint32_t(image);
+    Table table;
+    table.columns = {"space",        "lane",  "process", "program", "path",
+                     "translation",  "root",  "upper",   "tag",     "copy",
+                     "instructions", "first", "last",    "end",     "status"};
+    for (size_t number = 0; number < history.spaces().size(); ++number)
+    {
+        const AddressSpace &space = history.spaces()[number];
+        const AddressSpace::OfProcess *owner = space.process();
+        const rxt::TranslationEvent *translation = space.translation();
+        const auto program = programs.find(uint32_t(number));
+        const bool has_program = program != programs.end();
+        const std::optional<rxt::Tables> tables = translation ? translation->tables : std::nullopt;
+        Value row = Value::object();
+        row.set("space", Value::number(number));
+        row.set("lane", owner ? Value::number(owner->lane) : Value());
+        row.set("process", owner ? Value::number(owner->process) : Value());
+        row.set("program", has_program ? Value::number(program->second) : Value());
+        row.set("path",
+                has_program ? Value::text(history.images()[program->second].module.path) : Value());
+        row.set("translation", translation ? Value::boolean(tables.has_value()) : Value());
+        row.set("root", tables ? Value::address(tables->root) : Value());
+        row.set("upper", tables ? Value::address(tables->upper) : Value());
+        row.set("tag", tables ? Value::number(tables->tag) : Value());
+        row.set("copy", owner ? Value::boolean(owner->is_copy) : Value());
+        row.set("instructions", Value::number(space.instructions));
+        row.set("first", space.instructions ? Value::number(space.first) : Value());
+        row.set("last", space.instructions ? Value::number(space.last) : Value());
+        set_ending(row, owner ? owner->ending : std::nullopt);
+        table.rows.push_back(std::move(row));
+    }
+    return table;
+}
+
+Table describe_modules(const Store &store, Progress *progress)
+{
+    const History &history = store.history(progress);
+    if (!store.recording().config().has(Capability::modules) && history.images().empty())
+        throw UnavailableError("the recording does not tell which modules were loaded");
+    Table table;
+    table.columns = {"module", "lane",      "space",   "process", "base",
+                     "size",   "preferred", "program", "format",  "identity",
+                     "digest", "path",      "copy",    "first",   "last"};
+    for (size_t number = 0; number < history.images().size(); ++number)
+    {
+        const LoadedImage &image = history.images()[number];
+        const rxt::Module &module = image.module;
+        // The first and last event while it was loaded.
+        std::optional<uint64_t> first, last;
+        if (!image.end || *image.end > image.begin)
+            first = store.event_of(image.lane, image.begin);
+        if (first)
+            last = image.end ? store.event_of(image.lane, *image.end - 1)
+                             : store.last_event(image.lane);
+        Value row = Value::object();
+        row.set("module", Value::number(number));
+        row.set("lane", Value::number(image.lane));
+        row.set("space", describe_number(image.space));
+        row.set("process", describe_process(history, image.space));
+        row.set("base", Value::address(module.base));
+        row.set("size", Value::address(module.size));
+        row.set("preferred", Value::address(module.preferred));
+        row.set("program", Value::boolean(module.is_program));
+        row.set("format", describe_format(module.format));
+        row.set("identity", module.identity.empty()
+                                ? Value()
+                                : Value::bytes({module.identity.data(), module.identity.size()}));
+        row.set("digest", module.digest
+                              ? Value::bytes({module.digest->data(), module.digest->size()})
+                              : Value());
+        row.set("path", Value::text(module.path));
+        row.set("copy", Value::boolean(image.is_copy));
+        row.set("first", describe_number(first));
+        row.set("last", describe_number(last));
         table.rows.push_back(std::move(row));
     }
     return table;

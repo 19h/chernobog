@@ -6,6 +6,8 @@ namespace chernobog::trace
 // Code that was executed at an address.
 struct CoveredAddress
 {
+    // Counted from the first byte of the image when only some images were
+    // wanted.
     uint64_t address = 0;
     // Bytes of the longest instruction, or zero when the recording has none.
     uint32_t size = 0;
@@ -26,8 +28,9 @@ struct CoveredRange
     uint64_t executions = 0;
 };
 
-// The executed addresses in ascending order.
-std::vector<CoveredAddress> find_coverage(const Store &store, const Query &query,
+// The executed addresses in ascending order. Code of wanted images that has the
+// same place in them is counted together, wherever they were loaded.
+std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filter,
                                           Progress *progress = nullptr);
 // Joins addresses to ranges. Where the sizes of instructions are not known, a
 // range covers only the address itself.

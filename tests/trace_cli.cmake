@@ -57,9 +57,9 @@ expect(
     "${WORK}/user.txt")
 expect(
     0
-    "event,lane,context,window,address,mode,bytes,outcome,after_gap,registers,accesses
-0,0,,0,0x1000,64,90,,,,
-2,0,,0,0x1000,64,90,,,,
+    "event,lane,process,space,context,window,privilege,address,module,offset,mode,bytes,outcome,after_gap,registers,accesses
+0,0,,,,0,,0x1000,,,64,90,,,,
+2,0,,,,0,,0x1000,,,64,90,,,,
 "
     events
     "${WORK}/user.txt"
@@ -69,7 +69,8 @@ expect(
 string(
     CONCAT
         first
-        "{\"event\":0,\"lane\":0,\"context\":null,\"window\":0,\"address\":\"0x1000\",\"mode\":null,"
+        "{\"event\":0,\"lane\":0,\"process\":null,\"space\":null,\"context\":null,\"window\":0,"
+        "\"privilege\":null,\"address\":\"0x1000\",\"module\":null,\"offset\":null,\"mode\":null,"
         "\"bytes\":\"50\",\"outcome\":null,\"after_gap\":null,\"registers\":{\"rsp\":\"0xfff8\"},"
         "\"accesses\":null}")
 expect(0 "{\"schema\":1,\"rows\":[${first}],\"next\":1}\n" events "${WORK}/machine.txt" --limit 1
@@ -80,8 +81,7 @@ expect(0 "~there is more. continue with --from 2\n$" events "${WORK}/user.txt" -
 expect(0 "2\n" events "${WORK}/user.txt" --count --events 1:3)
 expect(0 "{\"schema\":1,\"count\":3}\n" events "${WORK}/user.txt" --count --address 0x1000:0x1001
        --address 4097:8193 --format json --from 1)
-expect(0 "event  lane  context  window  address  mode  bytes  outcome  after_gap  registers  accesses\n"
-       events "${WORK}/user.txt" --address 0x3000)
+expect(0 "~^event  lane  process  space  [^\n]*  accesses\nchernobog-trace: " events "${WORK}/user.txt" --address 0x3000)
 
 # Coverage and contexts
 expect(
@@ -109,6 +109,83 @@ expect(0 "~\"address\":\"0x1001\".*\"next\":\"0x2000\"" coverage "${WORK}/user.t
 expect(0 "lane  name            instructions  first  last\n0     unknown thread  4             0      3\n"
        contexts "${WORK}/user.txt")
 expect(0 "window,lane,instructions,first,last\n0,0,4,0,3\n" windows "${WORK}/user.txt" --format csv)
+
+# Processes, address spaces and images
+set(programs "${FIXTURES}/programs.rxt")
+set(machine "${FIXTURES}/machine.rxt")
+expect(
+    0
+    "space,lane,process,program,path,translation,root,upper,tag,copy,instructions,first,last,end,status
+0,0,100,0,/usr/bin/first,,,,,no,20,0,22,,
+1,0,100,3,/usr/bin/second,,,,,no,2,23,24,exited,3
+2,1,102,4,/usr/bin/first,,,,,yes,3,13,15,killed,4
+"
+    spaces
+    "${programs}"
+    --format
+    csv)
+expect(
+    0
+    "space  translation  root        upper       tag  instructions  first  last
+0      no           -           -           -    3             0      14
+1      yes          0x42000000  0x41000000  0    1             1      1
+2      yes          0x43000000  0x41000000  1    4             3      6
+3      yes          0x44000000  0x41000000  2    7             7      13
+"
+    spaces
+    "${machine}")
+expect(0 "space,lane,process,program,path,translation,root,upper,tag,copy,instructions,first,last,end,status\n"
+       spaces "${FIXTURES}/contexts.rxt" --format csv)
+execute_process(COMMAND ${TOOL} modules "${programs}" --format csv OUTPUT_VARIABLE modules)
+# The third one was loaded again at another address.
+if(NOT modules MATCHES "\n1,0,0,100,0x7f0000000000,0x3000,0x10000,no,elf,aabb,,/usr/lib/[^,]*,no,0,4\n2,0,0,100,0x7f0000100000,0x3000,0x10000,no,elf,aabb,,/usr/lib/[^,]*,no,7,22\n3,0,1,100,0x400000,0x2000,0x400000,yes,elf,,(22)+,/usr/bin/second,no,23,24\n4,1,2,102,0x558123400000,.*,yes,13,15\n")
+    message(SEND_ERROR "modules: got\n${modules}")
+endif()
+expect(0 "~\"module\":0,\"lane\":0,\"space\":null,\"process\":null,\"base\":\"0xffff800080000000\".*does not tell which other modules were loaded"
+       modules "${machine}" --format json)
+expect(4 "~does not tell which modules were loaded" modules "${FIXTURES}/contexts.rxt")
+expect(
+    0
+    "lane  name         process  context  instructions  first  last  end     status
+0     process 100  100      0        11            0      10    -       -
+0     process 100  100      100      10            12     24    -       -
+0     process 100  100      101      1             11     11    exited  0
+1     process 102  102      102      3             13     15    -       -
+"
+    contexts
+    "${programs}")
+expect(
+    0
+    "event,lane,process,space,context,window,privilege,address,module,offset,mode,bytes,outcome,after_gap,registers,accesses
+2,0,100,0,0,0,,0x7f0000000500,1,0x500,64,90,retired,no,,
+7,0,100,0,0,0,,0x7f0000100500,2,0x500,64,90,retired,no,,
+14,1,102,2,102,0,,0x7f0000100500,5,0x500,64,90,retired,no,,
+"
+    events
+    "${programs}"
+    --module
+    1
+    --module
+    2
+    --module
+    5
+    --address
+    0x500
+    --format
+    csv)
+expect(0 "offset,size,executions,versions\n0x500,1,3,1\n0x501,1,2,1\n" coverage "${programs}" --module 1
+       --module 2 --module 5 --format csv)
+expect(0 "begin_offset  end_offset  instructions  executions\n0x1000        0x1003      2             2\n"
+       coverage "${programs}" --module 3 --ranges)
+expect(0 "4\n" events "${machine}" --space 2 --count)
+expect(0 "1\n" events "${machine}" --space 2 --space 3 --module 0 --address 0x2480 --count)
+expect(0 "~\"space\":0,\"context\":1,\"window\":0,\"privilege\":1,\"address\":\"0x40200000\",\"module\":null,\"offset\":null"
+       events "${machine}" --from 2 --limit 1 --format json)
+expect(2 "~--module: there is no such module" events "${programs}" --module 6)
+expect(2 "~--space: there is no such address space" events "${programs}" --space 3)
+expect(2 "~--module: there is no such module" events "${WORK}/user.txt" --module 0)
+expect(2 "~--module: there is no such number" events "${programs}" --module 4294967296)
+expect(2 "~--module does not fit spaces" spaces "${programs}" --module 0)
 
 # Paging backwards
 expect(0 "~^[^\n]*\n1 .*\n2 .*there is more. continue with --before 1\n$" events "${WORK}/user.txt"

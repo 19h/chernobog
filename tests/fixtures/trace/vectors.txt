@@ -1997,3 +1997,121 @@ flip partial.rxt 4 65 1 error
 flip partial.rxt 2 65 4 error
 flip partial.rxt 5 69 1 2d6e3a2cb03a2937
 flip partial.rxt 4 66 238 error
+whole programs.rxt c09bbe5d63e815f6fa34dbe590b7ee40aec625887aacc463aa1044d74da90a80
+cut programs.rxt 2738 6d06576c12864158
+cut programs.rxt 1418 9460915e1f48c633
+cut programs.rxt 2394 0b3256f25c038caf
+cut programs.rxt 733 e3d27344e159bfac
+cut programs.rxt 2701 6d06576c12864158
+cut programs.rxt 1709 1c4944d796babadb
+cut programs.rxt 1937 3e5989c7113cc629
+cut programs.rxt 1584 1c4944d796babadb
+flip programs.rxt 13 31 8 c09bbe5d63e815f6
+flip programs.rxt 11 128 185 error
+flip programs.rxt 11 187 228 error
+flip programs.rxt 3 283 226 error
+flip programs.rxt 12 72 16 error
+flip programs.rxt 12 78 8 error
+flip programs.rxt 1 79 16 c65c6837f6be520b
+flip programs.rxt 0 184 1 516afbdb1416e4fd
+flip programs.rxt 5 85 16 error
+flip programs.rxt 6 81 32 error
+flip programs.rxt 13 214 152 2e2ccdb1c163c618
+flip programs.rxt 8 28 216 error
+flip programs.rxt 6 165 1 error
+flip programs.rxt 11 82 128 error
+flip programs.rxt 10 399 4 error
+flip programs.rxt 12 82 39 error
+flip programs.rxt 7 99 2 error
+flip programs.rxt 13 118 2 7da54ec3a2d814d9
+flip programs.rxt 1 75 139 error
+flip programs.rxt 10 442 32 error
+flip programs.rxt 13 73 64 7da54ec3a2d814d9
+flip programs.rxt 3 425 64 error
+flip programs.rxt 10 117 64 error
+flip programs.rxt 11 155 8 240f2b9fdbca31c1
+flip programs.rxt 2 133 8 85262e2279df8621
+flip programs.rxt 0 141 32 f9dd95e6a256608f
+flip programs.rxt 4 97 8 b5b0ce509f62bae9
+flip programs.rxt 9 139 36 75c76bc2b1b81973
+flip programs.rxt 12 85 13 error
+flip programs.rxt 4 77 131 b67b1eccd38a1538
+flip programs.rxt 13 93 2 7da54ec3a2d814d9
+flip programs.rxt 0 97 16 error
+flip programs.rxt 8 98 4 315a8d5ab734b602
+flip programs.rxt 9 139 158 error
+flip programs.rxt 10 445 193 error
+flip programs.rxt 7 101 2 error
+flip programs.rxt 2 161 16 error
+flip programs.rxt 3 147 1 error
+flip programs.rxt 1 68 16 error
+flip programs.rxt 4 101 176 error
+flip programs.rxt 13 157 32 7da54ec3a2d814d9
+flip programs.rxt 0 212 8 error
+flip programs.rxt 7 78 4 error
+flip programs.rxt 6 130 60 error
+flip programs.rxt 2 171 202 error
+flip programs.rxt 4 101 2 91f6fda49d1a35e2
+flip programs.rxt 9 79 8 error
+flip programs.rxt 3 179 1 error
+flip programs.rxt 8 72 1 error
+flip programs.rxt 8 86 16 error
+whole machine.rxt b36dd0c4a3d4a0a0ee5656d4af69d939218bf7316174b9dbecf19dae1a9865c2
+cut machine.rxt 1310 e43932d2633fda07
+cut machine.rxt 112 error
+cut machine.rxt 903 804864d8a7f5bd39
+cut machine.rxt 1130 1d4cefd8b2cf4983
+cut machine.rxt 508 6b9cb7c9c1d4c77e
+cut machine.rxt 347 2a66b24240de4eb2
+cut machine.rxt 397 6b9cb7c9c1d4c77e
+cut machine.rxt 431 6b9cb7c9c1d4c77e
+flip machine.rxt 6 73 128 e43932d2633fda07
+flip machine.rxt 4 129 185 error
+flip machine.rxt 5 64 134 error
+flip machine.rxt 0 184 36 fbbf7c45a9bcf6d2
+flip machine.rxt 5 68 8 error
+flip machine.rxt 0 160 8 12639c8e94d1a446
+flip machine.rxt 0 250 4 error
+flip machine.rxt 6 64 64 e43932d2633fda07
+flip machine.rxt 2 115 164 error
+flip machine.rxt 1 76 214 error
+flip machine.rxt 6 100 176 e43932d2633fda07
+flip machine.rxt 6 153 8 3c95cf15ade8b881
+flip machine.rxt 0 160 64 3fdcf4e0276fffc3
+flip machine.rxt 1 7 4 error
+flip machine.rxt 4 92 222 error
+flip machine.rxt 3 328 32 7a841b056ec25461
+flip machine.rxt 2 77 29 error
+flip machine.rxt 0 88 52 6de6be1b361491f5
+flip machine.rxt 0 184 8 99d8645df7f250ab
+flip machine.rxt 3 7 128 error
+flip machine.rxt 6 104 36 e43932d2633fda07
+flip machine.rxt 5 66 249 error
+flip machine.rxt 4 135 222 error
+flip machine.rxt 6 24 55 b36dd0c4a3d4a0a0
+flip machine.rxt 1 82 2 50ccd9eeec8d8424
+flip machine.rxt 2 228 32 error
+flip machine.rxt 6 117 1 e43932d2633fda07
+flip machine.rxt 4 84 16 error
+flip machine.rxt 2 170 219 error
+flip machine.rxt 0 243 2 error
+flip machine.rxt 6 135 64 error
+flip machine.rxt 2 73 193 error
+flip machine.rxt 6 145 64 e43932d2633fda07
+flip machine.rxt 4 147 128 error
+flip machine.rxt 0 97 118 error
+flip machine.rxt 0 267 32 2eb7683fd2abc494
+flip machine.rxt 3 71 2 error
+flip machine.rxt 0 262 211 error
+flip machine.rxt 0 201 227 error
+flip machine.rxt 1 78 2 ed72d86ad8be24cf
+flip machine.rxt 6 152 16 76ebbc197ec35dd5
+flip machine.rxt 1 70 8 error
+flip machine.rxt 5 70 128 error
+flip machine.rxt 0 124 4 error
+flip machine.rxt 6 149 1 error
+flip machine.rxt 0 108 78 error
+flip machine.rxt 6 171 136 4c12f05375bd43aa
+flip machine.rxt 6 169 174 5fa21ee050221db8
+flip machine.rxt 1 76 177 error
+flip machine.rxt 2 165 17 20ca57fa59db608b

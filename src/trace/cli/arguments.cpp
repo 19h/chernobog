@@ -22,6 +22,9 @@ Commands:
   export [-o OUT]      All of them, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
+  spaces               Address spaces: programs that processes ran, or the
+                       translation tables that the CPUs of a machine used
+  modules              Loaded images, with one row for each time and address
   windows              Recording windows
   import -o OUT.rxt    Convert an older trace into a recording
   index                Put what other commands derive from the file into the
@@ -35,6 +38,10 @@ Options for events, export and coverage:
   --reads A[:B]        Only instructions that read this memory,
   --writes A[:B]       write it,
   --accesses A[:B]     or do one of both
+  --module N           Only instructions in this image; `modules` lists them.
+                       Addresses of instructions are then offsets from its
+                       first byte, also in the results of coverage.
+  --space N            Only this address space; `spaces` lists them
   --lane N             Only this lane; `inspect` lists them
   --context N          Only this guest thread or CPU
   --window N           Only this recording window
@@ -44,8 +51,8 @@ Options for events, export and coverage:
   --limit N            Print at most N rows (events: 100, coverage: all)
   --count              Print only the number of events (events)
   --ranges             Join adjacent instructions (coverage)
-The first five can be repeated. One of several addresses, registers or
-accesses is enough, but each kind of option has to apply.
+The first seven can be repeated. One of several addresses, registers, accesses,
+modules or spaces is enough, but each kind of option has to apply.
 
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
@@ -75,7 +82,7 @@ Exit status:
   1    The file is damaged, or not a recording
   2    The command line is wrong
   3    A file or the cache cannot be read or written
-  4    The recording does not have what a filter needs
+  4    The recording does not have what the command or a filter needs
   130  Interrupted
 )";
 
@@ -129,9 +136,9 @@ AddressRange parse_address(const std::string &text, const std::string &option)
     return {range.first, range.second - 1};
 }
 
-constexpr const char *command_names[] = {"inspect", "stats",    "verify",   "events",
-                                         "export",  "coverage", "contexts", "windows",
-                                         "import",  "index",    "cache"};
+constexpr const char *command_names[] = {"inspect",  "stats",    "verify", "events",  "export",
+                                         "coverage", "contexts", "spaces", "modules", "windows",
+                                         "import",   "index",    "cache"};
 
 Command parse_command(const std::string &name)
 {
@@ -148,6 +155,15 @@ Format parse_format(const std::string &name)
         if (name == names[index])
             return Format(index);
     throw UsageError("unknown format \"" + name + "\"");
+}
+
+// The number of a lane, an address space or a module.
+uint32_t parse_index(const std::string &text, const std::string &option)
+{
+    const uint64_t index = parse_number(text, option);
+    if (index > 0xffffffff)
+        throw UsageError(option + ": there is no such number");
+    return uint32_t(index);
 }
 
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
@@ -183,14 +199,15 @@ const Option options[] = {
     {"--accesses", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.accesses.push_back({parse_address(value, option), true, true}); }},
+    {"--module", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.images.push_back(parse_index(value, option)); }},
+    {"--space", selecting,
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.filter.spaces.push_back(parse_index(value, option)); }},
     {"--lane", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
-     {
-         const uint64_t lane = parse_number(value, option);
-         if (lane > 0xffffffff)
-             throw UsageError("--lane: there is no such lane");
-         arguments.filter.lane = uint32_t(lane);
-     }},
+     { arguments.filter.lane = parse_index(value, option); }},
     {"--context", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.context = parse_number(value, option); }},
@@ -267,6 +284,7 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     const bool has_rows = (command == Command::events && !arguments.count) ||
                           (command == Command::cache && !removals) || command == Command::exports ||
                           command == Command::coverage || command == Command::contexts ||
+                          command == Command::spaces || command == Command::modules ||
                           command == Command::windows;
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");

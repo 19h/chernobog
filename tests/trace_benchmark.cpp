@@ -139,10 +139,22 @@ void run(const std::string &name)
                    [&]
                    {
                        const std::unique_ptr<const Store> fresh = open();
-                       join_coverage(find_coverage(*fresh, Query(*fresh, {})));
+                       join_coverage(find_coverage(*fresh, {}));
                    }),
            0);
     report("contexts, windows and outcomes", measure(5, [&] { summarize(*store); }), 0);
+    report("address spaces and images", measure(5, [&] { History history(*store); }), 0);
+    if (!store->history().images().empty())
+        report("count executions in an image",
+               measure(rounds,
+                       [&]
+                       {
+                           Filter filter;
+                           const size_t images = store->history().images().size();
+                           filter.images = {uint32_t(random.below(images))};
+                           Query(*store, filter).count();
+                       }),
+               0);
     const double verified = milliseconds_for([&] { store->verify(); });
     std::printf("  check everything: %.0f ms, %.1f million instructions per second\n", verified,
                 double(events) / verified / 1000);

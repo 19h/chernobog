@@ -1,4 +1,5 @@
 #include "store.hpp"
+#include "history.hpp"
 #include <algorithm>
 #include <numeric>
 #include <tuple>
@@ -130,6 +131,27 @@ size_t Store::segment_of(uint64_t event) const
     return size_t(after - segments_.begin()) - 1;
 }
 
+std::optional<uint64_t> Store::event_of(uint32_t lane, uint64_t instruction) const
+{
+    const rxt::Lane &place = recording_.lanes()[lane];
+    const std::optional<size_t> chunk = place.chunk_of(instruction);
+    if (!chunk)
+        return std::nullopt;
+    const Segment &segment = segments_[lanes_[lane].segments[*chunk]];
+    const uint64_t position = instruction - place.chunks[*chunk].base;
+    return position < segment.instructions ? std::optional<uint64_t>(segment.first + position)
+                                           : std::nullopt;
+}
+
+std::optional<uint64_t> Store::last_event(uint32_t lane) const
+{
+    const std::vector<uint32_t> &segments = lanes_[lane].segments;
+    for (auto segment = segments.rbegin(); segment != segments.rend(); ++segment)
+        if (segments_[*segment].instructions)
+            return segments_[*segment].end() - 1;
+    return std::nullopt;
+}
+
 void Store::verify(Progress *progress) const
 {
     if (progress)
@@ -143,6 +165,23 @@ void Store::verify(Progress *progress) const
         });
     if (!finished)
         throw Cancelled();
+    for_each_parallel(segments_.size(),
+                      [&](size_t segment)
+                      {
+                          Progress::check(progress);
+                          const rxt::Chunk chunk = this->chunk(segment);
+                          for (const rxt::Event &event : chunk.events())
+                              rxt::decode_system_event(event);
+                      });
+    history();
+}
+
+const History &Store::history(Progress *progress) const
+{
+    const std::lock_guard<std::mutex> lock(history_mutex_);
+    if (!history_)
+        history_ = std::make_shared<History>(*this, progress);
+    return *history_;
 }
 
 std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const

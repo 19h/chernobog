@@ -1,0 +1,177 @@
+#pragma once
+#include "progress.hpp"
+#include "rxt/system.hpp"
+#include "store.hpp"
+#include <map>
+#include <tuple>
+
+namespace chernobog::trace
+{
+// Memory as instructions of the recording saw it. The same address can have
+// other contents in another address space.
+struct AddressSpace
+{
+    // One that a process of an emulated operating system had. A process gets
+    // another one when it runs another program. A process that was forked has
+    // its own copy.
+    struct OfProcess
+    {
+        // Position in `rxt::Recording::lanes`.
+        uint32_t lane = 0;
+        uint64_t process = 0;
+        // The recorder's number, which only this one has in its lane.
+        uint64_t number = 0;
+        // The first instruction of the lane that can use it, and the first one
+        // that cannot.
+        uint64_t begin = 0;
+        std::optional<uint64_t> end;
+        // How the process ended while it had this address space.
+        std::optional<rxt::Ending> ending;
+        // Whether the lane has it from its origin.
+        bool is_copy = false;
+    };
+    // Otherwise the translation tables with which CPUs of a machine read
+    // instructions, in any lane. They are not a process: the guest can use them
+    // for several ones, and nothing tells when it uses their memory for others.
+    std::variant<OfProcess, rxt::TranslationEvent> owner;
+    // Recorded instructions that ran in it, and the first and last event.
+    uint64_t instructions = 0;
+    uint64_t first = 0, last = 0;
+
+    const OfProcess *process() const { return std::get_if<OfProcess>(&owner); }
+    const rxt::TranslationEvent *translation() const
+    {
+        return std::get_if<rxt::TranslationEvent>(&owner);
+    }
+};
+
+// An image while it was loaded at one place. When it is loaded again, that is
+// another one.
+struct LoadedImage
+{
+    rxt::Module module;
+    uint32_t lane = 0;
+    // Position in `History::spaces`. Missing for an image that was named for a
+    // machine, which every address space can have.
+    std::optional<uint32_t> space;
+    // The first instruction of the lane that finds it, and the first one that
+    // does not.
+    uint64_t begin = 0;
+    std::optional<uint64_t> end;
+    // Whether the lane has it from its origin.
+    bool is_copy = false;
+    // Whether another image was loaded later that has some of its addresses.
+    bool is_covered = false;
+
+    bool contains(uint64_t address) const { return address - module.base < module.size; }
+    bool is_loaded_at(uint64_t instruction) const
+    {
+        return begin <= instruction && (!end || instruction < *end);
+    }
+};
+
+// Where an instruction ran, as far as the recording tells.
+struct Setting
+{
+    // Position in `History::spaces`.
+    std::optional<uint32_t> space;
+    std::optional<uint64_t> privilege;
+
+    bool operator==(const Setting &other) const
+    {
+        return space == other.space && privilege == other.privilege;
+    }
+};
+
+// Consecutive instructions of a chunk with the same setting. None is empty.
+struct Stay
+{
+    // Positions in the chunk.
+    uint32_t begin = 0, end = 0;
+    Setting setting;
+};
+
+struct ThreadEnd
+{
+    uint32_t lane = 0;
+    uint64_t context = 0;
+    rxt::Ending ending;
+};
+
+// What the system around the instructions did, derived from all chunks. It does
+// not change. Everything is empty when the recording does not tell.
+class History
+{
+  public:
+    // Reads every chunk. Throws FormatError and Cancelled.
+    explicit History(const Store &store, Progress *progress = nullptr);
+
+    const std::vector<AddressSpace> &spaces() const { return spaces_; }
+    // Those of a lane follow each other in the order in which they were loaded.
+    const std::vector<LoadedImage> &images() const { return images_; }
+    const std::vector<ThreadEnd> &thread_ends() const { return thread_ends_; }
+
+    // The settings of all instructions of a chunk that belongs to `segment`.
+    std::vector<Stay> stays(size_t segment, const rxt::Chunk &chunk) const;
+    // The address space of all instructions of a segment, which can be unknown.
+    // Nothing when they may have different ones.
+    std::optional<std::optional<uint32_t>> only_space(size_t segment) const;
+    // Position in `images` of the one that has the address for an instruction
+    // of a lane. An image that was loaded later replaces older ones.
+    std::optional<uint32_t> find_image(uint32_t lane, uint64_t instruction,
+                                       const std::optional<uint32_t> &space,
+                                       uint64_t address) const;
+
+  private:
+    struct SegmentState
+    {
+        // Before the events of the chunk.
+        Setting start;
+        // Of the first instruction.
+        std::optional<uint32_t> space;
+        bool is_only_space = true;
+    };
+    // Positions in `spaces_` and `images_`.
+    struct LaneState
+    {
+        size_t first_space = 0, end_space = 0;
+        size_t first_image = 0, end_image = 0;
+    };
+    // Whether there is translation, root, upper root and tag.
+    using TranslationKey = std::tuple<bool, uint64_t, uint64_t, uint64_t>;
+    class Builder;
+
+    static TranslationKey key_of(const rxt::TranslationEvent &event);
+    // Changes the setting when the event is about it. `lane` has the event.
+    void apply(uint32_t lane, const rxt::Event &event, Setting &setting) const;
+
+    const Store &store_;
+    std::vector<AddressSpace> spaces_;
+    std::vector<LoadedImage> images_;
+    std::vector<ThreadEnd> thread_ends_;
+    std::vector<SegmentState> segments_;
+    std::vector<LaneState> lanes_;
+    std::map<TranslationKey, uint32_t> translations_;
+};
+
+// Finds where events ran. Reading events that are close to each other is fast.
+class SettingReader
+{
+  public:
+    // The store must outlive the reader.
+    explicit SettingReader(const Store &store, Progress *progress = nullptr)
+        : store_(store), history_(store.history(progress))
+    {
+    }
+    Setting setting(uint64_t event);
+    // Position in `History::images` of the one in which an instruction ran with
+    // this setting.
+    std::optional<uint32_t> image(const Execution &execution, const Setting &setting);
+
+  private:
+    const Store &store_;
+    const History &history_;
+    std::optional<size_t> segment_;
+    std::vector<Stay> stays_;
+};
+} // namespace chernobog::trace

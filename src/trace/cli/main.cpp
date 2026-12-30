@@ -91,7 +91,7 @@ int run_events(const OpenTrace &trace, const Arguments &arguments)
     }
     Filter filter = arguments.filter;
     filter.begin = std::max(filter.begin, arguments.from);
-    const uint64_t count = Query(*trace.store, filter).count(&progress);
+    const uint64_t count = Query(*trace.store, filter, &progress).count(&progress);
     Value result = Value::object();
     result.set("schema", Value::number(report_schema));
     result.set("count", Value::number(count));
@@ -185,10 +185,24 @@ int run_import(const Arguments &arguments)
 }
 
 // Checks what the command line says about the recording.
-void complete(Arguments &arguments, const rxt::Recording &recording)
+void complete(Arguments &arguments, const Store &store)
 {
-    if (arguments.filter.lane && *arguments.filter.lane >= recording.lanes().size())
+    const rxt::Recording &recording = store.recording();
+    const Filter &filter = arguments.filter;
+    if (filter.lane && *filter.lane >= recording.lanes().size())
         throw UsageError("--lane: there is no such lane");
+    const auto check = [](const std::vector<uint32_t> &numbers, size_t count, const char *error)
+    {
+        for (const uint32_t number : numbers)
+            if (number >= count)
+                throw UsageError(error);
+    };
+    if (!filter.images.empty())
+        check(filter.images, store.history(&progress).images().size(),
+              "--module: there is no such module");
+    if (!filter.spaces.empty())
+        check(filter.spaces, store.history(&progress).spaces().size(),
+              "--space: there is no such address space");
     const std::vector<rxt::Register> &registers = recording.config().architecture.registers;
     for (const std::string &name : arguments.registers)
     {
@@ -284,7 +298,7 @@ int run(Arguments arguments)
     if (arguments.command != Command::inspect)
         warn_about(trace.report);
     const Store &store = *trace.store;
-    complete(arguments, store.recording());
+    complete(arguments, store);
     const auto find_summary = [&]
     { return trace.summary ? *trace.summary : summarize(store, &progress); };
     switch (arguments.command)
@@ -304,7 +318,15 @@ int run(Arguments arguments)
                     arguments);
         return success;
     case Command::contexts:
-        print_table(describe_contexts(store, find_summary()), arguments);
+        print_table(describe_contexts(store, find_summary(), &progress), arguments);
+        return success;
+    case Command::spaces:
+        print_table(describe_spaces(store, &progress), arguments);
+        return success;
+    case Command::modules:
+        print_table(describe_modules(store, &progress), arguments);
+        if (!store.recording().config().has(rxt::Capability::modules))
+            warn("the recording does not tell which other modules were loaded");
         return success;
     case Command::windows:
         print_table(describe_windows(find_summary()), arguments);
