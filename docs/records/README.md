@@ -16,7 +16,8 @@ Use a record to answer "was this ever measured, and on what?"
 | [MBA](mba/README.md) | Catalog matching, typed proofs, rejection audits, solver transcripts |
 | [Strings](strings/README.md) | Use-time strings, read streams, allocation lifetimes, static transforms |
 | [VM regions](vm-regions/README.md) | Region capture, local summaries, transition checks, the evidence workspace |
-| [Samples](samples/README.md) | Paired corpora, supplied binaries, process oracles |
+| [WARBIRD](warbird/README.md) | Versions of the semantic model, and sweeps over the known entries |
+| [Samples](samples/README.md) | Paired corpora, supplied binaries, process oracles, Hikari fixtures |
 
 [VMP_IMPLEMENTATION.md](VMP_IMPLEMENTATION.md) is the ledger of the VMP work: one
 table of requirements with their status, then one paragraph for each checkpoint. The
@@ -32,8 +33,9 @@ labels that other records use ("row 1b", "requirement 5") refer to that table.
 - **Hashes.** A SHA-256 in a manifest identifies the content of a file when the record
   was made. Many of these files have changed since, so a hash that differs from the
   current tree is expected. Use `git log -- PATH` to find the matching revision.
-- **Inputs.** Paths below `build/` and `samples/` are local artifacts. They are not in
-  this repository.
+- **Inputs.** Paths below `build/` are local artifacts. They are not in this repository.
+  Five supplied binaries are in `samples/`:
+  [identities](samples/PROTECTED_SAMPLE_CORPUS.md).
 - **Status words.** "In progress", "remaining" and "incomplete" describe the time of
   the record.
 
