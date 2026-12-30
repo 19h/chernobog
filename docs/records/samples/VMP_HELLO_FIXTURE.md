@@ -71,7 +71,7 @@ The dimensionless ratio is `2,618,368 / 12,456 = 210.209377…`, or approximatel
    as separate facts. A later runtime snapshot would need its own byte hashes,
    initialization state, relocation context, and generation before existing
    evidence consumers could use it. Chernobog's current execution contract is
-   explicitly per-function; see [RAX_HYBRID.md](../../../RAX_HYBRID.md).
+   explicitly per-function; see [emulation](../../specifications/emulation/README.md).
 
 ## Assumptions and falsification probes
 

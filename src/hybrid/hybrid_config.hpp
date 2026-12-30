@@ -54,7 +54,7 @@ struct HybridConfig
 };
 
 // Invalid values fail closed to bounded defaults. Environment variables use
-// the CHERNOBOG_RAX_* prefix documented in RAX_HYBRID.md.
+// the CHERNOBOG_RAX_* prefix documented in docs/reference/options/rax.md.
 HybridConfig hybrid_load_config();
 
 } // namespace chernobog::hybrid
