@@ -23,6 +23,17 @@ constexpr int patience_in_milliseconds = 10000;
     const char *file = sqlite3_db_filename(database, "main");
     fail(file ? file : "the database", database, status);
 }
+
+// The library otherwise does this when it needs it, partly without a lock.
+bool prepare_library()
+{
+    const int status = sqlite3_initialize();
+    if (status != SQLITE_OK)
+        fail("SQLite", nullptr, status);
+    uint8_t random = 0;
+    sqlite3_randomness(sizeof random, &random);
+    return true;
+}
 } // namespace
 
 void Statement::Finalize::operator()(sqlite3_stmt *statement) const { sqlite3_finalize(statement); }
@@ -94,6 +105,8 @@ void Database::Close::operator()(sqlite3 *database) const { sqlite3_close_v2(dat
 
 Database::Database(const std::filesystem::path &path, Access access)
 {
+    // Several threads can open the first database of the process at the same time.
+    [[maybe_unused]] static const bool is_ready = prepare_library();
     const int flags =
         access == Access::read ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     sqlite3 *database = nullptr;
