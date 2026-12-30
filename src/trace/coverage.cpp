@@ -4,18 +4,9 @@
 
 namespace chernobog::trace
 {
-std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filter,
-                                          Progress *progress)
+std::vector<CoveredCode> find_code(const Store &store, const Filter &filter, Progress *progress)
 {
-    struct Counted
-    {
-        uint64_t address;
-        const rxt::Form *form;
-        uint64_t executions;
-
-        auto site() const { return std::tie(address, form->mode, form->bytes); }
-    };
-    std::vector<Counted> counted;
+    std::vector<CoveredCode> found;
     const auto add = [&](const Filter &wanted, uint64_t base)
     {
         const std::vector<std::vector<uint64_t>> executions =
@@ -25,7 +16,7 @@ std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filt
                 if (executions[lane][number])
                 {
                     const rxt::Form &form = store.lane(lane).forms[number];
-                    counted.push_back({form.address - base, &form, executions[lane][number]});
+                    found.push_back({form.address - base, &form, executions[lane][number]});
                 }
     };
     if (filter.images.empty())
@@ -41,20 +32,32 @@ std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filt
         wanted.images = {image};
         add(wanted, store.history(progress).images().at(image).module.base);
     }
-    std::sort(counted.begin(), counted.end(), [](const Counted &first, const Counted &second)
-              { return first.site() < second.site(); });
+    const auto site = [](const CoveredCode &code)
+    { return std::tie(code.address, code.form->mode, code.form->bytes); };
+    std::sort(found.begin(), found.end(), [&](const CoveredCode &first, const CoveredCode &second)
+              { return site(first) < site(second); });
+    // Forms of the same instruction differ only in what it did.
+    std::vector<CoveredCode> code;
+    for (const CoveredCode &entry : found)
+        if (!code.empty() && site(code.back()) == site(entry))
+            code.back().executions += entry.executions;
+        else
+            code.push_back(entry);
+    return code;
+}
+
+std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filter,
+                                          Progress *progress)
+{
     std::vector<CoveredAddress> addresses;
-    const Counted *previous = nullptr;
-    for (const Counted &entry : counted)
+    for (const CoveredCode &code : find_code(store, filter, progress))
     {
-        if (!previous || previous->address != entry.address)
-            addresses.push_back({entry.address, 0, 0, 0});
+        if (addresses.empty() || addresses.back().address != code.address)
+            addresses.push_back({code.address, 0, 0, 0});
         CoveredAddress &covered = addresses.back();
-        covered.size = std::max(covered.size, uint32_t(entry.form->bytes.size()));
-        covered.executions += entry.executions;
-        // Forms of the same instruction differ only in what it did.
-        covered.versions += !previous || previous->site() != entry.site();
-        previous = &entry;
+        covered.size = std::max(covered.size, uint32_t(code.form->bytes.size()));
+        covered.executions += code.executions;
+        ++covered.versions;
     }
     return addresses;
 }

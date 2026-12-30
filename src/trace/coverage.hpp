@@ -3,11 +3,22 @@
 
 namespace chernobog::trace
 {
-// Code that was executed at an address.
-struct CoveredAddress
+// An instruction that was executed at an address. There can be another one when
+// the code or the mode changed.
+struct CoveredCode
 {
     // Counted from the first byte of the image when only some images were
     // wanted.
+    uint64_t address = 0;
+    // Has the mode and the bytes, which can be missing. It belongs to the store.
+    const rxt::Form *form = nullptr;
+    uint64_t executions = 0;
+};
+
+// Code that was executed at an address.
+struct CoveredAddress
+{
+    // As in `CoveredCode`.
     uint64_t address = 0;
     // Bytes of the longest instruction, or zero when the recording has none.
     uint32_t size = 0;
@@ -28,8 +39,12 @@ struct CoveredRange
     uint64_t executions = 0;
 };
 
-// The executed addresses in ascending order. Code of wanted images that has the
-// same place in them is counted together, wherever they were loaded.
+// The executed instructions in the order of their addresses. Code of wanted
+// images that has the same place in them is counted together, wherever they were
+// loaded.
+std::vector<CoveredCode> find_code(const Store &store, const Filter &filter,
+                                   Progress *progress = nullptr);
+// The same for each address.
 std::vector<CoveredAddress> find_coverage(const Store &store, const Filter &filter,
                                           Progress *progress = nullptr);
 // Joins addresses to ranges. Where the sizes of instructions are not known, a

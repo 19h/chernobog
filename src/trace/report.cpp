@@ -682,6 +682,63 @@ Table describe_modules(const Store &store, Progress *progress)
     return table;
 }
 
+Value describe_mapping(const Store &store, const Mapping &mapping)
+{
+    constexpr const char *states[] = {"unmapped", "ambiguous", "manual", "verified", "stale"};
+    constexpr const char *matches[] = {nullptr, "name", "identity", "digest"};
+    const History &history = store.history();
+    const DatabaseImage &database = mapping.database();
+    const auto list = [](const std::vector<uint32_t> &numbers)
+    {
+        Value items = Value::list();
+        for (const uint32_t number : numbers)
+            items.push(Value::number(number));
+        return items;
+    };
+    Value image = Value::object();
+    image.set("name", Value::text(database.name));
+    image.set("format", describe_format(database.format));
+    image.set("base", Value::address(database.base));
+    image.set("size", Value::address(database.size));
+    image.set("identity", database.identity.empty()
+                              ? Value()
+                              : Value::bytes({database.identity.data(), database.identity.size()}));
+    image.set("digest",
+              database.digest ? Value::bytes({database.digest->data(), sizeof(Digest)}) : Value());
+
+    Value spaces = Value::list();
+    for (size_t at = 0; at < mapping.candidates().size(); ++at)
+    {
+        const Candidate &candidate = mapping.candidates()[at];
+        const AddressSpace *space = candidate.space ? &history.spaces()[*candidate.space] : nullptr;
+        const rxt::TranslationEvent *translation = space ? space->translation() : nullptr;
+        const std::vector<size_t> &selected = mapping.selected();
+        Value row = Value::object();
+        row.set("space", describe_number(candidate.space));
+        row.set("process", describe_process(history, candidate.space));
+        row.set("root", translation && translation->tables
+                            ? Value::address(translation->tables->root)
+                            : Value());
+        row.set("modules", list(candidate.images));
+        row.set("instructions", Value::number(candidate.instructions));
+        row.set("selected",
+                Value::boolean(std::find(selected.begin(), selected.end(), at) != selected.end()));
+        spaces.push(std::move(row));
+    }
+
+    const char *match = matches[size_t(mapping.match())];
+    const std::string problem = mapping.problem();
+    Value value = Value::object();
+    value.set("state", Value::text(states[size_t(mapping.state())]));
+    value.set("match", match ? Value::text(match) : Value());
+    value.set("problem", problem.empty() ? Value() : Value::text(problem));
+    value.set("address", mapping.choice().base ? Value::address(*mapping.choice().base) : Value());
+    value.set("modules", list(mapping.images()));
+    value.set("spaces", std::move(spaces));
+    value.set("database", std::move(image));
+    return value;
+}
+
 Table describe_windows(const Summary &summary)
 {
     Table table;

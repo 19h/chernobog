@@ -1,7 +1,7 @@
 #pragma once
 #include "cache.hpp"
 #include "import.hpp"
-#include "query.hpp"
+#include "mapping.hpp"
 #include "summary.hpp"
 #include "value.hpp"
 
@@ -55,6 +55,9 @@ Table describe_spaces(const Store &store, Progress *progress = nullptr);
 // Loaded images. Throws UnavailableError when the recording has none and does
 // not tell that there were none.
 Table describe_modules(const Store &store, Progress *progress = nullptr);
+// How a recording fits the program of a database: "state", "match", "problem",
+// the "modules" that match, and the "spaces" in which the program ran.
+Value describe_mapping(const Store &store, const Mapping &mapping);
 // What is in a cache, and what was put into it.
 Table describe_cache(const std::vector<Cache::Entry> &entries);
 Value describe_added(const Cache::Added &added);

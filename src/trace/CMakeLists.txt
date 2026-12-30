@@ -96,6 +96,8 @@ add_library(
     effects.cpp
     file.cpp
     history.cpp
+    identity.cpp
+    mapping.cpp
     progress.cpp
     query.cpp
     report.cpp
@@ -155,6 +157,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_history_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_history
              COMMAND chernobog_trace_history_tests "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_mapping_tests "${_trace_root}/tests/trace_mapping_tests.cpp")
+    target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_mapping
+             COMMAND chernobog_trace_mapping_tests "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_import_tests "${_trace_root}/tests/trace_import_tests.cpp")
     target_link_libraries(chernobog_trace_import_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_import

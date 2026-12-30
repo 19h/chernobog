@@ -558,6 +558,43 @@ std::vector<std::vector<uint64_t>> Query::executions(Progress *progress) const
     return executions;
 }
 
+std::vector<uint64_t> Query::count_by_space(Progress *progress) const
+{
+    const History &history = store_.history(progress);
+    std::vector<size_t> segments;
+    for (size_t segment = 0; segment < store_.segments().size(); ++segment)
+        if (may_match(segment))
+            segments.push_back(segment);
+    if (progress)
+        progress->start(segments.size());
+    std::vector<uint64_t> counts(history.spaces().size() + 1);
+    std::mutex mutex;
+    for_each_parallel(
+        segments.size(),
+        [&](size_t number)
+        {
+            Progress::step(progress, 1);
+            const size_t segment = segments[number];
+            const std::shared_ptr<const Section> section = store_.section(segment, false);
+            const Choice choice = choose(segment, *section);
+            const std::vector<Stay> stays = history.stays(segment, section->chunk);
+            std::vector<uint64_t> found(stays.size());
+            size_t stay = 0;
+            for (const Run &run : runs(segment, *section))
+                for (uint32_t position = run.begin; position < run.end; ++position)
+                {
+                    while (stays[stay].end <= position)
+                        ++stay;
+                    found[stay] += choice.has(position);
+                }
+            const std::lock_guard<std::mutex> lock(mutex);
+            for (size_t at = 0; at < stays.size(); ++at)
+                counts[stays[at].setting.space.value_or(uint32_t(history.spaces().size()))] +=
+                    found[at];
+        });
+    return counts;
+}
+
 uint64_t Query::count(Progress *progress) const
 {
     uint64_t count = 0;

@@ -72,6 +72,9 @@ class Query
     // How often each form was executed, by the position of the lane and the
     // number of the form.
     std::vector<std::vector<uint64_t>> executions(Progress *progress = nullptr) const;
+    // How many of the events ran in each address space, by its position in
+    // `History::spaces`. The last number is for those without one.
+    std::vector<uint64_t> count_by_space(Progress *progress = nullptr) const;
 
   private:
     // An image that is wanted, with ascending numbers of the forms in it.
