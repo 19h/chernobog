@@ -1,0 +1,73 @@
+[← Recordings](README.md) · [Timeline](timeline.md) · [State](state.md)
+
+# Calls
+
+Who called whom, how each call ended, and with which arguments. There is no window for these
+questions; use a shell or a script.
+
+## Questions
+
+```sh
+T=tests/fixtures/trace/calls.rxt
+chernobog-trace calls $T                             # where threads began
+chernobog-trace calls $T --at 10                     # the callers of event 10
+chernobog-trace calls $T --by 1                      # what invocation 1 called
+chernobog-trace calls $T --address 0x558123401100    # how execution came to a function
+chernobog-trace calls $T --count                     # how often each call was made
+```
+
+The second one prints a call stack, without some columns:
+
+```text
+invocation  caller  depth  kind   end         certain  call  site            first  address         last
+4           1       1      call   left        yes      9     0x558123401008  10     0x558123401200  16
+1           -       0      start  unfinished  yes      -     -               0      0x558123401000  23
+```
+
+In IDA, functions are those of the database, and arguments follow their types:
+
+```python
+trace("calls", 0, address=here())["rows"]                       # callers of this code
+trace("calls", 0, at=1200, values=True)["rows"]                 # call stack with arguments
+trace("calls", 0, count=True, functions=True)["rows"]           # call graph with counts
+```
+
+`values` adds `arguments` and `result`, as far as the function has a type, a value is in one
+register or on the stack, and the recording has it.
+
+## Invocations
+
+An *invocation* is one run of a function, from its call until execution comes back behind
+the call. Its number is always the same for the same recording.
+
+| Field | Meaning |
+|---|---|
+| `call`, `site` | Event and address of the call |
+| `first`, `last`, `next` | First and last event of the invocation, and the next one of its caller |
+| `instructions`, `own` | Number of instructions, with and without those of called functions |
+| `calls` | Number of calls that it made |
+| `kind` | `call`; `start`: the call is not in the recording; `system`: a system call of a machine; `handler`: a signal, exception or interrupt |
+| `entered` | Other functions that it went on in by a `jump`, as with a tail call |
+| `reached` | Where a call really arrived after an import stub |
+| `emulated` | The name of a function that the emulator carried out itself |
+
+| `end` | How it was over |
+|---|---|
+| `returned` | Execution came back behind the call |
+| `left` | It went on elsewhere and never came back, as after `longjmp` |
+| `left-out` | Instructions are missing before it could come back |
+| `ended` | The thread or the process ended |
+| `unfinished` | The recording ended |
+
+## How far to trust it
+
+The calls are found from the addresses that execution came to, and from the stack pointer.
+
+- `certain` is `no` when more than one explanation fits, and `reason` tells why.
+- `mixed` occurs in recordings without registers. Something in the invocation returned to a
+  place from which nothing was called, so a part of what it seems to have done can belong
+  to others.
+- The recording must tell which instructions followed each other. The older traces of rax do
+  not, so they have no calls.
+
+Observed calls are not added to the references of the database.
