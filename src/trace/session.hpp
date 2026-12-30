@@ -196,6 +196,8 @@ class Session
     // again or the program was moved meanwhile.
     bool set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording> mapped);
 
+    // Grows with every change here, except for the progress of jobs.
+    uint64_t revision() const { return revision_; }
     // Why the workspace does not keep this session, or empty.
     const std::string &problem() const { return problem_; }
 
@@ -209,7 +211,8 @@ class Session
     // Whether the recording is attached twice. An attachment whose file was
     // missing then gives everything to the new one.
     bool is_twin(Attachment &attachment);
-    void check_file(Attachment &attachment) const;
+    void check_file(Attachment &attachment);
+    void set_file(Attachment &attachment, Cache::SourceState state);
     void erase(uint32_t number);
     void restore();
     void save();
@@ -221,6 +224,7 @@ class Session
     std::vector<std::unique_ptr<Attachment>> attachments_;
     std::vector<std::shared_ptr<LoadJob>> abandoned_;
     uint32_t active_ = 0, last_number_ = 0;
+    uint64_t revision_ = 0;
     std::string problem_;
 };
 } // namespace chernobog::trace

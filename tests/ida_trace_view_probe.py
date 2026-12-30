@@ -10,50 +10,34 @@ companion. With CHERNOBOG_VIEW_PICTURES, pictures of the window are stored there
 """
 
 import gc
-import importlib.util
 import os
 import shutil
 import sys
-import time
-import traceback
 
-import ida_auto
 import ida_kernwin
-import ida_loader
-import ida_pro
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtWidgets
 
-sys.dont_write_bytecode = True
+# This file is run as a copy.
+python = os.path.dirname(os.environ["CHERNOBOG_VIEW_MODULE"])
+sys.path.append(os.path.join(os.path.dirname(python), "tests"))
 
-spec = importlib.util.spec_from_file_location("trace_view", os.environ["CHERNOBOG_VIEW_MODULE"])
-view = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(view)
-pictures = os.environ.get("CHERNOBOG_VIEW_PICTURES")
-place = os.path.join(os.path.dirname(os.environ["IDAUSR"].rstrip("/\\")), "trace-view")
-os.environ["CHERNOBOG_TRACE_CACHE"] = os.path.join(place, "cache")
-os.environ["CHERNOBOG_TRACE_WORKSPACE"] = os.path.join(place, "traces.sqlite")
+from trace_view_tools import (
+    check_apart,
+    check_buttons,
+    place,
+    recording,
+    require,
+    run_when_shown,
+    take_picture,
+    view,
+    wait_until,
+)
 
-
-def require(condition, message):
-    if not condition:
-        raise AssertionError(message)
-
-
-def wait_until(condition, message):
-    end = time.monotonic() + 30
-    while not condition():
-        require(time.monotonic() < end, "still waiting: " + message)
-        QtWidgets.QApplication.processEvents(QtCore.QEventLoop.ProcessEventsFlag.AllEvents, 50)
+from chernobog_trace import ask, dialogs, manager, texts
+from chernobog_trace.widgets import CHECKED, ROLE, items_of
 
 
-def take_picture(widget, name):
-    QtWidgets.QApplication.processEvents()
-    if pictures:
-        os.makedirs(pictures, exist_ok=True)
-        widget.grab().save(os.path.join(pictures, name + ".png"))
-
-
-def texts(item):
+def item_texts(item):
     return [item.text(column) for column in range(item.columnCount())]
 
 
@@ -64,25 +48,14 @@ def open_tab(form, tab):
 
 def check_texts():
     """What needs no window."""
-    require(view.size_text(1023) == "1023 bytes", "small sizes")
-    require(view.size_text(3 << 20) == "3.0 MiB", "large sizes")
+    require(texts.size_text(1023) == "1023 bytes", "small sizes")
+    require(texts.size_text(3 << 20) == "3.0 MiB", "large sizes")
     row = {"status": "loading", "file": "present", "progress": {"done": 1, "total": 3}}
-    require(view.status_text(row) == "Loading 33%", "progress")
+    require(manager.status_text(row) == "Loading 33%", "progress")
     row = {"status": "ready", "file": "missing", "progress": None}
-    require(view.status_text(row) == "Ready, file missing", "a missing file")
-    windows = [
-        {"window": 1, "lane": 0, "instructions": 5, "first": 10, "last": 14},
-        {"window": 0, "lane": 0, "instructions": 2, "first": 3, "last": 4},
-        {"window": 1, "lane": 1, "instructions": 1, "first": 8, "last": 8},
-    ]
-    joined = view.join_windows(windows)
-    require(
-        [(row["window"], row["instructions"], row["first"], row["last"]) for row in joined]
-        == [(0, 2, 3, 4), (1, 6, 8, 14)],
-        "windows of several processes: %s" % joined,
-    )
+    require(manager.status_text(row) == "Ready, file missing", "a missing file")
     space = {"space": 4, "process": None}
-    require(view.space_name(space) == "Address space 4", "a machine has no known processes")
+    require(texts.space_name(space) == "Address space 4", "a machine has no known processes")
 
 
 def check_mapping(form):
@@ -90,13 +63,13 @@ def check_mapping(form):
     tab = form.mapping
     open_tab(form, tab)
     take_picture(form.parent, "mapping")
-    items = view.items_of(tab.spaces)
+    items = items_of(tab.spaces)
     require(len(items) == len(form.recording.status["program"]["spaces"]), "the processes")
     if len(items) > 1:
         require("Ambiguous" in tab.state.text(), "a choice is necessary: " + tab.state.text())
         require(not tab.use_spaces.isEnabled(), "nothing is checked")
-        items[1].setCheckState(0, view.CHECKED)
-        wanted = [items[1].data(0, view.ROLE)]
+        items[1].setCheckState(0, CHECKED)
+        wanted = [items[1].data(0, ROLE)]
         require(tab.use_spaces.isEnabled(), "one is checked")
         tab.use_spaces.click()
         require(form.recording.status["choice"] == {"spaces": wanted}, "the choice")
@@ -107,7 +80,7 @@ def check_mapping(form):
         tab.automatic.click()
         require("Ambiguous" in tab.state.text(), "no choice any more")
         tab.use_all.click()
-    require(view.items_of(form.table)[0].text(5) == "Verified", "the list shows the mapping")
+    require(items_of(form.table)[0].text(5) == "Verified", "the list shows the mapping")
     tab.address.setText("nonsense")
     tab.use_address.click()
     require("base" in form.message.text(), "a wrong address: " + form.message.text())
@@ -117,50 +90,38 @@ def check_mapping(form):
 def check_scope(form):
     tab = form.scope
     open_tab(form, tab)
-    items = view.items_of(tab.contexts)
+    items = items_of(tab.contexts)
     require(len(items) > 1 and tab.contexts.currentItem() is items[0], "all threads")
     take_picture(form.parent, "scope")
-    everything = view.ask("events", 0, count=True)["count"]
+    everything = ask("events", 0, count=True)["count"]
     tab.contexts.setCurrentItem(items[1])
     tab.first.setText("5")
-    tab.findChildren(QtWidgets.QPushButton)[0].click()
-    require(view.ask("events", 0, count=True)["count"] < everything, "a smaller part")
+    tab.use.click()
+    require(ask("events", 0, count=True)["count"] < everything, "a smaller part")
     scope = form.recording.status["scope"]
     require(scope["events"].startswith("5:") and "context" in scope, "the scope: %s" % scope)
-    require(tab.contexts.currentItem() is not view.items_of(tab.contexts)[0], "the thread is shown")
+    require(tab.contexts.currentItem() is not items_of(tab.contexts)[0], "the thread is shown")
     require("part" in tab.state.text() and tab.first.text() == "5", "the part is shown")
-    tab.findChildren(QtWidgets.QPushButton)[1].click()
-    require(view.ask("events", 0, count=True)["count"] == everything, "everything again")
+    tab.use_everything.click()
+    require(ask("events", 0, count=True)["count"] == everything, "everything again")
 
 
 def check_layout(form):
     """Nothing overlaps, and every button shows its whole text."""
     for index in range(form.tabs.count()):
         open_tab(form, form.tabs.widget(index))
-        for button in form.parent.findChildren(QtWidgets.QPushButton):
-            if button.isVisible():
-                width = button.fontMetrics().horizontalAdvance(button.text())
-                require(button.width() > width, "a button is too narrow: " + button.text())
-        parts = [form.table, form.tabs, form.message]
-        areas = [
-            QtCore.QRect(part.mapTo(form.parent, QtCore.QPoint(0, 0)), part.size())
-            for part in parts
-            if part.isVisible()
-        ]
-        for number, area in enumerate(areas):
-            require(form.parent.rect().contains(area), "a part is outside of the window")
-            for other in areas[:number]:
-                require(not area.intersects(other), "parts overlap")
+        check_buttons(form.parent)
+        check_apart(form.parent, [form.table, form.tabs, form.message])
         tab = form.tabs.currentWidget()
         for table in tab.findChildren(QtWidgets.QTreeWidget):
             require(table.height() > 100, "a table is too small in " + type(tab).__name__)
 
 
-def use_window(recording):
+def use_window():
     module = view.TraceModule()
-    require(module.is_registered, "the action")
-    require(ida_kernwin.process_ui_action(view.ACTION), "the action does not work")
-    form = module.form
+    require(len(module.actions) == 3, "the actions")
+    require(ida_kernwin.process_ui_action(view.MANAGER_ACTION), "the action does not work")
+    form = module.manager
     wait_until(form.parent.isVisible, "the window")
     form.parent.window().resize(1500, 950)
     QtWidgets.QApplication.processEvents()
@@ -174,12 +135,12 @@ def use_window(recording):
     os.makedirs(place, exist_ok=True)
     shutil.copyfile(recording, copy)
     form.import_files([copy])
-    wait_until(lambda: form.rows and form.rows[0]["status"] != "loading", "the recording")
+    wait_until(lambda: form.hub.rows and form.hub.rows[0]["status"] != "loading", "the recording")
     name = os.path.splitext(os.path.basename(copy))[0]
-    item = view.items_of(form.table)[0]
+    item = items_of(form.table)[0]
     require(item.text(0) == "\u25cf " + name, "the name: " + item.text(0))
-    require(item.text(4) in ("Ready", "Partial"), "the state: %s" % texts(item))
-    rows = [texts(row) for row in view.items_of(form.properties.table)]
+    require(item.text(4) in ("Ready", "Partial"), "the state: %s" % item_texts(item))
+    rows = [item_texts(row) for row in items_of(form.properties.table)]
     require(["File", copy] in rows, "the file: %s" % rows)
     require(any(row[0] == "Complete" for row in rows), "completeness")
     take_picture(form.parent, "properties")
@@ -191,14 +152,14 @@ def use_window(recording):
     form.show_selected()
     require(form.properties.tags.text() == " first,, second ", "unsaved text")
     form.properties.save.click()
-    labels = view.ask("status", 0)["labels"]
+    labels = ask("status", 0)["labels"]
     require(
         labels
         == {"name": "Baseline", "tags": ["first", "second"], "notes": 'two\nlines with "quotes"'},
         "labels: %s" % labels,
     )
     require(not form.properties.save.isEnabled(), "nothing more to save")
-    require("Baseline" in view.items_of(form.table)[0].text(0), "the new name in the list")
+    require("Baseline" in items_of(form.table)[0].text(0), "the new name in the list")
 
     check_mapping(form)
     check_scope(form)
@@ -212,18 +173,19 @@ def use_window(recording):
     with open(broken, "wb") as stream:
         stream.write(b"no recording")
     form.import_files([broken])
-    wait_until(lambda: view.items_of(form.table)[1].text(4) == "Failed", "the broken file")
-    require(not form.rows[1]["active"], "the first one stays active")
+    wait_until(lambda: items_of(form.table)[1].text(4) == "Failed", "the broken file")
+    require(not form.hub.rows[1]["active"], "the first one stays active")
     open_tab(form, form.properties)
-    rows = [texts(row) for row in view.items_of(form.properties.table)]
+    rows = [item_texts(row) for row in items_of(form.properties.table)]
     require(any(row[0] == "Failure" for row in rows), "why it failed: %s" % rows)
     require(form.activate_button.isEnabled() and form.reload_button.isEnabled(), "buttons")
+    require(not form.timeline_button.isEnabled(), "it has no timeline")
     take_picture(form.parent, "failed")
     form.detach_button.click()
     require(form.table.topLevelItemCount() == 1, "it is detached")
     require(form.recording.status["labels"]["name"] == "Baseline", "the other one is selected")
 
-    dialog = view.CacheDialog(form.parent)
+    dialog = dialogs.CacheDialog(form.parent)
     require(dialog.table.topLevelItemCount() == 1, "the cache")
     take_picture(dialog, "cache")
     dialog.remove_all.click()
@@ -237,39 +199,18 @@ def use_window(recording):
     form.Close(ida_kernwin.PluginForm.WCLS_SAVE)
     QtWidgets.QApplication.processEvents()
     require(form.is_closed, "the window is closed")
-    require(ida_kernwin.process_ui_action(view.ACTION), "open it again")
-    require(module.form is not form, "a new window")
-    module.form.Close(ida_kernwin.PluginForm.WCLS_SAVE)
+    require(ida_kernwin.process_ui_action(view.MANAGER_ACTION), "open it again")
+    require(module.manager is not form, "a new window")
+    module.manager.Close(ida_kernwin.PluginForm.WCLS_SAVE)
 
 
 def main():
-    ida_auto.auto_wait()
-    require(ida_loader.load_plugin(os.environ["CHERNOBOG_PLUGIN_PATH"]), "no plugin")
     check_texts()
-    use_window(os.environ["CHERNOBOG_TRACE_PROBE"])
+    use_window()
     # IDA releases the module of a database that is closed.
     gc.collect()
-    require(not ida_kernwin.unregister_action(view.ACTION), "the action ends with its module")
-    print("[chernobog][trace-view] PASS")
+    for name in (view.MANAGER_ACTION, view.TIMELINE_ACTION, view.HERE_ACTION):
+        require(not ida_kernwin.unregister_action(name), "an action ends with its module")
 
 
-def run():
-    code = 1
-    try:
-        main()
-        code = 0
-    except BaseException:  # noqa: BLE001 - the log must show every failure
-        traceback.print_exc()
-        print("[chernobog][trace-view] FAIL")
-    ida_pro.qexit(code)
-
-
-def run_when_shown():
-    if any(window.isVisible() for window in QtWidgets.QApplication.topLevelWidgets()):
-        run()
-    else:
-        QtCore.QTimer.singleShot(200, run_when_shown)
-
-
-# IDA shows its main window after the script.
-QtCore.QTimer.singleShot(200, run_when_shown)
+run_when_shown(main, "trace-view")

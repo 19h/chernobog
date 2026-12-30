@@ -136,7 +136,14 @@ class Mapping
         return database_.base + (choice_.base ? covered - *choice_.base : covered);
     }
     // Where the instruction is in the database. Nothing when it ran elsewhere.
-    std::optional<uint64_t> find_address(const Execution &execution, const Setting &setting) const;
+    std::optional<uint64_t> find_address(const Execution &execution, const Setting &setting) const
+    {
+        return find_address(execution, setting, execution.form->address);
+    }
+    // The same for another address that means something to the instruction, such
+    // as where it goes.
+    std::optional<uint64_t> find_address(const Execution &execution, const Setting &setting,
+                                         uint64_t address) const;
 
   private:
     void find_images();

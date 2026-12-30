@@ -145,6 +145,8 @@ ifeq ($(HOST_OS),Darwin)
 	@codesign -s - -f ~/.idapro/plugins/$(PLUGIN_NAME)*.dylib 2>/dev/null || true
 endif
 	@cp python/chernobog_evidence.py python/chernobog_trace_view.py ~/.idapro/plugins/
+	@mkdir -p ~/.idapro/plugins/chernobog_trace
+	@cp python/chernobog_trace/*.py ~/.idapro/plugins/chernobog_trace/
 	@echo "Done!"
 
 help:

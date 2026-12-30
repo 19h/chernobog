@@ -1,0 +1,164 @@
+"""How the database shows recorded code, and where."""
+
+import ida_bytes
+import ida_funcs
+import ida_hexrays
+import ida_idaapi
+import ida_idp
+import ida_kernwin
+import ida_lines
+import ida_name
+import ida_segment
+import ida_segregs
+import ida_ua
+
+
+def database_address(event, member="database_address"):
+    """The address of an instruction in the database, or nothing."""
+    return None if event[member] is None else int(event[member], 16)
+
+
+# ---- Texts ----
+
+
+def location_text(address):
+    """The name of a place in the database, such as "main+0x10"."""
+    function = ida_funcs.get_func(address)
+    start = function.start_ea if function else address
+    name = ida_name.get_short_name(start)
+    if name:
+        return name if start == address else "%s+%#x" % (name, address - start)
+    segment = ida_segment.getseg(address)
+    return ida_segment.get_segm_name(segment) if segment else ""
+
+
+def bytes_text(data):
+    """Bytes in the order of their addresses, for data in hexadecimal digits."""
+    return " ".join(data[at : at + 2] for at in range(0, len(data), 2))
+
+
+def is_decoded_alike(address, size, mode):
+    """Whether the database would decode an instruction as it ran."""
+    if mode in ("a32", "thumb"):
+        state = ida_segregs.get_sreg(address, ida_idp.str2reg("T"))
+        if state not in (ida_idaapi.BADSEL, int(mode == "thumb")):
+            return False
+    return ida_ua.decode_insn(ida_ua.insn_t(), address) == size
+
+
+def instruction_text(event):
+    """The instruction as the database shows it if that is what ran, or its bytes."""
+    if event["bytes"] is None:
+        return ""
+    address = database_address(event)
+    size = len(event["bytes"]) // 2
+    if event["code"] in ("same", "relocated") and is_decoded_alike(address, size, event["mode"]):
+        flags = ida_lines.GENDSM_FORCE_CODE | ida_lines.GENDSM_REMOVE_TAGS
+        text = ida_lines.generate_disasm_line(address, flags)
+        if text:
+            return text
+    return bytes_text(event["bytes"])
+
+
+def code_problem(event):
+    """Why the database cannot tell what ran, or nothing."""
+    if event["code"] != "different":
+        return None
+    return "The database has other bytes here: %s" % bytes_text(event["database_bytes"] or "")
+
+
+# ---- Finding ----
+
+
+def find_address(text):
+    """The address that a name, a number or an expression stands for, or nothing."""
+    address = ida_kernwin.str2ea(text.strip(), ida_kernwin.get_screen_ea())
+    return None if address in (None, ida_idaapi.BADADDR) else address
+
+
+def read_addresses(text):
+    """Options of a filter for "main", "0x401000" or "0x401000:0x402000".
+
+    Throws ValueError when the text does not stand for addresses.
+    """
+    first, colon, end = text.partition(":")
+    addresses = [find_address(part) for part in ([first, end] if colon else [first])]
+    if None in addresses:
+        raise ValueError("%s is not an address" % (first if addresses[0] is None else end).strip())
+    if colon and addresses[0] >= addresses[1]:
+        raise ValueError("the end is not after the beginning")
+    # Code from elsewhere has the addresses of the recording.
+    is_known = ida_bytes.is_mapped(addresses[0])
+    name = "address" if is_known else "recorded_address"
+    return {name: ":".join("%#x" % address for address in addresses)}
+
+
+def function_range(address):
+    """The addresses of the function that contains an address, or nothing."""
+    function = ida_funcs.get_func(address)
+    if not function:
+        return None
+    ranges = ida_funcs.func_tail_iterator_t(function)
+    parts = []
+    is_valid = ranges.main()
+    while is_valid:
+        part = ranges.chunk()
+        parts.append("%#x:%#x" % (part.start_ea, part.end_ea))
+        is_valid = ranges.next()
+    return parts
+
+
+# ---- Showing ----
+
+
+def show_in_disassembly(address, takes_focus=False):
+    flags = ida_kernwin.UIJMP_IDAVIEW
+    if takes_focus:
+        flags |= ida_kernwin.UIJMP_ACTIVATE
+    return ida_kernwin.jumpto(address, -1, flags)
+
+
+def pseudocode_position(function, address):
+    """Column and line of what the decompiler made from an instruction, or nothing."""
+    items = function.get_eamap()
+    if address in items:
+        found = items[address]
+    else:
+        # Only the statement is known.
+        boundaries = function.get_boundaries()
+        found = [item for item, area in boundaries.items() if area.contains(address)]
+    for item in found:
+        column, line = function.find_item_coords(item)
+        if line >= 0:
+            return column, line
+    return None
+
+
+def cursor_line(view):
+    """The line with the cursor in a window with pseudocode."""
+    place = ida_kernwin.get_custom_viewer_place(view.ct, False)[0]
+    return ida_kernwin.place_t.as_simpleline_place_t(place).n
+
+
+def show_in_pseudocode(address, takes_focus=False):
+    """Shows the line of the pseudocode to which an address belongs."""
+    if not ida_hexrays.init_hexrays_plugin() or not ida_funcs.get_func(address):
+        return False
+    # This tells about a failure without a dialog.
+    if not ida_hexrays.decompile(address, ida_hexrays.hexrays_failure_t()):
+        return False
+    focused = ida_kernwin.get_current_widget()
+    flags = ida_hexrays.OPF_REUSE | ida_hexrays.OPF_NO_WAIT
+    view = ida_hexrays.open_pseudocode(address, flags)
+    if not view:
+        return False
+    # A window that is open already can stay where it was.
+    position = pseudocode_position(view.cfunc, address)
+    if position and cursor_line(view) != position[1]:
+        place = ida_kernwin.get_custom_viewer_place(view.ct, False)[0]
+        place = place.makeplace(None, position[1], 0)
+        # With a few lines above it.
+        ida_kernwin.jumpto(view.ct, place, position[0], min(position[1], 8))
+    if focused and not takes_focus:
+        ida_kernwin.activate_widget(focused, True)
+    return True

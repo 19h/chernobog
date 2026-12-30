@@ -307,14 +307,13 @@ std::optional<Filter> Mapping::filter(uint64_t first, uint64_t last) const
     return filter;
 }
 
-std::optional<uint64_t> Mapping::find_address(const Execution &execution,
-                                              const Setting &setting) const
+std::optional<uint64_t> Mapping::find_address(const Execution &execution, const Setting &setting,
+                                              uint64_t address) const
 {
     if (!is_usable())
         return std::nullopt;
     if (depends_on_space_ && !is_selected_space(setting.space))
         return std::nullopt;
-    const uint64_t address = execution.form->address;
     if (choice_.base)
     {
         const uint64_t offset = address - *choice_.base;

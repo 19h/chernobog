@@ -594,7 +594,15 @@ target_link_libraries(
                       chernobog_mba_smt_core chernobog::trace)
 
 # IDA's Python companions provide the workspaces for evidence and for execution recordings.
-foreach(_companion IN ITEMS chernobog_evidence.py chernobog_trace_view.py)
+file(
+    GLOB _companions
+    RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/python"
+    CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/python/chernobog_trace/*.py")
+add_custom_command(
+    TARGET chernobog
+    POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:chernobog>/chernobog_trace")
+foreach(_companion IN ITEMS chernobog_evidence.py chernobog_trace_view.py ${_companions})
     set_property(
         TARGET chernobog
         APPEND
@@ -777,6 +785,9 @@ if(BUILD_TESTING)
             add_test(NAME chernobog.stream_repair
                      COMMAND "${Python3_EXECUTABLE}" -I -B
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stream_repair.py")
+            add_test(NAME chernobog.trace_timeline
+                     COMMAND "${Python3_EXECUTABLE}" -B
+                             "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_trace_timeline.py")
             add_test(NAME chernobog.ida_runner
                      COMMAND "${Python3_EXECUTABLE}"
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_run_ida_smoke.py")

@@ -362,6 +362,7 @@ Attachment &Session::add(const fs::path &path)
 
 void Session::start(Attachment &attachment, std::shared_ptr<const LoadedRecording> known)
 {
+    ++revision_;
     if (attachment.job)
         abandon(std::move(attachment.job));
     attachment.state = Attachment::State::loading;
@@ -421,6 +422,7 @@ void Session::update()
 
 void Session::collect(Attachment &attachment)
 {
+    ++revision_;
     const std::shared_ptr<LoadJob> job = std::move(attachment.job);
     attachment.job.reset();
     const LoadJob::Result &result = job->result();
@@ -495,25 +497,31 @@ bool Session::is_twin(Attachment &attachment)
     return false;
 }
 
-void Session::check_file(Attachment &attachment) const
+void Session::set_file(Attachment &attachment, Cache::SourceState state)
+{
+    revision_ += attachment.file != state;
+    attachment.file = state;
+}
+
+void Session::check_file(Attachment &attachment)
 {
     const LoadedRecording &loaded = *attachment.loaded;
     const std::optional<FileState> now = FileState::find(attachment.path);
     if (!now)
     {
         // What was loaded stays usable.
-        attachment.file = Cache::SourceState::missing;
+        set_file(attachment, Cache::SourceState::missing);
         return;
     }
     if (!loaded.file || *now == *loaded.file)
     {
         if (attachment.file == Cache::SourceState::missing && loaded.file)
-            attachment.file = Cache::SourceState::present;
+            set_file(attachment, Cache::SourceState::present);
         return;
     }
     if (attachment.file == Cache::SourceState::changed)
         return;
-    attachment.file = Cache::SourceState::changed;
+    set_file(attachment, Cache::SourceState::changed);
     LoadedRecording stale = loaded;
     stale.mapping.set_stale();
     attachment.loaded = std::make_shared<const LoadedRecording>(std::move(stale));
@@ -521,6 +529,7 @@ void Session::check_file(Attachment &attachment) const
 
 uint32_t Session::attach(const fs::path &path, bool is_temporary)
 {
+    ++revision_;
     const fs::path full = fs::u8path(full_name(path));
     for (const std::unique_ptr<Attachment> &attachment : attachments_)
         if (attachment->path == full)
@@ -562,12 +571,14 @@ bool Session::cancel(uint32_t number)
     abandon(std::move(attachment.job));
     attachment.job.reset();
     attachment.state = Attachment::State::cancelled;
+    ++revision_;
     return true;
 }
 
 void Session::activate(uint32_t number)
 {
     active_ = get(number).number;
+    ++revision_;
     save();
 }
 
@@ -584,6 +595,7 @@ void Session::detach(uint32_t number)
 
 void Session::erase(uint32_t number)
 {
+    ++revision_;
     attachments_.erase(std::remove_if(attachments_.begin(), attachments_.end(),
                                       [&](const std::unique_ptr<Attachment> &attachment)
                                       { return attachment->number == number; }),
@@ -593,6 +605,7 @@ void Session::erase(uint32_t number)
 void Session::set_scope(uint32_t number, const Scope &scope)
 {
     get(number).scope = scope;
+    ++revision_;
     save();
 }
 
@@ -604,6 +617,7 @@ void Session::set_labels(uint32_t number, const Workspace::Labels &labels)
     if (workspace_ && !attachment.is_temporary)
         workspace_->set_labels(attachment.key, labels);
     attachment.labels = labels;
+    ++revision_;
 }
 
 // Another process can have changed them, so that they are always read again.
@@ -621,13 +635,14 @@ void Session::change_bookmarks(uint32_t number,
     if (attachment.key.empty())
         throw std::invalid_argument("the recording has to be loaded first");
     if (workspace_ && !attachment.is_temporary)
-    {
         workspace_->change_bookmarks(attachment.key, change);
-        return;
+    else
+    {
+        Workspace::Bookmarks changed = attachment.bookmarks;
+        change(changed);
+        attachment.bookmarks = std::move(changed);
     }
-    Workspace::Bookmarks changed = attachment.bookmarks;
-    change(changed);
-    attachment.bookmarks = std::move(changed);
+    ++revision_;
 }
 
 bool Session::set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording> mapped)
@@ -638,6 +653,7 @@ bool Session::set_mapping(uint32_t number, std::shared_ptr<const LoadedRecording
         return false;
     attachment.choice = mapped->mapping.choice();
     attachment.loaded = std::move(mapped);
+    ++revision_;
     save();
     return true;
 }

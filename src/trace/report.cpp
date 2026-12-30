@@ -278,14 +278,6 @@ Value count_contexts(const Summary &summary)
         uint64_t(std::unique(contexts.begin(), contexts.end()) - contexts.begin()));
 }
 
-uint64_t count_windows(const Summary &summary)
-{
-    uint64_t count = 0;
-    for (size_t at = 0; at < summary.windows.size(); ++at)
-        count += !at || summary.windows[at].window != summary.windows[at - 1].window;
-    return count;
-}
-
 struct PageCounts
 {
     uint64_t read = 0, changed = 0;
@@ -409,6 +401,14 @@ Value describe_recording(const OpenTrace &trace)
     result.set("properties", std::move(properties));
     result.set("lanes", std::move(lanes));
     return result;
+}
+
+uint64_t count_windows(const Summary &summary)
+{
+    uint64_t count = 0;
+    for (size_t at = 0; at < summary.windows.size(); ++at)
+        count += !at || summary.windows[at].window != summary.windows[at - 1].window;
+    return count;
 }
 
 Value describe_statistics(const Store &store, const Summary &summary, Progress *progress)

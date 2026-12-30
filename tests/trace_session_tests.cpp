@@ -349,6 +349,7 @@ void test_answers(const std::string &folder, const Place &place)
     check_text(get(status, {"file"}), "\"present\"", "its file is there");
     check_text(get(status, {"active"}), "true", "the first recording is the active one");
     check_text(get(status, {"details", "mode"}), "\"user\"", "its mode");
+    check_text(get(status, {"details", "windows"}), "1", "its windows");
     check_text(get(status, {"labels"}), R"({"name":"programs","tags":[],"notes":""})",
                "its name is that of the file");
     check_text(get(status, {"progress"}), "null", "nothing goes on");
@@ -377,6 +378,9 @@ void test_answers(const std::string &folder, const Place &place)
                "events of the program in one process");
     check_text(rows(desk.ask("events", 0, R"({"program":true,"before":15,"limit":1})"), {"event"}),
                "13", "events before another one");
+    const char *const calls = R"({"type":["call","return","jump"]})";
+    check_text(rows(desk.ask("events", 0, calls), {"event", "target", "database_target"}),
+               "3 0x558123401001 -, 8 0x558123401001 -", "calls in the other process");
     check_text(error_of(desk.ask("events", 0, R"({"address":"0x20000"})")), "\"unmapped\"",
                "an address that the program does not have");
     check_text(get(desk.ask("events", 0, R"({"address":"0x11001","count":true})"), {"count"}), "0",
@@ -384,6 +388,9 @@ void test_answers(const std::string &folder, const Place &place)
 
     chosen = desk.ask("select", 0, R"({"all_spaces":true})");
     check_text(get(chosen, {"mapping"}), "\"verified\"", "all processes were chosen");
+    check_text(rows(desk.ask("events", 0, calls), {"event", "target", "database_target"}),
+               "3 0x558123401001 0x11001, 8 0x558123401001 0x11001",
+               "where the database shows the targets of calls");
     check_text(rows(desk.ask("coverage"),
                     {"address", "size", "executions", "versions", "matching", "code"}),
                "0x11000 1 1 1 1 same, 0x11001 2 8 1 8 same, 0x11003 1 6 1 6 same, "
@@ -531,6 +538,26 @@ void test_answers(const std::string &folder, const Place &place)
     check_text(rows(desk.ask("list"), {"recording", "active"}), "1 yes, 3 no",
                "the rest is still there");
     check(fs::exists(folder + "/machine.rxt"), "the file of a detached recording stays");
+
+    // Somebody who shows recordings only has to compare one number.
+    std::string before = get(desk.ask("list"), {"revision"});
+    for (const char *name : {"list", "status", "events", "coverage", "bookmarks", "modules"})
+        desk.ask(name);
+    check_text(get(desk.ask("list"), {"revision"}), before, "questions change nothing");
+    const std::vector<std::pair<const char *, const char *>> changes = {
+        {"select", R"({"context":2})"},         {"select", R"({"everything":true})"},
+        {"select", R"({"spaces":[0]})"},        {"select", ""},
+        {"describe", R"({"notes":"changed"})"}, {"bookmarks", R"({"set":3,"name":"x"})"},
+        {"bookmarks", R"({"remove":3})"},       {"detach", ""},
+    };
+    for (const auto &[name, options] : changes)
+    {
+        const Value answer = desk.ask(name, 1, options);
+        check(!answer.find("error"), std::string(name) + " " + options + ": " + answer.json());
+        const std::string after = get(desk.ask("list"), {"revision"});
+        check(after != before, std::string("a change by ") + name + " " + options);
+        before = after;
+    }
 }
 
 // A trace with one-byte instructions at these offsets from 0x401000.

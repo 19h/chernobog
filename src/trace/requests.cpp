@@ -29,9 +29,14 @@ std::vector<PlacedCode> place_events(Table &table, const LoadedRecording &record
     {
         const uint64_t event = *table.rows[row].find("event")->get_number();
         const Execution execution = store.execution(event);
-        const std::optional<uint64_t> address =
-            recording.mapping.find_address(execution, settings.setting(event));
+        const Setting setting = settings.setting(event);
+        const std::optional<uint64_t> address = recording.mapping.find_address(execution, setting);
         table.rows[row].set("database_address", address ? Value::address(*address) : Value());
+        const std::string *target = table.rows[row].find("target")->get_text();
+        const std::optional<uint64_t> reached =
+            target ? recording.mapping.find_address(execution, setting, *parse_number(*target))
+                   : std::nullopt;
+        table.rows[row].set("database_target", reached ? Value::address(*reached) : Value());
         if (address)
             places.push_back({row, *address, execution.form});
     }
@@ -82,6 +87,13 @@ Value describe_labels(const Attachment &attachment)
     return value;
 }
 
+Value describe_details(const LoadedRecording &recording)
+{
+    Value details = describe_recording(recording.trace);
+    details.set("windows", Value::number(count_windows(*recording.trace.summary)));
+    return details;
+}
+
 Value describe_attachment(const Context &context, const Attachment &attachment)
 {
     const LoadedRecording *loaded = attachment.loaded.get();
@@ -97,7 +109,7 @@ Value describe_attachment(const Context &context, const Attachment &attachment)
     result.set("warnings", list_texts(attachment.warnings));
     result.set("scope", describe_scope(attachment.scope));
     result.set("choice", describe_choice(attachment.choice));
-    result.set("details", loaded ? describe_recording(loaded->trace) : Value());
+    result.set("details", loaded ? describe_details(*loaded) : Value());
     result.set("program", loaded ? describe_mapping(loaded->store(), loaded->mapping) : Value());
     return result;
 }
@@ -164,6 +176,8 @@ Value ask_list(const Context &context, Options &options)
         table.rows.push_back(std::move(row));
     }
     Value result = table.value();
+    // While it stays the same, "status" and "bookmarks" have the same answers.
+    result.set("revision", Value::number(context.session.revision()));
     // Why the list is lost with the session.
     result.set("problem", describe_text(context.session.problem()));
     return result;

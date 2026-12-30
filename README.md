@@ -329,6 +329,11 @@ variable is set) as `chernobog.dylib`/`.so`/`.dll` (no `64` suffix):
 - Linux: `$IDASDK/bin/plugins/chernobog.so` → `~/.idapro/plugins/`
 - Windows: `$IDASDK\bin\plugins\chernobog.dll` → `%APPDATA%\Hex-Rays\IDA Pro\plugins\`
 
+The windows for evidence and for execution recordings are written in Python. They
+are beside the built plugin, and belong into the same directory:
+`chernobog_evidence.py`, `chernobog_trace_view.py` and the directory
+`chernobog_trace`.
+
 Plugin discovery order is not treated as decompiler availability. If Chernobog
 loads before the Hex-Rays dispatcher is ready, it logs a waiting message and
 retries from loader/database notifications plus a bounded deferred GUI timer.
@@ -559,7 +564,8 @@ selected recording, the tabs show and change
 - the modules that were loaded.
 
 *Activate*, or a double click, chooses the recording that everything else uses.
-*Cache* shows what was derived from recordings, and removes it.
+*Cache* shows what was derived from recordings, and removes it. *Timeline* opens
+[the executed instructions](#browse-the-execution-timeline) of the selected one.
 
 Scripts can do the same:
 
@@ -600,7 +606,11 @@ can also be text such as `"0x401200"`. Unknown options are errors.
 Questions about everything else in the recording are always answered. The bytes
 that ran are compared with the database: `code` is `same`, `relocated` (only
 fixups differ), `different` or `unknown`, and rows of events then have both
-versions. An address space of a machine is never presented as a process.
+versions. An address space of a machine is never presented as a process. Rows of
+events have `database_address` for the instruction, and `database_target` for
+where a branch went; both are `null` outside of the program. `revision` in
+`chernobog_trace_list()` grows whenever something about the recordings of the
+database has changed, except for the progress of loading.
 
 | Function | Options |
 |---|---|
@@ -649,6 +659,56 @@ or `manual`, and `unusable` tells why others were left out. The limits that were
 set with `chernobog_trace_select()` apply to each recording. Other limits by
 windows, events, threads, processes or modules mean something else in every
 recording, and are refused.
+
+### Browse the Execution Timeline
+
+**Chernobog → Execution Timeline** shows every executed instruction of a
+recording in its order. Only the rows that can be seen are loaded, so that long
+recordings open as fast as short ones. *Show recorded executions* in the context
+menu of the disassembly and of the pseudocode opens it for the current address.
+
+A row has the number of the event, the thread or CPU, the address, the
+instruction from the database, and an observation: whether a conditional branch
+was `Taken`, where an indirect one went, which registers and memory changed if
+the recording has them, and whether the instruction faulted. Processes and
+windows have columns when there are several. Right-click the titles to choose
+columns. What happened between instructions has rows of its own: gaps, new
+windows, switches of threads and address spaces, exceptions, system calls and
+modules. When the bytes that ran differ from the database, or are not part of it,
+the row shows these bytes and not the instruction of the database.
+
+| Key | |
+|---|---|
+| Up, Down, Page Up, Page Down, Home, End | Previous and next row, page, or the first and last event |
+| O, Shift+O | Next and previous execution of the instruction |
+| C, Shift+C | Next and previous call |
+| R | From a call to its return, and back |
+| V, Shift+V | Next and previous change of a register or of memory |
+| G | Go to the number of an event |
+| B | Set or change a bookmark |
+| Enter, F5 | Go to the disassembly or the pseudocode |
+| Esc, Ctrl+Enter | Back to the event before a jump, and forward again |
+| Ctrl+C | Copy the row |
+
+*Follow in* keeps the disassembly, the pseudocode or both at the current
+instruction while the timeline has the keyboard. The context menu also has the
+first and the last execution, the start of each window, and conditions made from
+the current row.
+
+The lists above the rows choose the type of event, the thread, process or CPU,
+the module and the window; the field takes a name, an address or a range of the
+database. *More* adds changes of a register, uses of memory, address spaces and
+ranges of events. Navigation stays inside of these conditions. A jump to a hidden
+event goes to the next one that is shown, and says so. Conditions that the
+recording cannot answer are refused with the reason, and never look like an empty
+result.
+
+A return is found by following calls and returns. When there is a gap or something
+else that makes it uncertain, the window tells why. Choosing single invocations of
+a function is not possible yet.
+
+*Bookmarks* opens the marked events beside the rows, in their groups. They can be
+exported to a file, and imported for the same recording on another computer.
 
 ### Environment Variables
 
@@ -1167,7 +1227,8 @@ in it (`CHERNOBOG_TRACE_PROBE`). It compares the coverage with single events and
 with the bytes of the database, also after the program was rebased and patched,
 and checks that nothing in the database has changed. `tests/ida_trace_view_probe.py`
 uses the window for recordings in the graphical IDA, where `xvfb-run` can take the
-place of a display.
+place of a display. `tests/ida_trace_timeline_probe.py` does the same with the
+timeline, and compares where its keys lead with a list of all events.
 
 The program-model test target is independent of both the IDA SDK and rax;
 it also provides optional reproducible [hashing benchmarks](tests/PROGRAM_MODEL_BENCHMARK.md).

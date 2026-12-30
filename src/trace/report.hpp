@@ -34,6 +34,8 @@ struct Table
 
 // What a recording contains, where it comes from and how it ended.
 Value describe_recording(const OpenTrace &trace);
+// A window counts once when several lanes have a part of it.
+uint64_t count_windows(const Summary &summary);
 // How much code and memory was used, and what the recording takes.
 Value describe_statistics(const Store &store, const Summary &summary, Progress *progress = nullptr);
 // Events from number `from` on.
