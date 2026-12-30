@@ -1,4 +1,10 @@
+[← MBA records](README.md)
+
 # CoBRA validation and promotion
+
+This record describes the validation that made CoBRA the default generator. The current
+contract is in the [CoBRA chapter](../../specifications/mba/cobra.md) and in
+[synthesis](../../specifications/mba/synthesis.md).
 
 The runtime default is `cobra` when `CHERNOBOG_WITH_COBRA=ON`.
 `CHERNOBOG_MBA_BACKEND=legacy` selects the retained generator. Builds with
@@ -174,7 +180,7 @@ The default-promotion basis is revision
 and qualified by [native acceptance](https://github.com/19h/chernobog/actions/runs/39439056116).
 All six IDA 9.4 targets passed the complete paired corpus and compiled oracles,
 504 CoBRA SDK positives, 186 negative mutation rejections, and six Legacy
-fallback controls. The [promotion receipt](records/mba/MBA_COBRA_PROMOTION.json) preserves
+fallback controls. The [promotion receipt](MBA_COBRA_PROMOTION.json) preserves
 the exact source, vendor, fixture, and per-target report digests, plus the
 measured phase distributions. Full records are retained in that acceptance
 run's `cobra-native-*` and `cobra-promotion-result` artifacts. These measurements
@@ -226,10 +232,154 @@ own exact-revision build and acceptance evidence.
 | GCC loop-counter copies can carry `DONT_COMB` and split metadata without changing their copy semantics. | High | Model only direct propagatable ordinary copies, preserve the original instruction and flags, exclude protected copies from replacement, and continue rejecting `DONT_PROP`, assertions, persistence, floating-point instructions, and memory barriers. |
 | Native installer identity does not establish license or decompiler entitlement. | High | Require actual provisioning, plugin loading, SDK execution, and unsigned oracle completion. |
 
-The implementation follows the descriptive scope and assumptions of
-`MBA_COBRA_SPEC.md` (QG1-QG2), separates candidate/SDK/installed boundaries (QG3),
+The implementation follows the descriptive scope and assumptions of its integration
+specification (QG1-QG2), separates candidate/SDK/installed boundaries (QG3),
 uses explicit ns/B/bit units (QG4), rejects stale/late/malformed emissions (QG5),
 records source, dependency, installer, and artifact identities (QG6), and bounds
 the additional findings above (QG7). Native promotion is an independently
 executed gate; its qualifying receipt and subsequent exact-revision CI evidence
 remain distinct.
+
+## Frozen positive fixture set
+
+This section freezes 42 cases in six categories. A later implementation
+transcribes them into `tests/fixtures/mba_cobra_positive_manifest.json` with each
+ID's exact typed input AST, typed reference AST, widths, profile limits, counting
+rules, and thresholds. Freeze that manifest and its source hash before collecting
+promotion results; do not substitute easier inputs or relax thresholds in response
+to failures. The definitions here, not a backend's rendered text, identify the cases.
+
+All variables are unconstrained at their stated widths, and every arithmetic
+operation wraps at its own result width. Distinct names denote distinct variables.
+Define the following AST constructors at width `w`:
+
+```text
+M_w         = 2^w - 1
+A_w         = sum(2^j for even j in [0, w))
+S_w(a,b)    = (a ^ b) + (2 * (a & b))
+J_w(a)      = (a + ~a) + 1
+L_w(x,y)    = (((x | y) + (x & y)) - x) - y
+P_w(u)      = (u & A_w) + (u & (M_w ^ A_w))
+R_w(x,y,z)  = (x + y) + z
+```
+
+All constructor constants have width `w`. `M_w`, `A_w`, and `M_w ^ A_w` are
+precomputed constant literals, not runtime mask-construction ASTs. Construct them
+without undefined host shifts. The other helpers expand literally into typed
+terms; they are not opaque calls or pre-simplified identities. Sums associate
+left, `a^2` as a power means `a*a`, and
+`a^3` as a power means `(a*a)*a`; table degree parameters use those multiplications,
+not XOR. Materialized nodes count every occurrence, including constants and
+conversions, even when the input uses shared DAG nodes. Reference ASTs are fixed
+oracles; a backend can produce a different equivalent output meeting every gate.
+
+Input families and their reference ASTs are:
+
+| Family | Exact input | Reference |
+|---|---|---|
+| LIN | Start with `S_w(S_w(x,y),z)`; for `j=4..t`, append `+ J_w(q_j)` in increasing `j` | `R_w(x,y,z)` |
+| SEMI | `P_w(u)`; `u=x:w` for `native`, or `u=zext(y:w-8 -> w)` for `zext` | The complete typed term `u` |
+| POLY | Degree `d` power of `S_w(x,y)` expanded as above | Same expanded power of `(x+y)` |
+| MIXP-A | `(x ^ y) * ((x & z) + (x \| z))` | `(x ^ y) * (x + z)` |
+| MIXP-B | `S_w(x,y) * S_w(z,q)` | `(x+y) * (z+q)` |
+| OPAQ | `L_w(x,y) + k`, including the explicit addition when `k=0` | `Constant(k,w)` |
+| NEST-Z | `S_W(zext(S_w(x,y):w -> W), z:W)` | `zext((x+y):w -> W) + z` |
+| NEST-S | `S_W(sar_W(sext(S_w(x,y):w -> W),1), z:W)` | `sar_W(sext((x+y):w -> W),1) + z` |
+
+For NEST, `x` and `y` have inner width `w`, `z` has outer width `W`, and the
+SAR count is the 8-bit constant one. The `1` is a bit shift count, not a byte
+displacement. NEST-Z and NEST-S preserve their conversion and SAR boundaries.
+
+The following term costs use the current core model: constants/variables cost
+zero; each operator, including a conversion, costs one. The node column counts
+the reference AST before SDK emission. Emitted costs use the existing site model
+on both sides; ctree integer casts cost zero. Do not compare costs from different
+models or count CoBRA's opaque variables instead of the restored typed terms.
+
+| Fixture ID | Width `w` or `w -> W` | Family and parameter | Input term cost | Reference term cost | Reference nodes |
+|---|---|---|---:|---:|---:|
+| POS-LIN-01 | 8 | LIN, t=3 | 12 | 2 | 5 |
+| POS-LIN-02 | 16 | LIN, t=4 | 16 | 2 | 5 |
+| POS-LIN-03 | 24 | LIN, t=5 | 20 | 2 | 5 |
+| POS-LIN-04 | 32 | LIN, t=6 | 24 | 2 | 5 |
+| POS-LIN-05 | 40 | LIN, t=7 | 28 | 2 | 5 |
+| POS-LIN-06 | 48 | LIN, t=8 | 32 | 2 | 5 |
+| POS-LIN-07 | 56 | LIN, t=7 | 28 | 2 | 5 |
+| POS-LIN-08 | 64 | LIN, t=8 | 32 | 2 | 5 |
+| POS-SEMI-01 | 8 | SEMI, native | 3 | 0 | 1 |
+| POS-SEMI-02 | 16 | SEMI, zext | 5 | 1 | 2 |
+| POS-SEMI-03 | 24 | SEMI, native | 3 | 0 | 1 |
+| POS-SEMI-04 | 32 | SEMI, zext | 5 | 1 | 2 |
+| POS-SEMI-05 | 40 | SEMI, native | 3 | 0 | 1 |
+| POS-SEMI-06 | 48 | SEMI, zext | 5 | 1 | 2 |
+| POS-SEMI-07 | 56 | SEMI, native | 3 | 0 | 1 |
+| POS-SEMI-08 | 64 | SEMI, zext | 5 | 1 | 2 |
+| POS-POLY-01 | 8 | POLY, d=2 | 9 | 3 | 7 |
+| POS-POLY-02 | 16 | POLY, d=3 | 14 | 5 | 11 |
+| POS-POLY-03 | 24 | POLY, d=2 | 9 | 3 | 7 |
+| POS-POLY-04 | 32 | POLY, d=3 | 14 | 5 | 11 |
+| POS-POLY-05 | 40 | POLY, d=2 | 9 | 3 | 7 |
+| POS-POLY-06 | 48 | POLY, d=3 | 14 | 5 | 11 |
+| POS-POLY-07 | 56 | POLY, d=2 | 9 | 3 | 7 |
+| POS-POLY-08 | 64 | POLY, d=3 | 14 | 5 | 11 |
+| POS-MIXP-01 | 16 | MIXP-A | 5 | 3 | 7 |
+| POS-MIXP-02 | 16 | MIXP-B | 9 | 3 | 7 |
+| POS-MIXP-03 | 32 | MIXP-A | 5 | 3 | 7 |
+| POS-MIXP-04 | 32 | MIXP-B | 9 | 3 | 7 |
+| POS-MIXP-05 | 64 | MIXP-A | 5 | 3 | 7 |
+| POS-MIXP-06 | 64 | MIXP-B | 9 | 3 | 7 |
+| POS-OPAQ-01 | 8 | OPAQ, k=0 | 6 | 0 | 1 |
+| POS-OPAQ-02 | 16 | OPAQ, k=0x5A | 6 | 0 | 1 |
+| POS-OPAQ-03 | 32 | OPAQ, k=0 | 6 | 0 | 1 |
+| POS-OPAQ-04 | 64 | OPAQ, k=0xA5 | 6 | 0 | 1 |
+| POS-OPAQ-05 | 32 | OPAQ, k=M_32 | 6 | 0 | 1 |
+| POS-OPAQ-06 | 64 | OPAQ, k=M_64 | 6 | 0 | 1 |
+| POS-NEST-01 | 8 -> 64 | NEST-Z | 14 | 3 | 6 |
+| POS-NEST-02 | 8 -> 64 | NEST-S | 16 | 4 | 8 |
+| POS-NEST-03 | 16 -> 32 | NEST-Z | 14 | 3 | 6 |
+| POS-NEST-04 | 16 -> 32 | NEST-S | 16 | 4 | 8 |
+| POS-NEST-05 | 32 -> 64 | NEST-Z | 14 | 3 | 6 |
+| POS-NEST-06 | 32 -> 64 | NEST-S | 16 | 4 | 8 |
+
+For every case, require an attributed CoBRA candidate (`has_candidate=true`),
+accepted UNSAT mismatches at the candidate and actual emitted-expression
+boundaries, strict reduction under both term and emitted cost models, and
+preserved effects. A catalog hit or retained specialized reduction alone does
+not count as a CoBRA success. The fixed raw input costs above precede optimization;
+also check strict reduction against the actual unchanged site at application.
+Use actual SDK emission for the emitted boundary, not a second term renderer.
+Report each exercised emission route and its widths; an unsupported required
+case is a failed promotion gate, not a pass or an unreported skip.
+
+LIN outputs have at most seven restored materialized nodes. Their extra raw
+inputs cancel, so this bound does not require representing eight surviving
+independent inputs in seven nodes. SEMI outputs retain the full typed input and
+contain no redundant zero-extension mask after restoration. POLY requires
+`2 * C_out <= C_in` separately in both cost models, without floating-point ratios.
+MIXP requires strict reduction, with no additional ratio. OPAQ outputs have one
+restored node and empty canonical adapter support; raw upstream names remain
+subject to validation. NEST requires independently proved inner and outer region
+reductions and a proof of the actual emitted complete expression; arithmetic
+cannot move across conversions or SAR to satisfy the node/cost target.
+
+During specification planning, a transient independent word evaluator checked
+212,992 comparisons: all 65,536 byte pairs for each of POS-POLY-01 and
+POS-OPAQ-01, plus 2,048 deterministic word assignments for each other fixture.
+For replay, visit the table in order with one Python `random.Random(0xC0B4A)`;
+generate each non-exhaustive assignment with `getrandbits(native_width)` in
+variable order `x,y,z,q` or `x,y,z,q_4,...,q_t`, omitting absent names. Exhaustive
+byte pairs visit `x` then `y` in increasing order and do not consume RNG values.
+These checks establish neither CoBRA coverage nor emitted-code equivalence.
+The harness was transient; this observation is not a source-hashed validation
+receipt and does not update historical artifacts. The implementation must obtain
+its own formal and shipped-path evidence for the frozen definitions.
+
+Compare legacy and CoBRA on identical immutable fixtures, IDA versions, analysis
+profiles, and machine conditions. Report solved/applied counts, proof outcomes,
+phase timing distributions, maximum observed overshoot, and peak memory. Existing
+required reductions must remain covered by CoBRA or the retained specialized
+paths. An expression whose proof times out remains unchanged.
+
+Upstream aggregate simplification rates are not acceptance thresholds for
+chernobog. Runtime improvement and corpus coverage are unknown until measured.
+Do not require a global speedup as a mathematical property of a smaller candidate.

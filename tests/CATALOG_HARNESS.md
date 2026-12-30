@@ -94,7 +94,7 @@ Both current controls terminated with SIGABRT (Python subprocess return code
 `build/compile_commands.json` and linked with existing catalog objects and the Z3
 archive, without modifying shared build outputs. The baseline and current guard
 sources, executables and `runs.json` are retained under
-`/var/folders/m5/xcy1lpz12mb19rld1y8vxphh0000gn/T/chernobog-catalog-integration-hcil8912`.
+`$TMPDIR/chernobog-catalog-integration-hcil8912`.
 
 ## Deterministic baseline control
 
@@ -108,7 +108,7 @@ destructor/registry stack above and opcode `0x114`.
 Local investigation artifacts, outside the repository, were recorded under:
 
 ```text
-/var/folders/m5/xcy1lpz12mb19rld1y8vxphh0000gn/T/
+$TMPDIR/
   chernobog-catalog-rejection-_8pvmc_j/  # Baseline source, executable, run.json
   chernobog-catalog-after-_e3xhlfq/      # Corrected executable, runs.json
   chernobog-catalog-guards-a8uyxpri/     # Guard variants, sources, runs.json
@@ -118,9 +118,9 @@ The baseline debugger command was:
 
 ```sh
 lldb --batch \
-  -o 'settings set target.env-vars DYLD_LIBRARY_PATH=/Users/int/dev/ida-sdk/src/lib/arm64_mac_64' \
+  -o "settings set target.env-vars DYLD_LIBRARY_PATH=$IDASDK/src/lib/arm64_mac_64" \
   -o run -k bt -k 'register read x0 x1 x8 pc lr' \
-  /var/folders/m5/xcy1lpz12mb19rld1y8vxphh0000gn/T/chernobog-catalog-rejection-_8pvmc_j/catalog_rejection_before
+  "$TMPDIR/chernobog-catalog-rejection-_8pvmc_j/catalog_rejection_before"
 ```
 
 ## Assumptions and scope
@@ -171,7 +171,7 @@ These names identify the local controlled failures, not the unidentified CI
 failure. Both executions used the same catalog and bundled Z3 4.16.0 library;
 the baseline registry additionally printed per-rule timings. This is a
 functional deadline test, not a performance comparison. Retained outputs:
-`/var/folders/m5/xcy1lpz12mb19rld1y8vxphh0000gn/T/chernobog-ci102-paused-y5mugn02/results.json`.
+`$TMPDIR/chernobog-ci102-paused-y5mugn02/results.json`.
 
 The final full native build and all 11 CTest targets passed; the catalog
 target took 3.12 s within a 7.56 s suite run. Compiler-command inspection

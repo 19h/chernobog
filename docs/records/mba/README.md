@@ -26,6 +26,15 @@ look at expressions that matched no rule, and ask why.
 | [VMP_MBA_ADDRESS_EXTENTS](VMP_MBA_ADDRESS_EXTENTS.md) | Comparing the extent of address operands |
 | [VMP_MBA_LIVE_ADDRESS](VMP_MBA_LIVE_ADDRESS.md) | Address extents from the live SDK objects |
 
+## Synthesis
+
+| Record | Subject |
+|---|---|
+| [MBA_SMT](MBA_SMT.md) | Fixtures, checks and assumptions of the semantic pass |
+| [MBA_D810](MBA_D810.md) | Memory reads, loops and diagnostics, after a review of four binaries |
+| [MBA_COBRA_VALIDATION](MBA_COBRA_VALIDATION.md) | The checks that made CoBRA the default generator |
+| [ADDRESS_KEYED_RECOVERY](ADDRESS_KEYED_RECOVERY.md) | Expressions with addresses as keys |
+
 ## Diagnostics and audits
 
 | Record | Subject |
