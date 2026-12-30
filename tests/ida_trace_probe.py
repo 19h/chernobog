@@ -136,7 +136,9 @@ def main():
     require(answer("list")["rows"] == [], "a new database has recordings")
     require(error_of("events", 0) == "no-recording", "events of nothing")
     require(error_of("status", 7) == "no-recording", "status of nothing")
-    require(error_of("import", os.path.join(place, "missing.rxt"), nonsense=1) == "invalid", "options")
+    require(
+        error_of("import", os.path.join(place, "missing.rxt"), nonsense=1) == "invalid", "options"
+    )
     missing = answer("import", os.path.join(place, "missing.rxt"), temporary=True)["recording"]
     require(answer("status", missing, wait=60000)["status"] == "failed", "a missing file")
     answer("detach", missing)
