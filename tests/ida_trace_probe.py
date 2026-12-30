@@ -168,6 +168,10 @@ def check_overlay(recording, counts):
 def check_calls(recording):
     """Compare calls and returns with the analysis of IDA."""
     returned = 0
+    # A CPU can have run another thread of the system in between, which a recording of a
+    # machine does not show.
+    listed = next(row for row in answer("list")["rows"] if row["recording"] == recording)
+    is_program = listed["mode"] == "user"
     calls = answer("events", recording, program=True, type="call", limit=200)["rows"]
     for call in calls:
         # Another program can have the address, or the code can have changed.
@@ -196,7 +200,8 @@ def check_calls(recording):
         returned += 1
         back = end["rows"][0]
         require(int(back["database_address"], 16) == address + size, "the return to %x" % address)
-        require(end["certain"] and end["reason"] is None, "a return in a program is certain")
+        require(end["certain"] == is_program, "whether the return to %x is certain" % address)
+        require((end["reason"] is None) == is_program, "the reason: %s" % end["reason"])
         leaving = answer(
             "events",
             recording,
@@ -322,7 +327,7 @@ def main():
     require(answer("list")["rows"] == [], "a detached recording")
     require(database_digest() == before, "the database was changed")
     print(
-        "[chernobog][trace] PASS %s: %d processes, %d functions, %d addresses, %d executions, "
+        "[chernobog][trace] PASS %s: %d choices, %d functions, %d addresses, %d executions, "
         "%d calls that returned, code %s"
         % (
             ida_nalt.get_root_filename(),

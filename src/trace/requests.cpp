@@ -287,14 +287,22 @@ Value ask_contexts(const Context &context, Options &options)
     const Attachment &attachment = find_loaded(context);
     const std::shared_ptr<const LoadedRecording> loaded = attachment.loaded;
     Value start = start_answer(attachment);
-    Table contexts, spaces;
+    Table contexts;
+    Value spaces;
     context.run(
         [&](Progress *progress)
         {
             contexts = describe_contexts(loaded->store(), *loaded->trace.summary, progress);
-            spaces = describe_spaces(loaded->store(), progress);
+            try
+            {
+                spaces = Value::list(describe_spaces(loaded->store(), progress).rows);
+            }
+            catch (const UnavailableError &)
+            {
+                // The recording still has the rest of the answer.
+            }
         });
-    start.set("spaces", Value::list(std::move(spaces.rows)));
+    start.set("spaces", std::move(spaces));
     return finish_answer(std::move(start), std::move(contexts));
 }
 

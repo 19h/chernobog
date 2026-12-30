@@ -186,13 +186,8 @@ expect(
 "
     spaces
     "${machine}")
-expect(
-    0
-    "space,lane,process,program,path,translation,root,upper,tag,copy,instructions,first,last,end,status\n"
-    spaces
-    "${FIXTURES}/contexts.rxt"
-    --format
-    csv)
+# None is something else than not knowing them.
+expect(4 "~does not tell which address spaces were used" spaces "${FIXTURES}/contexts.rxt")
 execute_process(COMMAND ${TOOL} modules "${programs}" --format csv OUTPUT_VARIABLE modules)
 # The third one was loaded again at another address.
 if(NOT
@@ -296,7 +291,9 @@ expect(
     json)
 expect(2 "~there is no such module" events "${programs}" --module 6)
 expect(2 "~there is no such address space" events "${programs}" --space 3)
-expect(2 "~there is no such module" events "${WORK}/user.txt" --module 0)
+expect(4 "~does not tell which modules were loaded" events "${WORK}/user.txt" --module 0)
+expect(4 "~does not tell which address spaces were used" events "${WORK}/user.txt" --space 0)
+expect(4 "~does not tell which address spaces were used" spaces "${WORK}/user.txt")
 expect(2 "~--module: there is no such number" events "${programs}" --module 4294967296)
 expect(2 "~--module does not fit spaces" spaces "${programs}" --module 0)
 

@@ -1,5 +1,6 @@
 #include "report.hpp"
 #include "coverage.hpp"
+#include "options.hpp"
 #include "report_parts.hpp"
 #include <algorithm>
 #include <map>
@@ -624,6 +625,7 @@ Table describe_contexts(const Store &store, const Summary &summary, Progress *pr
 
 Table describe_spaces(const Store &store, Progress *progress)
 {
+    check_spaces(store, progress);
     const History &history = store.history(progress);
     // The last program that was loaded, if there are several.
     std::map<uint32_t, uint32_t> programs;
@@ -665,9 +667,8 @@ Table describe_spaces(const Store &store, Progress *progress)
 
 Table describe_modules(const Store &store, Progress *progress)
 {
+    check_modules(store, progress);
     const History &history = store.history(progress);
-    if (!store.recording().config().has(Capability::modules) && history.images().empty())
-        throw UnavailableError("the recording does not tell which modules were loaded");
     Table table;
     table.columns = {"module", "lane",      "space",   "process", "base",
                      "size",   "preferred", "program", "format",  "identity",

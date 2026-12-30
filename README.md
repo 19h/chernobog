@@ -472,6 +472,25 @@ chernobog-trace windows run.rxt                      # recording windows
 chernobog-trace export run.rxt -o run.jsonl          # all events (or --format csv)
 ```
 
+A recording can be limited to the part that matters. The rest of the run then stays
+fast, and `inspect` tells how many instructions were left out and why the recording
+ended. Offsets count from the first byte of an image, wherever it is loaded:
+
+```bash
+# From one instruction of a library until it reaches another one, up to 100 times
+rax-user --record run.rxt --record-module libexample.so \
+    --record-start-offset 0x1200 --record-end-offset 0x1290 \
+    --record-repeat --record-max-windows 100 program
+# Five million instructions of a kernel, from one of its functions on
+rax --record boot.rxt --backend emulator --arch x86-64 --kernel bzImage \
+    --record-module vmlinux --record-start 0xffffffff81659240 \
+    --record-limit 5000000
+```
+
+With `--record-module`, the recording of a machine knows where this image is, so that
+it fits a database of the same file. Without it, the address has to be chosen
+[by hand](#attach-recordings-to-a-database).
+
 `--format` selects `text`, `json`, `jsonl` or `csv`. JSON results have a `schema`
 number, and `next` tells where to go on (`--from` or `--before`) when `--limit`
 cut the result. `export` has no limit and needs little memory. A file gets its
@@ -481,8 +500,9 @@ and the exit status. The same input always gives the same output.
 The filters by registers and memory (`--changes`, `--reads`, `--writes`,
 `--accesses`) need a recording that has every such change. For others they fail
 with their own exit status instead of finding nothing. The same holds for a
-`--type` that the recording does not tell, and for `--process` when it does not
-have the processes of an emulated operating system.
+`--type` that the recording does not tell, for `--module` and `--space` when it does
+not have modules or address spaces, and for `--process` when it does not have the
+processes of an emulated operating system.
 
 `flow` is the type of an instruction. For a branch, `target` is where it really
 went, and `taken` tells whether a conditional one jumped. `before` and `after`
@@ -491,6 +511,9 @@ signals and exceptions, another thread or CPU that went on, changes of modules,
 memory maps, address spaces and privileges, and places where execution was left
 out. When another thread goes on after an instruction, `after` has what still
 happened to its own thread. Everything else comes `before` the next instruction.
+`after_gap` is true when instructions were left out right before this one, although
+the window went on. Between two windows anything can have run, so that `before` tells
+where a new one starts.
 
 `--return-of` and `--call-of` find the other end of a call by the addresses of
 the call and of the instruction behind it. A recursive function that was left in
@@ -1069,7 +1092,7 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_detach(recording)` | Remove a recording from this database; its file stays |
 | `chernobog_trace_cancel(recording)` | Stop loading a recording |
 | `chernobog_trace_modules(recording)` | Loaded modules, and which of them is the program |
-| `chernobog_trace_contexts(recording)` | Threads or CPUs, and address spaces |
+| `chernobog_trace_contexts(recording)` | Threads or CPUs, and address `spaces`, or null if the recording does not tell them |
 | `chernobog_trace_windows(recording)` | Recording windows |
 | `chernobog_trace_events(recording, options)` | Executed instructions in their order |
 | `chernobog_trace_coverage(recording, options)` | Executed addresses or functions with counts |
@@ -1284,6 +1307,23 @@ first configuration downloads zstd and SQLite;
 `CHERNOBOG_ZSTD_SOURCE_DIR` and `CHERNOBOG_SQLITE_SOURCE_DIR` name local copies
 instead. `chernobog_trace_benchmark --check FILE...` measures queries at random
 places of long recordings, and fails when one of them is too slow.
+
+`tests/trace_acceptance.py` checks the way from the recorder to the answers. It makes
+a small program and a small kernel, whose instructions it knows one by one, and
+records them with rax:
+
+```bash
+python3 tests/trace_acceptance.py --rax DIRECTORY --tool build-trace/chernobog-trace \
+    --idat "$CHERNOBOG_IDAT" --plugin "$CHERNOBOG_PLUGIN"
+```
+
+The recordings begin and end at different places, repeat, and have limits. Each must
+have exactly the instructions that the options ask for, count the others, and tell why
+it ended. The recording of the machine must show its address spaces and an exception,
+and older logs must have the same coverage without claiming anything that they do not
+have. With the last two options, the recordings are also attached to the programs in
+IDA. DIRECTORY has `rax` and `rax-user`. Logs of machines need a `rax` that was built
+with the feature `trace`, which `--rax-with-trace` can name.
 
 Disposable live-IDB scripts under `tests/ida_early_*_smoke.py` cover x86
 call/pop CFG recovery at native, flowchart, and codegen stages plus ARM64

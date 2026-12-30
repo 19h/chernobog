@@ -53,8 +53,12 @@ class Options
     std::set<std::string> known_;
 };
 
+// Throw UnavailableError when the recording does not tell which modules were
+// loaded, or which address spaces were used. This is not the same as none.
+void check_modules(const Store &store, Progress *progress = nullptr);
+void check_spaces(const Store &store, Progress *progress = nullptr);
 // Throws std::invalid_argument when the recording does not have a lane, module
-// or address space of the filter.
+// or address space of the filter, or UnavailableError as above.
 void check_filter(const Store &store, const Filter &filter, Progress *progress = nullptr);
 // The same for an event.
 void check_event(const Store &store, uint64_t event);

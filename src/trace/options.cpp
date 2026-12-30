@@ -313,6 +313,21 @@ void Options::finish() const
             throw std::invalid_argument("there is no option \"" + member.first + "\"");
 }
 
+void check_modules(const Store &store, Progress *progress)
+{
+    if (!store.recording().config().has(rxt::Capability::modules) &&
+        store.history(progress).images().empty())
+        throw UnavailableError("the recording does not tell which modules were loaded");
+}
+
+void check_spaces(const Store &store, Progress *progress)
+{
+    const rxt::Config &config = store.recording().config();
+    if (!config.has(rxt::Capability::domains) && !config.has(rxt::Capability::lifecycle) &&
+        store.history(progress).spaces().empty())
+        throw UnavailableError("the recording does not tell which address spaces were used");
+}
+
 void check_filter(const Store &store, const Filter &filter, Progress *progress)
 {
     const auto check = [](uint32_t number, size_t count, const char *what)
@@ -323,8 +338,12 @@ void check_filter(const Store &store, const Filter &filter, Progress *progress)
     if (filter.lane)
         check(*filter.lane, store.recording().lanes().size(), "lane");
     // Only they need the history.
+    if (!filter.images.empty())
+        check_modules(store, progress);
     for (const uint32_t image : filter.images)
         check(image, store.history(progress).images().size(), "module");
+    if (!filter.spaces.empty())
+        check_spaces(store, progress);
     for (const uint32_t space : filter.spaces)
         check(space, store.history(progress).spaces().size(), "address space");
 }

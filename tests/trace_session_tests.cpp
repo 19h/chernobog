@@ -813,6 +813,14 @@ void test_functions(const std::string &folder, const Place &place)
     write_offsets(path, "0033");
     desk.wait(desk.attach(path));
     desk.ask("select", 2, R"({"base":"0x400000"})");
+    // The log of a program knows neither modules nor address spaces, which is not
+    // the same as having none.
+    const Value contexts = desk.ask("contexts", 2);
+    check(contexts.find("spaces")->json() == "null" && contexts.find("rows")->items()->size() == 1,
+          "threads without address spaces: " + contexts.json());
+    for (const char *options : {R"({"module":0})", R"({"space":0})"})
+        check_text(error_of(desk.ask("events", 2, options)), "\"unavailable\"",
+                   std::string("a log cannot answer ") + options);
     desk.program.memory[0x1003] = 0x90;
     check_text(functions(R"({"functions":true,"recordings":[1,2]})"),
                "0x10ff0 19 3 2 0 0 11 -, 0x11003 13 5 3 0 8 11 - / 3null",
