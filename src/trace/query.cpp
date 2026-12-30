@@ -24,12 +24,8 @@ rxt::Capability capability_of(rxt::RegisterClass kind)
 // Appends the forms at these addresses.
 void add_forms(const Store::LaneData &data, const AddressRange &range, std::vector<uint32_t> &forms)
 {
-    const auto address_of = [&](uint32_t form) { return data.forms[form].address; };
-    auto at =
-        std::lower_bound(data.by_address.begin(), data.by_address.end(), range.first,
-                         [&](uint32_t form, uint64_t wanted) { return address_of(form) < wanted; });
-    for (; at != data.by_address.end() && address_of(*at) <= range.last; ++at)
-        forms.push_back(*at);
+    data.forms.each_at(range.first, range.last, [&](size_t number, const rxt::Form &)
+                       { forms.push_back(uint32_t(number)); });
 }
 
 void sort_unique(std::vector<uint32_t> &numbers)
@@ -158,7 +154,7 @@ void Query::keep_changing(const Store::LaneData &data, std::vector<uint32_t> &fo
     }
     const auto keeps_all = [&](uint32_t form)
     {
-        const std::vector<uint16_t> &changed = data.forms[form].cells;
+        const rxt::List<uint16_t> &changed = data.forms[form].cells;
         return std::none_of(changed.begin(), changed.end(),
                             [&](uint16_t cell) { return cells[cell]; });
     };
@@ -374,13 +370,13 @@ std::vector<uint8_t> Query::find_accesses(const Store::Segment &segment, const S
             is_wanted(event.is_write(), event.value,
                       event.bytes.size ? event.bytes.size : event.length))
             found[event.position] = 1;
-    const std::vector<rxt::Form> &all = store_.lane(segment.lane).forms;
+    const rxt::Forms &all = store_.lane(segment.lane).forms;
     // The accesses of the local forms that matter.
-    std::vector<const std::vector<rxt::AccessShape> *> shapes;
+    std::vector<const rxt::List<rxt::AccessShape> *> shapes;
     bool is_any = false;
     for (size_t local = 0; local < section.chunk.forms().size(); ++local)
     {
-        const std::vector<rxt::AccessShape> &shape = all[section.chunk.forms()[local]].accesses;
+        const rxt::List<rxt::AccessShape> &shape = all[section.chunk.forms()[local]].accesses;
         const bool matters = !shape.empty() && (forms.empty() || forms[local]);
         shapes.push_back(matters ? &shape : nullptr);
         is_any |= matters;
@@ -456,7 +452,7 @@ std::vector<uint8_t> Query::find_types(size_t number,
     std::vector<uint8_t> found = flag_happenings(store_, number, section, filter_.kinds);
     if (filter_.flows.empty())
         return found;
-    const std::vector<rxt::Form> &forms = store_.lane(store_.segments()[number].lane).forms;
+    const rxt::Forms &forms = store_.lane(store_.segments()[number].lane).forms;
     std::vector<uint8_t> wanted;
     for (const uint32_t form : section->chunk.forms())
         wanted.push_back(filter_.flows.contains(forms[form].flow));
@@ -561,14 +557,13 @@ std::optional<uint64_t> Query::previous(uint64_t event, const Progress *progress
     return found.empty() ? std::nullopt : std::optional<uint64_t>(found.front());
 }
 
-std::vector<size_t> Query::count_indexed(std::vector<std::vector<uint64_t>> &executions) const
+template <typename Add> std::vector<size_t> Query::count_indexed(Add &add) const
 {
     std::vector<size_t> unread;
     for (uint32_t number = 0; number < lanes_.size(); ++number)
     {
         const Store::LaneData &data = store_.lane(number);
         const Selection &selection = lanes_[number];
-        std::vector<uint64_t> &counts = executions[number];
         for (size_t group = 0; group < selection.chunks.size(); ++group)
         {
             const rxt::Index &index = data.index[group];
@@ -587,10 +582,10 @@ std::vector<size_t> Query::count_indexed(std::vector<std::vector<uint64_t>> &exe
             {
                 if (!chooses_forms())
                     for (const rxt::Index::FormEntry &entry : index.forms)
-                        counts[entry.form] += entry.executions;
+                        add(number, entry.form, entry.executions);
                 for (const uint32_t form : selection.forms)
                     if (const rxt::Index::FormEntry *entry = index.find_form(form))
-                        counts[form] += entry->executions;
+                        add(number, form, entry->executions);
                 continue;
             }
             const rxt::ChunkSet &chunks = selection.chunks[group];
@@ -747,11 +742,10 @@ std::vector<std::vector<uint64_t>> Query::first_events(Progress *progress) const
     return events;
 }
 
-std::vector<std::vector<uint64_t>> Query::executions(Progress *progress) const
+template <typename Add> void Query::each_count(Progress *progress, Add add) const
 {
     Progress::check(progress);
-    std::vector<std::vector<uint64_t>> executions = for_forms(0);
-    const std::vector<size_t> unread = count_indexed(executions);
+    const std::vector<size_t> unread = count_indexed(add);
     if (progress)
         progress->start(unread.size());
     std::mutex mutex;
@@ -770,8 +764,15 @@ std::vector<std::vector<uint64_t>> Query::executions(Progress *progress) const
                                   counts[section->path[position]] += choice.has(position);
                           const std::lock_guard<std::mutex> lock(mutex);
                           for (size_t form = 0; form < counts.size(); ++form)
-                              executions[segment.lane][forms[form]] += counts[form];
+                              add(segment.lane, forms[form], counts[form]);
                       });
+}
+
+std::vector<std::vector<uint64_t>> Query::executions(Progress *progress) const
+{
+    std::vector<std::vector<uint64_t>> executions = for_forms(0);
+    each_count(progress, [&](uint32_t lane, uint32_t form, uint64_t count)
+               { executions[lane][form] += count; });
     return executions;
 }
 
@@ -814,9 +815,8 @@ std::vector<uint64_t> Query::count_by_space(Progress *progress) const
 
 uint64_t Query::count(Progress *progress) const
 {
-    uint64_t count = 0;
-    for (const std::vector<uint64_t> &lane : executions(progress))
-        count = std::accumulate(lane.begin(), lane.end(), count);
-    return count;
+    uint64_t sum = 0;
+    each_count(progress, [&](uint32_t, uint32_t, uint64_t count) { sum += count; });
+    return sum;
 }
 } // namespace chernobog::trace

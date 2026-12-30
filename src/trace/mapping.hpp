@@ -191,6 +191,6 @@ enum class CodeMatch : uint8_t
 
 // `is_fixed` tells for each byte of the database whether the loader changes it.
 // It can be shorter when no other byte does.
-CodeMatch compare_code(const std::vector<uint8_t> &recorded, const std::vector<uint8_t> &database,
+CodeMatch compare_code(const rxt::List<uint8_t> &recorded, const std::vector<uint8_t> &database,
                        const std::vector<bool> &is_fixed = {});
 } // namespace chernobog::trace

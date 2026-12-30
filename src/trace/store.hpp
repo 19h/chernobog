@@ -86,9 +86,7 @@ class Store
     };
     struct LaneData
     {
-        std::vector<rxt::Form> forms;
-        // Numbers of the forms in ascending order of their addresses.
-        std::vector<uint32_t> by_address;
+        rxt::Forms forms;
         // One for each `rxt::index_group` chunks.
         std::vector<rxt::Index> index;
         // The segment of every chunk.
@@ -157,6 +155,7 @@ class Store
 
     std::shared_ptr<const void> owner_;
     rxt::Recording recording_;
+    rxt::AllForms forms_;
     std::vector<LaneData> lanes_;
     std::vector<Segment> segments_;
     size_t cache_bytes_;

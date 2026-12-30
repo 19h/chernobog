@@ -190,19 +190,25 @@ class Code
     void add(uint64_t offset, size_t size, uint64_t executions, uint64_t failures = 0,
              uint64_t first = 0, bool is_changed = false)
     {
-        rxt::Form &form = *forms_.emplace_back(std::make_unique<rxt::Form>());
+        Instruction &added = *instructions_.emplace_back(std::make_unique<Instruction>());
         for (size_t at = 0; at < size; ++at)
-            form.bytes.push_back(uint8_t(offset + at + is_changed));
+            added.bytes.push_back(uint8_t(offset + at + is_changed));
+        added.form.bytes = added.bytes;
         CoveredCode &entry = entries.emplace_back();
         entry.address = 0x1000 + offset;
-        entry.form = &form;
+        entry.form = &added.form;
         entry.executions = executions;
         entry.failures = failures;
         entry.first = first;
     }
 
   private:
-    std::vector<std::unique_ptr<rxt::Form>> forms_;
+    struct Instruction
+    {
+        std::vector<uint8_t> bytes;
+        rxt::Form form;
+    };
+    std::vector<std::unique_ptr<Instruction>> instructions_;
 };
 
 std::string show(const Observation &found)

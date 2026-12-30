@@ -238,16 +238,14 @@ class CallSite
     {
         // Instructions of different sizes can end there.
         constexpr uint64_t longest = 16;
-        const Store::LaneData &lane = store.lane(execution.lane);
-        auto number = std::lower_bound(
-            lane.by_address.begin(), lane.by_address.end(), target - std::min(target, longest),
-            [&](uint32_t form, uint64_t wanted) { return lane.forms[form].address < wanted; });
-        for (; number != lane.by_address.end() && lane.forms[*number].address < target; ++number)
+        const auto add = [&](size_t, const rxt::Form &form)
         {
-            const rxt::Form &form = lane.forms[*number];
             if (is_call(form.flow) && form.address + form.bytes.size() == target)
                 addresses_.push_back(form.address);
-        }
+        };
+        if (target)
+            store.lane(execution.lane)
+                .forms.each_at(target - std::min(target, longest), target - 1, add);
         filter_.lane = execution.lane;
         filter_.context = execution.context;
         // The same address can have another meaning elsewhere.

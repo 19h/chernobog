@@ -14,7 +14,7 @@ RegisterState StateReader::registers(uint64_t event) const
     const size_t number = store_.segment_of(event);
     const Store::Segment &segment = store_.segments()[number];
     const std::shared_ptr<const Section> section = store_.section(number);
-    const std::vector<rxt::Form> &forms = store_.lane(segment.lane).forms;
+    const rxt::Forms &forms = store_.lane(segment.lane).forms;
     rxt::Replay replay(section->chunk, forms, config.architecture);
     replay.run_to(uint32_t(event - segment.first));
     const std::vector<rxt::Register> &registers = config.architecture.registers;
@@ -36,7 +36,7 @@ RegisterState StateReader::registers(uint64_t event) const
     rxt::Replay::Step step;
     replay.step(step);
     state.after = read();
-    const std::vector<uint16_t> &cells = forms[section->chunk.forms()[step.local_form]].cells;
+    const rxt::List<uint16_t> &cells = forms[section->chunk.forms()[step.local_form]].cells;
     for (const rxt::Register &entry : registers)
         state.is_set.push_back(
             std::any_of(cells.begin(), cells.end(), [&](uint16_t cell)

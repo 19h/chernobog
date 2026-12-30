@@ -157,6 +157,26 @@ void run(const std::string &name)
                            Query(*store, filter).count();
                        }),
                0);
+    // All registers and accesses of all instructions, on one core.
+    constexpr double least_speed = 50;
+    const double restored = milliseconds_for(
+        [&]
+        {
+            for (size_t number = 0; number < store->segments().size(); ++number)
+            {
+                const rxt::Chunk chunk = store->chunk(number);
+                rxt::Replay replay(chunk, store->lane(store->segments()[number].lane).forms,
+                                   recording.config().architecture);
+                for (rxt::Replay::Step step; replay.step(step);)
+                    ;
+            }
+        });
+    const double speed = double(events) / restored / 1000;
+    // Short recordings have mostly the cost of their chunks.
+    const bool is_slow = events >= 1000000 && speed < least_speed;
+    has_failed |= is_slow;
+    std::printf("  restore everything: %.0f ms, %.1f million instructions per second%s\n", restored,
+                speed, is_slow ? "  BELOW 50" : "");
     const double verified = milliseconds_for([&] { store->verify(); });
     std::printf("  check everything: %.0f ms, %.1f million instructions per second\n", verified,
                 double(events) / verified / 1000);

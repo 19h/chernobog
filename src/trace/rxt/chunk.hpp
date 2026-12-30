@@ -168,11 +168,11 @@ class Chunk
     std::vector<FormCount> form_counts() const;
     std::vector<MemoryPage> memory_pages() const;
     // `forms` are all forms of the lane that precede the chunk.
-    std::vector<Column> columns(const std::vector<Form> &forms) const;
+    std::vector<Column> columns(const Forms &forms) const;
 
   private:
     friend class Replay;
-    std::vector<const Form *> local_forms(const std::vector<Form> &forms) const;
+    std::vector<const Form *> local_forms(const Forms &forms) const;
     // `without_rule` has a flag for each value of the local forms.
     std::vector<Column> read_columns(const std::vector<uint8_t> &without_rule) const;
     void read_forms(uint64_t first);

@@ -4,7 +4,6 @@
 #include "replay.hpp"
 #include "trace/progress.hpp"
 #include <algorithm>
-#include <limits>
 
 namespace chernobog::trace::rxt
 {
@@ -281,38 +280,80 @@ bool Recording::is_complete() const
                        { return lane.end && rxt::is_complete(lane.end->reason); });
 }
 
-std::vector<Form> Recording::forms(const Lane &lane) const
+size_t Recording::find_origin(const Lane &lane) const
 {
-    std::vector<Form> forms;
-    append_forms(lane, std::numeric_limits<uint64_t>::max(), 0, forms);
-    return forms;
+    const Lane *origin = find_lane(lane.origin->lane);
+    if (!origin)
+        fail_invalid("origin of a lane");
+    return size_t(origin - lanes_.data());
 }
 
-// Appends the first `limit` forms of a lane.
-void Recording::append_forms(const Lane &lane, uint64_t limit, size_t depth,
-                             std::vector<Form> &forms) const
+std::vector<size_t> Recording::origins_first() const
 {
-    if (depth > lanes_.size())
-        fail_invalid("lane that is its own origin");
-    if (lane.origin)
+    std::vector<size_t> order;
+    order.reserve(lanes_.size());
+    std::vector<uint8_t> is_placed(lanes_.size());
+    std::vector<size_t> chain;
+    for (size_t number = 0; number < lanes_.size(); ++number)
     {
-        const Lane *parent = find_lane(lane.origin->lane);
-        if (!parent)
-            fail_invalid("origin of a lane");
-        append_forms(*parent, lane.origin->forms, depth + 1, forms);
-        if (forms.size() != lane.origin->forms)
+        for (size_t at = number; !is_placed[at]; at = find_origin(lanes_[at]))
+        {
+            if (chain.size() == lanes_.size())
+                fail_invalid("lane that is its own origin");
+            chain.push_back(at);
+            if (!lanes_[at].origin)
+                break;
+        }
+        for (; !chain.empty(); chain.pop_back())
+        {
+            is_placed[chain.back()] = true;
+            order.push_back(chain.back());
+        }
+    }
+    return order;
+}
+
+AllForms Recording::forms() const
+{
+    std::vector<const PageRef *> places;
+    // The first page of every lane.
+    std::vector<size_t> first;
+    first.reserve(lanes_.size());
+    for (const Lane &lane : lanes_)
+    {
+        first.push_back(places.size());
+        for (const PageRef &page : lane.code)
+            places.push_back(&page);
+    }
+    std::vector<FormPage> pages(places.size());
+    for_each_parallel(
+        places.size(), [&](size_t number)
+        { pages[number] = FormPage::decode(load(*places[number]), config_.architecture.cells); });
+
+    AllForms forms(lanes_.size());
+    for (const size_t number : origins_first())
+    {
+        const Lane &lane = lanes_[number];
+        const uint64_t inherited = lane.origin ? lane.origin->forms : 0;
+        const size_t origin = lane.origin ? find_origin(lane) : 0;
+        if (lane.origin && forms.lane(origin).size() < inherited)
             fail_invalid("origin with too few forms");
+        std::vector<FormPage> own;
+        uint64_t next = inherited;
+        for (size_t page = 0; page < lane.code.size(); ++page)
+        {
+            if (lane.code[page].base != next)
+                fail_invalid("forms out of order");
+            own.push_back(std::move(pages[first[number] + page]));
+            next += own.back().forms.size();
+        }
+        if (lane.origin)
+            forms.set(number, std::move(own), origin, size_t(inherited));
+        else
+            forms.set(number, std::move(own));
     }
-    for (const PageRef &page : lane.code)
-    {
-        if (forms.size() >= limit)
-            break;
-        if (page.base != forms.size())
-            fail_invalid("forms out of order");
-        decode_forms(load(page), config_.architecture.cells, forms);
-    }
-    if (forms.size() > limit)
-        forms.resize(size_t(limit));
+    forms.finish();
+    return forms;
 }
 
 Chunk Recording::chunk(const Lane &lane, size_t number) const
@@ -324,15 +365,15 @@ Chunk Recording::chunk(const Lane &lane, size_t number) const
 
 std::vector<Index> Recording::index(const Lane &lane) const
 {
-    std::vector<Index> groups;
+    std::vector<Index> groups(lane.indexes.size());
+    for_each_parallel(groups.size(), [&](size_t number)
+                      { groups[number] = Index::decode(load(lane.indexes[number])); });
     size_t next = 0;
-    for (const PageRef &page : lane.indexes)
+    for (const Index &index : groups)
     {
-        Index index = Index::decode(load(page));
         if (index.first != next || next % index_group || index.chunks.empty())
             fail_invalid("index of the wrong chunks");
         next += index.chunks.size();
-        groups.push_back(std::move(index));
     }
     if (next > lane.chunks.size() || (next < lane.chunks.size() && next % index_group))
         fail_invalid("index of the wrong chunks");
@@ -369,10 +410,12 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
     if (identity.finish() != directory_.identity)
         fail_invalid("identity of a recording");
     uint64_t done = 0;
-    for (const Lane &lane : lanes_)
+    const AllForms all_forms = this->forms();
+    for (size_t position = 0; position < lanes_.size(); ++position)
     {
+        const Lane &lane = lanes_[position];
+        const Forms &forms = all_forms.lane(position);
         walk_contents(*this, lane, [](uint64_t, Bytes) {});
-        const std::vector<Form> forms = this->forms(lane);
         const std::vector<Index> groups = index(lane);
         UsedBytes used;
         IndexBuilder builder(0);

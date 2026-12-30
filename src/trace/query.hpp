@@ -159,8 +159,11 @@ class Query
     std::vector<uint8_t> find_accesses(const Store::Segment &segment, const Section &section,
                                        const std::vector<uint8_t> &forms) const;
     bool is_wanted(bool write, uint64_t address, uint64_t size) const;
+    // Calls `add` with a lane, a form and a number of wanted executions, not in
+    // parallel. The same form can come several times.
+    template <typename Add> void each_count(Progress *progress, Add add) const;
     // Adds what the index knows and returns the segments that must be read.
-    std::vector<size_t> count_indexed(std::vector<std::vector<uint64_t>> &executions) const;
+    template <typename Add> std::vector<size_t> count_indexed(Add &add) const;
     // The first segment from a chunk of the lane on that has a form and can have
     // wanted events.
     std::optional<size_t> find_segment(uint32_t lane, uint32_t form, size_t chunk) const;

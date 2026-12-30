@@ -49,7 +49,7 @@ class Transcript
         raw({directory.identity.data(), directory.identity.size()});
     }
 
-    void lane(const Recording &recording, const Lane &lane)
+    void lane(const Recording &recording, const Lane &lane, const Forms &forms)
     {
         tag('L');
         number(lane.id);
@@ -61,7 +61,6 @@ class Transcript
             number(lane.origin->instruction);
             number(lane.origin->forms);
         }
-        const std::vector<Form> forms = recording.forms(lane);
         number(forms.size());
         for (const Form &entry : forms)
             form(entry);
@@ -145,7 +144,7 @@ class Transcript
             number(cell);
     }
 
-    void chunk(const Chunk &chunk, const std::vector<Form> &forms, const Architecture &architecture)
+    void chunk(const Chunk &chunk, const Forms &forms, const Architecture &architecture)
     {
         tag('C');
         number(chunk.base());
@@ -314,8 +313,9 @@ Digest transcript_digest(const Recording &recording)
 {
     Transcript transcript;
     transcript.head(recording);
-    for (const Lane &lane : recording.lanes())
-        transcript.lane(recording, lane);
+    const AllForms forms = recording.forms();
+    for (size_t lane = 0; lane < recording.lanes().size(); ++lane)
+        transcript.lane(recording, recording.lanes()[lane], forms.lane(lane));
     return transcript.finish();
 }
 } // namespace chernobog::trace::rxt

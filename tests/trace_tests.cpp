@@ -1,5 +1,6 @@
 #include "trace/rxt/replay.hpp"
 #include "trace/rxt/transcript.hpp"
+#include "trace/rxt/writer.hpp"
 #include "trace/state.hpp"
 #include "trace/wide.hpp"
 
@@ -301,9 +302,11 @@ void test_queries(const std::string &folder)
     const auto lanes = file.begin() + ptrdiff_t(recording.directory().pages[1].offset);
     const File start(file.begin(), lanes);
     check(!rxt::Recording::open(view(start)).is_complete(), "a recording without lanes");
-    for (const rxt::Lane &lane : recording.lanes())
+    const rxt::AllForms all_forms = recording.forms();
+    for (size_t position = 0; position < recording.lanes().size(); ++position)
     {
-        const std::vector<rxt::Form> forms = recording.forms(lane);
+        const rxt::Lane &lane = recording.lanes()[position];
+        const rxt::Forms &forms = all_forms.lane(position);
         const std::vector<rxt::Index> index = recording.index(lane);
         check(!lane.chunk_of(0) == lane.chunks.empty(), "the first instruction has a chunk");
         // The index and the chunks agree on every form.
@@ -350,7 +353,8 @@ void test_partial_knowledge(const std::string &folder)
     const File file = read_file(folder + "/partial.rxt");
     const rxt::Recording recording = rxt::Recording::open(view(file));
     const rxt::Lane &lane = recording.lanes().at(0);
-    const std::vector<rxt::Form> forms = recording.forms(lane);
+    const rxt::AllForms all_forms = recording.forms();
+    const rxt::Forms &forms = all_forms.lane(0);
     const rxt::Chunk chunk = recording.chunk(lane, 0);
     const rxt::Architecture &architecture = recording.config().architecture;
     rxt::Replay replay(chunk, forms, architecture);
@@ -457,6 +461,183 @@ void test_chunk_sets()
     check(!set.rank(3) && set.rank(4) == 1 && set.rank(64) == 1 && set.rank(255) == 3,
           "the chunks of a set below another one");
 }
+
+// A lane that has only forms.
+struct FamilyLane
+{
+    std::optional<rxt::Origin> origin;
+    // The number of forms in each code page.
+    std::vector<size_t> pages;
+    // Added to the numbers of the forms in the first one.
+    uint64_t mistake = 0;
+};
+
+// The forms differ in their bytes, accesses and registers. Several of them, also of
+// different lanes, have the same address.
+rxt::NewForm make_form(uint32_t lane, uint64_t number)
+{
+    rxt::NewForm form;
+    form.address = 5 * lane + 7 * (number * 5 % 13);
+    form.mode = uint8_t(number % 3);
+    form.flow = rxt::Flow::jump;
+    for (uint64_t at = 0; at < number % 5; ++at)
+        form.bytes.push_back(uint8_t(lane + number + at));
+    for (uint64_t at = 0; at < number % 4; ++at)
+        form.accesses.push_back({at % 2 != 0, uint8_t(1 + (number + 9 * at) % 64)});
+    for (uint64_t at = 0; at < (number + lane) % 6; ++at)
+        form.cells.push_back(uint16_t((number + at) % 6));
+    form.each_slot([&](const rxt::Slot &) { form.rules.emplace_back(); });
+    return form;
+}
+
+bool is_equal(const rxt::Form &found, const rxt::NewForm &expected)
+{
+    return found.address == expected.address && found.mode == expected.mode &&
+           found.flow == expected.flow && found.bytes == expected.bytes &&
+           found.cells == expected.cells && found.rules.size() == expected.rules.size() &&
+           std::equal(found.accesses.begin(), found.accesses.end(), expected.accesses.begin(),
+                      expected.accesses.end(),
+                      [](const rxt::AccessShape &left, const rxt::AccessShape &right)
+                      { return left.write == right.write && left.size == right.size; });
+}
+
+File write_family(const std::vector<FamilyLane> &lanes)
+{
+    File bytes;
+    rxt::Config config;
+    for (const char *name : {"a", "b", "c", "d", "e", "f"})
+        config.architecture.add(name, rxt::RegisterClass::scalar, 64);
+    rxt::RecordingWriter file([&](Bytes part)
+                              { bytes.insert(bytes.end(), part.begin(), part.end()); }, config);
+    for (uint32_t number = 0; number < lanes.size(); ++number)
+    {
+        const FamilyLane &lane = lanes[number];
+        rxt::PageBuilder head(rxt::PageKind::lane, number, 0);
+        uint64_t next = 0;
+        if (lane.origin)
+        {
+            Output fields;
+            fields.varint(lane.origin->lane);
+            fields.varint(lane.origin->instruction);
+            fields.varint(lane.origin->forms);
+            // The fields of a lane are its first stream.
+            head.stream(1, std::move(fields));
+            next = lane.origin->forms;
+        }
+        file.append(head);
+        next += lane.mistake;
+        for (const size_t count : lane.pages)
+        {
+            // The number of the first one goes into the page.
+            std::vector<rxt::NewForm> forms;
+            forms.resize(size_t(next));
+            for (size_t at = 0; at < count; ++at)
+                forms.push_back(make_form(number, next + at));
+            file.append(rxt::encode_forms(number, forms, size_t(next)));
+            next += count;
+        }
+    }
+    file.finish();
+    return bytes;
+}
+
+// Lanes that share the forms of their origins, which can have higher numbers.
+void test_families()
+{
+    uint64_t state = 1;
+    const auto below = [&state](uint64_t limit)
+    {
+        state = state * 0x5851f42d4c957f2d + 0x14057b7ef767814f;
+        return (state >> 33) % limit;
+    };
+    for (int round = 0; round < 200; ++round)
+    {
+        const std::string name = "family " + std::to_string(round);
+        std::vector<FamilyLane> lanes(size_t(1 + below(12)));
+        // For each form the lane that has defined it.
+        std::vector<std::vector<uint32_t>> expected(lanes.size());
+        std::vector<uint32_t> order;
+        for (uint32_t number = 0; number < lanes.size(); ++number)
+            order.insert(order.begin() + ptrdiff_t(below(order.size() + 1)), number);
+        for (size_t at = 0; at < order.size(); ++at)
+        {
+            FamilyLane &lane = lanes[order[at]];
+            std::vector<uint32_t> &forms = expected[order[at]];
+            if (at && below(5))
+            {
+                const uint32_t origin = order[size_t(below(at))];
+                const uint64_t count = below(expected[origin].size() + 1);
+                lane.origin = rxt::Origin{origin, 0, count};
+                forms.assign(expected[origin].begin(), expected[origin].begin() + ptrdiff_t(count));
+            }
+            for (uint64_t pages = below(4); pages--;)
+                lane.pages.push_back(size_t(below(20)));
+            for (const size_t count : lane.pages)
+                forms.insert(forms.end(), count, order[at]);
+        }
+        const File file = write_family(lanes);
+        const rxt::Recording recording = rxt::Recording::open(view(file));
+        const rxt::AllForms built = recording.forms();
+        rxt::AllForms copy(0);
+        // They stay where they are when their owner moves.
+        rxt::AllForms source = recording.forms();
+        copy = std::move(source);
+        for (const rxt::AllForms *all : {&built, static_cast<const rxt::AllForms *>(&copy)})
+            for (size_t number = 0; number < lanes.size(); ++number)
+            {
+                const rxt::Forms &forms = all->lane(number);
+                bool is_same = forms.size() == expected[number].size();
+                size_t at = 0;
+                for (const rxt::Form &form : forms)
+                {
+                    is_same = is_same && at < expected[number].size() &&
+                              is_equal(form, make_form(expected[number][at], at)) &&
+                              &forms[at] == &form;
+                    ++at;
+                }
+                check(is_same && at == expected[number].size(),
+                      name + ", lane " + std::to_string(number));
+
+                const uint64_t first = below(150), last = first + below(40);
+                std::vector<size_t> found, wanted;
+                forms.each_at(first, last,
+                              [&](size_t place, const rxt::Form &form)
+                              {
+                                  is_same = is_same && &forms[place] == &form;
+                                  found.push_back(place);
+                              });
+                std::sort(found.begin(), found.end());
+                for (size_t place = 0; place < forms.size(); ++place)
+                    if (forms[place].address >= first && forms[place].address <= last)
+                        wanted.push_back(place);
+                check(is_same && found == wanted,
+                      name + ", addresses of lane " + std::to_string(number));
+            }
+    }
+
+    const auto fails = [](const std::vector<FamilyLane> &lanes)
+    {
+        const File file = write_family(lanes);
+        try
+        {
+            rxt::Recording::open(view(file)).forms();
+        }
+        catch (const FormatError &)
+        {
+            return true;
+        }
+        return false;
+    };
+    const auto from = [](uint32_t lane, uint64_t forms) { return rxt::Origin{lane, 0, forms}; };
+    check(!fails({{{}, {3}}, {from(0, 3), {1}}}), "a lane with an origin");
+    check(fails({{from(0, 0), {3}}}), "a lane that is its own origin");
+    check(fails({{{}, {3}}, {from(2, 0), {}}, {from(3, 0), {}}, {from(1, 0), {}}}),
+          "lanes that are origins of each other");
+    check(fails({{{}, {3}}, {from(7, 0), {}}}), "an origin that does not exist");
+    check(fails({{{}, {3}}, {from(0, 4), {}}}), "an origin with too few forms");
+    check(fails({{{}, {3}, 1}}), "forms that do not start at zero");
+    check(fails({{{}, {3}}, {from(0, 2), {1}, 1}}), "forms that do not follow the origin");
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -472,6 +653,7 @@ int main(int argc, char **argv)
     test_wide_numbers();
     test_chunk_sets();
     test_spans();
+    test_families();
     test_used_bytes(argv[1]);
     test_queries(argv[1]);
     test_partial_knowledge(argv[1]);

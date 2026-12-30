@@ -16,7 +16,7 @@ Effects EffectReader::read(uint64_t event)
     const size_t number = store_.segment_of(event);
     const Store::Segment &segment = store_.segments()[number];
     const uint32_t position = uint32_t(event - segment.first);
-    const std::vector<rxt::Form> &forms = store_.lane(segment.lane).forms;
+    const rxt::Forms &forms = store_.lane(segment.lane).forms;
     if (!section_ || segment_ != number || replay_->position() > position)
     {
         replay_.reset();

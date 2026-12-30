@@ -57,7 +57,7 @@ Match match_image(const rxt::Module &module, const DatabaseImage &database)
     return !name.empty() && is_same ? Match::name : Match::none;
 }
 
-CodeMatch compare_code(const std::vector<uint8_t> &recorded, const std::vector<uint8_t> &database,
+CodeMatch compare_code(const rxt::List<uint8_t> &recorded, const std::vector<uint8_t> &database,
                        const std::vector<bool> &is_fixed)
 {
     if (recorded.empty() || database.size() < recorded.size())

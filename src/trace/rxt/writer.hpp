@@ -142,7 +142,7 @@ class LaneWriter
     // The site that was used last at an address, and all sites by their key.
     std::unordered_map<uint64_t, uint32_t> latest_;
     std::unordered_map<std::string, uint32_t> site_numbers_;
-    std::vector<Form> forms_;
+    std::vector<NewForm> forms_;
     size_t written_forms_ = 0;
     // The form of a site without effects, and the others by their key.
     std::vector<uint32_t> plain_forms_;

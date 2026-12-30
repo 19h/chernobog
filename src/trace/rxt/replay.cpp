@@ -5,7 +5,7 @@
 
 namespace chernobog::trace::rxt
 {
-Replay::Replay(const Chunk &chunk, const std::vector<Form> &forms, const Architecture &architecture)
+Replay::Replay(const Chunk &chunk, const Forms &forms, const Architecture &architecture)
     : chunk_(chunk), path_(chunk.path()), cells_(architecture.cells), flags_(architecture.flags),
       layout_(architecture.flag_layout()), window_(chunk.window())
 {
@@ -39,7 +39,7 @@ Replay::Speed Replay::speed_of(const Rule &rule)
     }
 }
 
-void Replay::plan_forms(const std::vector<Form> &forms, const Architecture &architecture)
+void Replay::plan_forms(const Forms &forms, const Architecture &architecture)
 {
     const std::vector<RegisterClass> cell_classes = architecture.classes();
     std::vector<uint8_t> classes;
@@ -48,38 +48,38 @@ void Replay::plan_forms(const std::vector<Form> &forms, const Architecture &arch
     {
         FormPlan form_plan;
         form_plan.first = uint32_t(plans_.size());
-        const std::vector<Slot> slots = form->slots();
-        for (size_t index = 0; index < slots.size(); ++index)
-        {
-            const Slot &slot = slots[index];
-            Plan plan;
-            plan.rule = form->rules[index];
-            plan.speed = speed_of(plan.rule);
-            uint8_t kind = 0;
-            if (slot.kind == SlotKind::data)
+        const Rule *rule = form->rules.data();
+        form->each_slot(
+            [&](const Slot &slot)
             {
-                const AccessShape shape = form->accesses[slot.access];
-                kind = shape.write ? 2 : 1;
-                plan.part = shape.write ? Part::write : Part::read;
-                plan.unit = slot.unit;
-                plan.size = shape.unit_size(slot.unit);
-                plan.mask = ~uint64_t(0) >> (64 - 8 * plan.size);
-            }
-            else if (slot.kind == SlotKind::cell)
-            {
-                kind = uint8_t(3 + uint8_t(cell_classes[slot.cell]));
-                plan.part = Part::cell;
-                plan.cell = slot.cell;
-            }
-            form_plan.data += slot.kind != SlotKind::cell;
-            const bool sum = plan.speed == Speed::offset || plan.speed == Speed::sum;
-            if (sum && plan.rule.width == Width::w32)
-                plan.mask &= 0xffffffff;
-            classes.push_back(kind);
-            plans_.push_back(plan);
-        }
+                Plan plan;
+                plan.rule = *rule++;
+                plan.speed = speed_of(plan.rule);
+                uint8_t kind = 0;
+                if (slot.kind == SlotKind::data)
+                {
+                    const AccessShape shape = form->accesses[slot.access];
+                    kind = shape.write ? 2 : 1;
+                    plan.part = shape.write ? Part::write : Part::read;
+                    plan.unit = slot.unit;
+                    plan.size = shape.unit_size(slot.unit);
+                    plan.mask = ~uint64_t(0) >> (64 - 8 * plan.size);
+                }
+                else if (slot.kind == SlotKind::cell)
+                {
+                    kind = uint8_t(3 + uint8_t(cell_classes[slot.cell]));
+                    plan.part = Part::cell;
+                    plan.cell = slot.cell;
+                }
+                form_plan.data += slot.kind != SlotKind::cell;
+                const bool sum = plan.speed == Speed::offset || plan.speed == Speed::sum;
+                if (sum && plan.rule.width == Width::w32)
+                    plan.mask &= 0xffffffff;
+                classes.push_back(kind);
+                plans_.push_back(plan);
+            });
         form_plan.end = uint32_t(plans_.size());
-        widest = std::max(widest, slots.size());
+        widest = std::max(widest, form->rules.size());
         forms_.push_back(form_plan);
     }
     operands_.resize(cells_ + widest);

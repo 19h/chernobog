@@ -31,7 +31,7 @@ uint32_t count_versions(Codes begin, Codes end)
         std::any_of(begin, end, [](const CoveredCode &code) { return !code.form->bytes.empty(); });
     const bool has_modes = std::all_of(begin, end, [](const CoveredCode &code)
                                        { return code.form->mode != rxt::unknown_mode; });
-    std::set<std::tuple<uint8_t, std::vector<uint8_t>>> versions;
+    std::set<std::tuple<uint8_t, rxt::List<uint8_t>>> versions;
     for (Codes code = begin; code != end; ++code)
         if (!has_bytes || !code->form->bytes.empty())
             versions.emplace(has_modes ? code->form->mode : rxt::unknown_mode, code->form->bytes);

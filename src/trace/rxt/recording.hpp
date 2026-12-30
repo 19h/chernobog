@@ -111,8 +111,8 @@ class Recording
     // writes at least one lane.
     bool is_complete() const;
 
-    // The forms of a lane, starting with those of its origin.
-    std::vector<Form> forms(const Lane &lane) const;
+    // The forms of every lane, starting with those of its origin.
+    AllForms forms() const;
     Chunk chunk(const Lane &lane, size_t number) const;
     // The indexes of a lane. Chunks that an interrupted recorder has not
     // indexed are read instead.
@@ -130,8 +130,10 @@ class Recording
 
   private:
     void add_page(const PageRef &page, std::map<uint32_t, Lane> &lanes) const;
-    void append_forms(const Lane &lane, uint64_t limit, size_t depth,
-                      std::vector<Form> &forms) const;
+    // The position in `lanes_` of the lane from which another one has separated.
+    size_t find_origin(const Lane &lane) const;
+    // Positions in `lanes_` in an order in which every lane follows its origin.
+    std::vector<size_t> origins_first() const;
 
     Bytes file_;
     Config config_;

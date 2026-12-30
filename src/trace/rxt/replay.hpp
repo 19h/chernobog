@@ -15,14 +15,14 @@ class Replay
         uint32_t position = 0;
         // Position in `Chunk::forms`.
         uint32_t local_form = 0;
-        // The values of the form; see `Form::slots`. They are valid until the
-        // next call.
+        // The values of the form; see `BasicForm::each_slot`. They are valid until
+        // the next call.
         const uint64_t *values = nullptr;
         size_t count = 0;
     };
 
     // `forms` are all forms of the lane that precede the chunk.
-    Replay(const Chunk &chunk, const std::vector<Form> &forms, const Architecture &architecture);
+    Replay(const Chunk &chunk, const Forms &forms, const Architecture &architecture);
     Replay(const Replay &) = delete;
     Replay &operator=(const Replay &) = delete;
 
@@ -107,7 +107,7 @@ class Replay
     };
 
     static Speed speed_of(const Rule &rule);
-    void plan_forms(const std::vector<Form> &forms, const Architecture &architecture);
+    void plan_forms(const Forms &forms, const Architecture &architecture);
     void read_values(const std::vector<uint8_t> &classes);
     void apply_events(bool transfers);
     void switch_to(uint64_t context);

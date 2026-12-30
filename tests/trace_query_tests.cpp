@@ -443,12 +443,13 @@ void test_combinations()
     Random random{7};
     // Few addresses, so that they meet. One of them does not know its bytes, and
     // the last two only their mode.
+    const uint8_t instruction = 0x90;
     std::vector<rxt::Form> forms(24);
     for (size_t number = 0; number < forms.size(); ++number)
     {
         forms[number].address = number / 4;
         forms[number].mode = number % 4 == 3 ? rxt::unknown_mode : uint8_t(number % 4 / 2);
-        forms[number].bytes.assign(number % 4 ? 1 : 0, uint8_t(number % 4 ? 0x90 : 0));
+        forms[number].bytes = {&instruction, size_t(number % 4 ? 1 : 0)};
     }
     for (int round = 0; round < 300; ++round)
     {

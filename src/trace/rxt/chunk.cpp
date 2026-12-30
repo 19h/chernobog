@@ -264,7 +264,7 @@ std::vector<MemoryPage> Chunk::memory_pages() const
     return pages;
 }
 
-std::vector<const Form *> Chunk::local_forms(const std::vector<Form> &forms) const
+std::vector<const Form *> Chunk::local_forms(const Forms &forms) const
 {
     std::vector<const Form *> local;
     local.reserve(forms_.size());
@@ -277,7 +277,7 @@ std::vector<const Form *> Chunk::local_forms(const std::vector<Form> &forms) con
     return local;
 }
 
-std::vector<Column> Chunk::columns(const std::vector<Form> &forms) const
+std::vector<Column> Chunk::columns(const Forms &forms) const
 {
     std::vector<uint8_t> without_rule;
     for (const Form *form : local_forms(forms))

@@ -3,7 +3,6 @@
 #include "state.hpp"
 #include "translations.hpp"
 #include <algorithm>
-#include <numeric>
 #include <tuple>
 
 namespace chernobog::trace
@@ -65,25 +64,17 @@ const Span &Section::span_at(uint32_t position) const
 }
 
 Store::Store(std::shared_ptr<const void> owner, Bytes file, size_t cache_bytes)
-    : owner_(std::move(owner)), recording_(rxt::Recording::open(file)), cache_bytes_(cache_bytes),
+    : owner_(std::move(owner)), recording_(rxt::Recording::open(file)), forms_(recording_.forms()),
+      lanes_(recording_.lanes().size()), cache_bytes_(cache_bytes),
       states_(std::make_shared<StateReader>(*this))
 {
-    lanes_.reserve(recording_.lanes().size());
-    for (const rxt::Lane &lane : recording_.lanes())
-    {
-        LaneData data;
-        data.forms = recording_.forms(lane);
-        data.by_address.resize(data.forms.size());
-        std::iota(data.by_address.begin(), data.by_address.end(), 0);
-        std::sort(data.by_address.begin(), data.by_address.end(),
-                  [&](uint32_t first, uint32_t second)
-                  {
-                      return std::tie(data.forms[first].address, first) <
-                             std::tie(data.forms[second].address, second);
-                  });
-        data.index = recording_.index(lane);
-        lanes_.push_back(std::move(data));
-    }
+    for_each_parallel(lanes_.size(),
+                      [&](size_t number)
+                      {
+                          LaneData &data = lanes_[number];
+                          data.forms = forms_.lane(number);
+                          data.index = recording_.index(recording_.lanes()[number]);
+                      });
     number_events();
 }
 

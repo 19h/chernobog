@@ -242,7 +242,7 @@ uint32_t LaneWriter::find_form(uint32_t site)
     if (number != no_form)
         return number;
     number = uint32_t(forms_.size());
-    Form form;
+    NewForm form;
     form.address = sites_[site].address;
     form.mode = sites_[site].mode;
     form.bytes = sites_[site].bytes;
@@ -253,13 +253,14 @@ uint32_t LaneWriter::find_form(uint32_t site)
     for (const Change &change : changes_)
         form.cells.push_back(change.cell);
     // A read usually finds what the last access to its address has shown.
-    for (const Slot &slot : form.slots())
-    {
-        Rule rule;
-        if (slot.kind == SlotKind::data && !form.accesses[slot.access].write)
-            rule.op = Op::memory;
-        form.rules.push_back(rule);
-    }
+    form.each_slot(
+        [&](const Slot &slot)
+        {
+            Rule rule;
+            if (slot.kind == SlotKind::data && !form.accesses[slot.access].write)
+                rule.op = Op::memory;
+            form.rules.push_back(rule);
+        });
     Use use;
     use.slots.resize(form.rules.size());
     uses_.push_back(std::move(use));
@@ -449,37 +450,41 @@ void LaneWriter::put_values(PageBuilder &page, const std::vector<uint32_t> &loca
 {
     Output columns, failures, values[chunk_stream::value_streams];
     uint64_t index = 0, next = 0;
+    const auto put = [&](const StoredValues &stored, size_t kind, bool has_rule)
+    {
+        const size_t start = values[kind].size();
+        put_plain(stored.values, values[kind]);
+        columns.varint(index - next);
+        next = index + 1;
+        columns.u8(0);
+        columns.varint(stored.values.size());
+        columns.varint(values[kind].size() - start);
+        if (has_rule)
+            columns.varint(stored.misses.size());
+        uint32_t expected = 0;
+        for (const uint32_t miss : stored.misses)
+        {
+            failures.varint(miss - expected);
+            expected = miss + 1;
+        }
+    };
     for (const uint32_t number : local_forms)
     {
-        const Form &form = forms_[number];
-        const std::vector<Slot> slots = form.slots();
-        for (size_t at = 0; at < slots.size(); ++at, ++index)
-        {
-            const StoredValues &stored = uses_[number].slots[at];
-            if (stored.values.empty())
-                continue;
-            const Slot &slot = slots[at];
-            size_t kind = 0;
-            if (slot.kind == SlotKind::data)
-                kind = form.accesses[slot.access].write ? 2 : 1;
-            else if (slot.kind == SlotKind::cell)
-                kind = 3 + size_t(classes_[slot.cell]);
-            const size_t start = values[kind].size();
-            put_plain(stored.values, values[kind]);
-            columns.varint(index - next);
-            next = index + 1;
-            columns.u8(0);
-            columns.varint(stored.values.size());
-            columns.varint(values[kind].size() - start);
-            if (form.rules[at].op != Op::stored)
-                columns.varint(stored.misses.size());
-            uint32_t expected = 0;
-            for (const uint32_t miss : stored.misses)
+        const NewForm &form = forms_[number];
+        size_t at = 0;
+        form.each_slot(
+            [&](const Slot &slot)
             {
-                failures.varint(miss - expected);
-                expected = miss + 1;
-            }
-        }
+                size_t kind = 0;
+                if (slot.kind == SlotKind::data)
+                    kind = form.accesses[slot.access].write ? 2 : 1;
+                else if (slot.kind == SlotKind::cell)
+                    kind = 3 + size_t(classes_[slot.cell]);
+                if (const StoredValues &stored = uses_[number].slots[at]; !stored.values.empty())
+                    put(stored, kind, form.rules[at].op != Op::stored);
+                ++at;
+                ++index;
+            });
     }
     page.stream(chunk_stream::columns, std::move(columns));
     page.stream(chunk_stream::failures, std::move(failures));

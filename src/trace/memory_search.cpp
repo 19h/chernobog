@@ -475,7 +475,7 @@ void MemorySearch::run_scan(Scan &scan) const
         }
         return;
     }
-    const std::vector<rxt::Form> &forms = store_.lane(lane_).forms;
+    const rxt::Forms &forms = store_.lane(lane_).forms;
     rxt::Replay replay(chunk, forms, store_.recording().config().architecture);
     uint32_t position = 0;
     const auto visit = [&](bool write, uint64_t address, uint64_t size, const uint8_t *bytes)
