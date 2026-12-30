@@ -110,6 +110,7 @@ Options for values:
                        places are counted together. PLACE is one of these:
                          eax             a register, or a part of one, when the
                                          instruction starts
+                         xmm0[8,4]       4 bytes of it that follow the first 8
                          eax:after       when it has completed
                          eax:returned    when a call has just returned to it
                          read, write     the only read or write of memory

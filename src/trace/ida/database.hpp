@@ -15,9 +15,14 @@ class CurrentDatabase : public DatabaseReader
     const DatabaseImage &describe();
     DatabaseCode read(uint64_t address, size_t size) override;
     std::vector<DatabaseFunction> functions() override;
+    std::string name(uint64_t address) override;
+    FunctionText read_text(uint64_t address) override;
 
     // The file of the database.
     static std::string path();
+    // Those that recordings of its code can have. A processor for 64-bit ARM
+    // also runs the code of older ones.
+    static std::vector<rxt::Isa> instruction_sets();
 
   private:
     DatabaseImage image_;

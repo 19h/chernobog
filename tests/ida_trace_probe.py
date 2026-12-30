@@ -18,14 +18,17 @@ import ida_auto
 import ida_bytes
 import ida_expr
 import ida_funcs
+import ida_hexrays
 import ida_idaapi
 import ida_idp
+import ida_lines
 import ida_loader
 import ida_nalt
 import ida_pro
 import ida_segment
 import ida_ua
 import idautils
+import idc
 
 sys.dont_write_bytecode = True
 
@@ -191,8 +194,11 @@ def check_calls(recording):
         )["rows"][0]
         require(following["address"] == call["target"], "the target of event %d" % call["event"])
         if call["flow"] == "call" and following["database_address"]:
-            callee = instruction.ops[0].addr
-            require(int(following["database_address"], 16) == callee, "the callee of %x" % address)
+            # The first operand can be the register for the return address.
+            code = (ida_ua.o_near, ida_ua.o_far)
+            callees = [operand.addr for operand in instruction.ops if operand.type in code]
+            callee = int(following["database_address"], 16)
+            require(callees == [callee], "the callee of %x" % address)
         end = answer("events", recording, return_of=call["event"])
         if not end["rows"]:
             require(end["reason"], "a missing return without a reason")
@@ -313,6 +319,170 @@ def check_values(recording):
     return checked
 
 
+def find_statements(function):
+    """What the notes can be compared with: the code of the branches that follow an "if",
+    and the small numbers that variables get."""
+    code = {}
+    for statement, ranges in function.get_boundaries().items():
+        try:
+            key = statement.obj_id
+        except ValueError:
+            # Some keys are no statements.
+            continue
+        areas = [ranges.getrange(number) for number in range(ranges.nranges())]
+        code[key] = [address for area in areas for address in range(area.start_ea, area.end_ea)]
+
+    class Reader(ida_hexrays.ctree_visitor_t):
+        def __init__(self):
+            super().__init__(ida_hexrays.CV_FAST)
+            self.branches, self.numbers, self.problem = [], [], None
+
+        # IDA would ignore exceptions in these.
+        def visit_insn(self, statement):
+            try:
+                if statement.op == ida_hexrays.cit_if:
+                    for result, branch in (
+                        (True, statement.cif.ithen),
+                        (False, statement.cif.ielse),
+                    ):
+                        self.add_branch(statement, result, branch)
+            except Exception as error:
+                self.problem = error
+            return 0
+
+        def add_branch(self, statement, result, branch):
+            if branch is None:
+                return
+            while branch.op == ida_hexrays.cit_block and branch.cblock.size():
+                if branch.label_num != -1:
+                    return
+                branch = branch.cblock.front()
+            if branch.op == ida_hexrays.cit_expr and branch.label_num == -1:
+                addresses = code.get(statement.obj_id), code.get(branch.obj_id)
+                if all(addresses):
+                    self.branches.append((addresses[0], result, addresses[1]))
+
+        def visit_expr(self, expression):
+            try:
+                if (
+                    expression.op == ida_hexrays.cot_asg
+                    and expression.x.op == ida_hexrays.cot_var
+                    and expression.y.op == ida_hexrays.cot_num
+                ):
+                    number = expression.y.n._value & ((1 << 8 * expression.x.type.get_size()) - 1)
+                    if number < 0x1000:
+                        name = function.get_lvars()[expression.x.v.idx].name
+                        self.numbers.append((expression.ea, name, number))
+            except Exception as error:
+                self.problem = error
+            return 0
+
+    reader = Reader()
+    reader.apply_to(function.body, None)
+    if reader.problem:
+        raise reader.problem
+    return reader.branches, reader.numbers
+
+
+def check_text(recording, address, counts):
+    """Check the notes of a function that is decompiled, and return how many facts were
+    compared with something else."""
+    function = ida_hexrays.decompile(address)
+    notes = answer("notes", recording, function=address)
+    branches, numbers = find_statements(function)
+    decided = {
+        int(row["address"], 16): row["details"][0].replace(",", "").split()
+        for row in notes["rows"]
+        if row["kind"] == "branch"
+    }
+    compared = 0
+    for condition, result, branch in branches:
+        words = next((decided[place] for place in condition if place in decided), None)
+        if words is None:
+            continue
+        wanted = int(words[words.index("true" if result else "false") + 1])
+        # Its code can also have been moved in front of the condition.
+        ran = max(counts.get(place, 0) for place in branch)
+        require(ran >= wanted, "%d runs of the branch at %#x, not %d" % (ran, branch[0], wanted))
+        compared += 1
+    variables = answer("variables", recording, function=address)["rows"]
+    definitions = {
+        (int(definition["address"], 16), variable["name"]): definition
+        for variable in variables
+        for definition in variable["definitions"]
+        if definition["address"] and not definition["problem"]
+    }
+    for place, name, number in numbers:
+        definition = definitions.get((place, name))
+        if definition is None or not counts.get(place):
+            continue
+        values = answer("values", recording, address=place, of=definition["of"])["rows"]
+        require(
+            [int(row["value"], 16) for row in values] in ([], [number]),
+            "%s gets %d at %#x and not %s" % (name, number, place, values),
+        )
+        compared += 1
+    return compared
+
+
+def check_notes(recording, rows):
+    """Compare the notes with other facts, and look at the text that shows them. Return a
+    function that reads the text of others, and what it was without notes."""
+    if not ida_hexrays.init_hexrays_plugin():
+        return None, {}
+
+    def read(address):
+        lines = ida_hexrays.decompile(address).get_pseudocode()
+        return [ida_lines.tag_remove(line.line) for line in lines]
+
+    counts = {int(row["address"], 16): row["matching"] for row in rows}
+    functions = {idc.get_func_attr(place, idc.FUNCATTR_START) for place in counts}
+    plain = {}
+    for address in sorted(functions - {ida_idaapi.BADADDR}):
+        try:
+            plain[address] = read(address)
+        except ida_hexrays.DecompilationFailure:
+            pass
+        if len(plain) == 60:
+            break
+    # The names of data can have changed with every function that was decompiled.
+    for address in plain:
+        ida_hexrays.decompile(address).refresh_func_ctext()
+        plain[address] = read(address)
+    compared = sum(check_text(recording, address, counts) for address in plain)
+
+    def check_mode(mode, **options):
+        changed = answer("annotations", recording, mode=mode, **options)
+        require(changed["mode"] == mode and not changed["problem"], "the mode %s" % mode)
+        shown = 0
+        for address, lines in plain.items():
+            notes = answer("notes", recording, function=address, mode=mode, **options)["lines"]
+            texts = {note["line"]: "  // " + note["text"] for note in notes}
+            wanted = [line + texts.get(number, "") for number, line in enumerate(lines)]
+            found = read(address)
+            other = [pair for pair in zip(found, wanted) if pair[0] != pair[1]]
+            require(found == wanted, "%#x with notes (%s): %s" % (address, mode, ascii(other[:2])))
+            shown += len(notes)
+        return shown
+
+    minimal = check_mode("minimal")
+    require(minimal or not plain, "no counts")
+    require(check_mode("standard") <= check_mode("detailed"), "how many notes there are")
+    check_mode("historical", event=rows[len(rows) // 2]["first"])
+    require(error_of("annotations", recording, mode="historical") is None, "the event stays")
+    require(error_of("annotations", recording, mode="much") == "invalid", "an unknown mode")
+    answer("annotations", 0, mode="off")
+    for address, lines in plain.items():
+        require(read(address) == lines, "the text of %#x without notes" % address)
+    # The caller detaches the recording.
+    check_mode("standard")
+    print(
+        "[chernobog][trace] notes of %d functions, %d compared facts, %d lines with counts"
+        % (len(plain), compared, minimal)
+    )
+    return read, plain
+
+
 def check_bookmarks(recording, rows):
     """Mark the first events of some addresses, and take the marks to another place."""
     first = {row["first"]: row["address"] for row in rows[:5]}
@@ -421,8 +591,11 @@ def main():
     check_bookmarks(recording, rows)
     states = check_states(recording)
     check_values(recording)
+    read, texts = check_notes(recording, rows)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
+    for address, lines in texts.items():
+        require(read(address) == lines, "the text of %#x after the recording" % address)
     require(database_digest() == before, "the database was changed")
     print(
         "[chernobog][trace] PASS %s: %d choices, %d functions, %d addresses, %d executions, "

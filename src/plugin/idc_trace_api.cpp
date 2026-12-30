@@ -135,6 +135,21 @@ error_t idaapi idc_trace_values(idc_value_t *arguments, idc_value_t *result)
     return ask_about("values", arguments, true, result);
 }
 
+error_t idaapi idc_trace_variables(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("variables", arguments, true, result);
+}
+
+error_t idaapi idc_trace_notes(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("notes", arguments, true, result);
+}
+
+error_t idaapi idc_trace_annotations(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("annotations", arguments, true, result);
+}
+
 error_t idaapi idc_trace_bookmarks(idc_value_t *arguments, idc_value_t *result)
 {
     return ask_about("bookmarks", arguments, true, result);
@@ -194,6 +209,15 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_values", idc_trace_values, args_recording_options,
      "chernobog_trace_values(recording, options)",
      "Values that registers, accesses and targets had at instructions, and how often", true},
+    {"chernobog_trace_variables", idc_trace_variables, args_recording_options,
+     "chernobog_trace_variables(recording, options)",
+     "The variables of a decompiled function, and where their values can be observed", true},
+    {"chernobog_trace_notes", idc_trace_notes, args_recording_options,
+     "chernobog_trace_notes(recording, options)",
+     "What a recording tells about each line of a decompiled function", true},
+    {"chernobog_trace_annotations", idc_trace_annotations, args_recording_options,
+     "chernobog_trace_annotations(recording, options)",
+     "Shows notes from a recording in the pseudocode, or none", true},
     {"chernobog_trace_bookmarks", idc_trace_bookmarks, args_recording_options,
      "chernobog_trace_bookmarks(recording, options)",
      "Marked events of a recording, which can be changed, exported and imported", true},

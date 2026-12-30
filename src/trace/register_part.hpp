@@ -19,8 +19,12 @@ struct RegisterPart
 
 // Finds a register by its name in the recording, or by any other name that
 // assemblers have for it or for a part of it, such as "eax" and "w0". Capital
-// letters are the same. Throws std::invalid_argument for a name that the
-// instruction set does not have, and UnavailableError when the recording lacks
-// the register.
+// letters are the same. "xmm0[8,4]" are the 4 bytes that begin behind the first
+// 8. Throws std::invalid_argument for a name that the instruction set does not
+// have, and UnavailableError when the recording lacks the register.
 RegisterPart find_register(const rxt::Architecture &architecture, const std::string &name);
+
+// How `find_register` names the first bytes of a register, which can have more.
+// Empty when there is no such register, or when it has less.
+std::string name_first_bytes(rxt::Isa isa, const std::string &name, size_t size);
 } // namespace chernobog::trace

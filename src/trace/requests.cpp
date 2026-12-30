@@ -1,6 +1,7 @@
 #include "requests.hpp"
 #include "bookmark_request.hpp"
 #include "coverage_request.hpp"
+#include "note_request.hpp"
 #include "overlay_request.hpp"
 #include "state_request.hpp"
 #include "value_request.hpp"
@@ -507,13 +508,14 @@ Value ask_cache(const Context &context, Options &options)
 
 using Handler = Value (*)(const Context &, Options &);
 const std::map<std::string, Handler> handlers = {
-    {"import", ask_import},   {"status", ask_status},       {"list", ask_list},
-    {"select", ask_select},   {"describe", ask_describe},   {"detach", ask_detach},
-    {"cancel", ask_cancel},   {"modules", ask_modules},     {"contexts", ask_contexts},
-    {"windows", ask_windows}, {"events", ask_events},       {"coverage", ask_coverage},
-    {"known", ask_known},     {"cache", ask_cache},         {"bookmarks", ask_bookmarks},
-    {"overlay", ask_overlay}, {"registers", ask_registers}, {"memory", ask_memory},
-    {"values", ask_values},
+    {"import", ask_import},       {"status", ask_status},       {"list", ask_list},
+    {"select", ask_select},       {"describe", ask_describe},   {"detach", ask_detach},
+    {"cancel", ask_cancel},       {"modules", ask_modules},     {"contexts", ask_contexts},
+    {"windows", ask_windows},     {"events", ask_events},       {"coverage", ask_coverage},
+    {"known", ask_known},         {"cache", ask_cache},         {"bookmarks", ask_bookmarks},
+    {"overlay", ask_overlay},     {"registers", ask_registers}, {"memory", ask_memory},
+    {"values", ask_values},       {"notes", ask_notes},         {"annotations", ask_annotations},
+    {"variables", ask_variables},
 };
 
 } // namespace

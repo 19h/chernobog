@@ -1,12 +1,11 @@
 #include "painter.hpp"
-#include "../statements.hpp"
 #include "database.hpp"
+#include "pseudocode.hpp"
 #include "../../common/warn_off.h"
 #include <bytes.hpp>
 #include <funcs.hpp>
 #include <gdl.hpp>
 #include <graph.hpp>
-#include <hexrays.hpp>
 #include <ida.hpp>
 #include <lines.hpp>
 #include <nalt.hpp>
@@ -40,77 +39,6 @@ void add_color(lines_rendering_output_t &out, const twinline_t *line, const Colo
                                                     convert(color, mark_opacity))
                 : new line_rendering_output_entry_t(line, 0, convert(color, opacity)));
 }
-
-// What a line of pseudocode was made from.
-struct PseudocodeLine
-{
-    std::vector<const cinsn_t *> statements, blocks;
-    std::vector<ea_t> expressions;
-};
-
-PseudocodeLine read_line(const cfunc_t &function, const qstring &text)
-{
-    PseudocodeLine line;
-    const char tag[] = {char(COLOR_ON), char(COLOR_ADDR), 0};
-    for (const char *at = strstr(text.c_str(), tag); at != nullptr;
-         at = strstr(at + COLOR_ADDR_SIZE, tag))
-    {
-        at += 2;
-        if (strlen(at) < COLOR_ADDR_SIZE)
-            break;
-        const std::string digits(at, COLOR_ADDR_SIZE);
-        ctree_anchor_t anchor;
-        anchor.value = uval_t(strtoull(digits.c_str(), nullptr, 16));
-        if (!anchor.is_valid_anchor() || !anchor.is_citem_anchor() || anchor.is_blkcmt_anchor() ||
-            size_t(anchor.get_index()) >= function.treeitems.size())
-            continue;
-        const citem_t *item = function.treeitems[size_t(anchor.get_index())];
-        if (item == nullptr)
-            continue;
-        if (item->is_expr())
-        {
-            if (item->ea != BADADDR)
-                line.expressions.push_back(item->ea);
-            continue;
-        }
-        std::vector<const cinsn_t *> &found = item->op == cit_block ? line.blocks : line.statements;
-        const cinsn_t *statement = static_cast<const cinsn_t *>(item);
-        if (std::find(found.begin(), found.end(), statement) == found.end())
-            found.push_back(statement);
-    }
-    return line;
-}
-
-// The instructions of statements, and which of them say nothing.
-class StatementRanges
-{
-  public:
-    explicit StatementRanges(cfunc_t &function)
-    {
-        for (const auto &[statement, ranges] : function.get_boundaries())
-        {
-            numbers_[statement] = ranges_.size();
-            std::vector<AddressRange> &list = ranges_.emplace_back();
-            for (const range_t &range : ranges)
-                if (!range.empty())
-                    list.push_back({uint64_t(range.start_ea), uint64_t(range.end_ea) - 1});
-        }
-        is_copy_ = find_copies(ranges_);
-    }
-    // Null when nothing is known about it.
-    const std::vector<AddressRange> *find(const cinsn_t *statement) const
-    {
-        const auto found = numbers_.find(statement);
-        return found == numbers_.end() || ranges_[found->second].empty() ? nullptr
-                                                                         : &ranges_[found->second];
-    }
-    bool is_copy(const cinsn_t *statement) const { return is_copy_[numbers_.at(statement)]; }
-
-  private:
-    std::unordered_map<const cinsn_t *, size_t> numbers_;
-    std::vector<std::vector<AddressRange>> ranges_;
-    std::vector<bool> is_copy_;
-};
 
 // The nodes of a graph of code in which the user has given a color to one of
 // them, or null.
@@ -291,10 +219,9 @@ void Painter::paint_pseudocode(lines_rendering_output_t &out, const section_line
         if (number >= text.size())
             continue;
         const simpleline_t &shown = text[number];
-        qstring visible;
-        tag_remove(&visible, shown.line);
+        const std::string visible = remove_tags(shown.line);
         if (std::all_of(visible.begin(), visible.end(),
-                        [](char character) { return character == ' ' || character == '\0'; }))
+                        [](char character) { return character == ' '; }))
             continue;
         const PseudocodeLine source = read_line(function, shown.line);
         // A statement knows all of its instructions. Jumps out of a loop only
@@ -316,9 +243,13 @@ void Painter::paint_pseudocode(lines_rendering_output_t &out, const section_line
         if (source.statements.empty())
         {
             // The continuation of a statement, or the start of a function.
-            has_own = has_address = !source.expressions.empty();
-            for (const ea_t address : source.expressions)
-                all.add(content.find({address, address}, base, comparer));
+            for (const cexpr_t *expression : source.expressions)
+            {
+                if (expression->ea == BADADDR)
+                    continue;
+                has_own = has_address = true;
+                all.add(content.find({expression->ea, expression->ea}, base, comparer));
+            }
             if (!has_address)
                 for (const cinsn_t *block : source.blocks)
                     add_statement(block);

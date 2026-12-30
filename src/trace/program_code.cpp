@@ -11,6 +11,13 @@ CodeMatch compare_code(const rxt::Form &form, const DatabaseCode &code)
                         code.is_fixed);
 }
 
+std::string DatabaseReader::name(uint64_t) { return ""; }
+
+FunctionText DatabaseReader::read_text(uint64_t)
+{
+    throw UnavailableError("there is no decompiler");
+}
+
 CodeMatch CodeComparer::compare(uint64_t address, const rxt::Form &form)
 {
     read(address, form.bytes.size());

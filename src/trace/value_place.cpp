@@ -12,7 +12,7 @@ using PlaceKind = ValuePlace::Kind;
 {
     throw std::invalid_argument("\"" + text +
                                 "\" is neither a register nor something like \"eax:after\", "
-                                "\"read:1\", \"write[rbp-8,4]\" or \"next\"");
+                                "\"xmm0[8,4]\", \"read:1\", \"write[rbp-8,4]\" or \"next\"");
 }
 
 // A part of a text that ends before `end`, which is dropped. Everything when it
@@ -78,12 +78,13 @@ ValuePlace parse_place(const rxt::Architecture &architecture, const std::string 
         return place;
     }
     const size_t bracket = text.find('[');
-    if (bracket != std::string::npos)
+    const std::optional<PlaceKind> access =
+        bracket != std::string::npos ? parse_access(text.substr(0, bracket)) : std::nullopt;
+    if (access)
     {
-        const std::optional<PlaceKind> kind = parse_access(text.substr(0, bracket));
-        if (text.back() != ']' || (kind != PlaceKind::read && kind != PlaceKind::write))
+        if (text.back() != ']' || (access != PlaceKind::read && access != PlaceKind::write))
             refuse(text);
-        place.kind = *kind;
+        place.kind = *access;
         place.memory =
             parse_memory(architecture, text.substr(bracket + 1, text.size() - bracket - 2), text);
         return place;

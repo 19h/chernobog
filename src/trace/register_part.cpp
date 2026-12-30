@@ -1,4 +1,5 @@
 #include "register_part.hpp"
+#include "options.hpp"
 #include "query.hpp"
 #include <algorithm>
 #include <map>
@@ -146,20 +147,49 @@ const Aliases &aliases_of(rxt::Isa isa)
     }
 }
 
+std::string in_small_letters(std::string name)
+{
+    for (char &character : name)
+        if (character >= 'A' && character <= 'Z')
+            character = char(character - 'A' + 'a');
+    return name;
+}
+
 const rxt::Register *find_entry(const rxt::Architecture &architecture, const std::string &name)
 {
     const auto found = std::find_if(architecture.registers.begin(), architecture.registers.end(),
                                     [&](const rxt::Register &entry) { return entry.name == name; });
     return found == architecture.registers.end() ? nullptr : &*found;
 }
+
+// For a name with a bracket.
+RegisterPart find_slice(const rxt::Architecture &architecture, const std::string &name,
+                        size_t bracket)
+{
+    const size_t comma = name.find(',', bracket);
+    std::optional<uint64_t> offset, size;
+    if (comma != std::string::npos && name.back() == ']')
+    {
+        offset = parse_number(name.substr(bracket + 1, comma - bracket - 1));
+        size = parse_number(name.substr(comma + 1, name.size() - comma - 2));
+    }
+    if (!offset || !size)
+        throw std::invalid_argument("\"" + name + "\" must be like \"xmm0[8,4]\"");
+    const RegisterPart whole = find_register(architecture, name.substr(0, bracket));
+    if (!*size || *size > whole.size || *offset > whole.size - *size)
+        throw std::invalid_argument("\"" + name + "\" is not inside of the register, which has " +
+                                    std::to_string(whole.size) + " bytes");
+    const size_t start = whole.offset + size_t(*offset);
+    return {uint16_t(whole.cell + start / 8), uint8_t(start % 8), uint8_t(*size)};
+}
 } // namespace
 
 RegisterPart find_register(const rxt::Architecture &architecture, const std::string &name)
 {
-    std::string wanted = name;
-    for (char &character : wanted)
-        if (character >= 'A' && character <= 'Z')
-            character = char(character - 'A' + 'a');
+    const size_t bracket = name.find('[');
+    if (bracket != std::string::npos)
+        return find_slice(architecture, name, bracket);
+    const std::string wanted = in_small_letters(name);
     if (const rxt::Register *entry = find_entry(architecture, wanted))
         return {entry->cell, 0, uint8_t(std::min((entry->bits + 7) / 8, 64))};
     const Aliases &aliases = aliases_of(architecture.isa);
@@ -173,5 +203,15 @@ RegisterPart find_register(const rxt::Architecture &architecture, const std::str
             return part;
     }
     throw UnavailableError("the recording does not have the register \"" + name + "\"");
+}
+
+std::string name_first_bytes(rxt::Isa isa, const std::string &name, size_t size)
+{
+    const std::string wanted = in_small_letters(name);
+    const Aliases &aliases = aliases_of(isa);
+    const auto alias = aliases.find(wanted);
+    if (alias == aliases.end() || !size || alias->second.size < size)
+        return "";
+    return alias->second.size == size ? wanted : wanted + "[0," + std::to_string(size) + ']';
 }
 } // namespace chernobog::trace

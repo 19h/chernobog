@@ -9,6 +9,7 @@
 
 namespace chernobog::trace
 {
+struct NoteSettings;
 struct Overlay;
 
 // The part of a recording that the user looks at. Everything that is set must
@@ -208,6 +209,9 @@ class Session
     // Which coverage the windows of the database show.
     Overlay &overlay() { return *overlay_; }
     const Overlay &overlay() const { return *overlay_; }
+    // Which notes the text of functions has.
+    NoteSettings &notes() { return *notes_; }
+    const NoteSettings &notes() const { return *notes_; }
     // Why the workspace does not keep this session, or empty.
     const std::string &problem() const { return problem_; }
 
@@ -236,6 +240,7 @@ class Session
     uint32_t active_ = 0, last_number_ = 0;
     uint64_t selection_ = 0, touches_ = 0;
     std::unique_ptr<Overlay> overlay_;
+    std::unique_ptr<NoteSettings> notes_;
     std::string problem_;
 };
 } // namespace chernobog::trace

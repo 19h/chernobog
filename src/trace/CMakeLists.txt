@@ -108,6 +108,9 @@ add_library(
     kinds.cpp
     mapping.cpp
     memory_search.cpp
+    note_facts.cpp
+    note_request.cpp
+    notes.cpp
     observation.cpp
     options.cpp
     overlay.cpp
@@ -130,6 +133,7 @@ add_library(
     summary.cpp
     translations.cpp
     value.cpp
+    value_mapper.cpp
     value_place.cpp
     value_report.cpp
     value_request.cpp
@@ -205,6 +209,9 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_value_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_value COMMAND chernobog_trace_value_tests
                                                 "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_note_tests "${_trace_root}/tests/trace_note_tests.cpp")
+    target_link_libraries(chernobog_trace_note_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_note COMMAND chernobog_trace_note_tests)
     add_executable(chernobog_trace_flow_tests "${_trace_root}/tests/trace_flow_tests.cpp")
     target_link_libraries(chernobog_trace_flow_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_flow COMMAND chernobog_trace_flow_tests

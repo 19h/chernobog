@@ -1,4 +1,6 @@
 #include "database.hpp"
+#include "decompiler.hpp"
+#include "function_reader.hpp"
 #include "../identity.hpp"
 #include "../../common/warn_off.h"
 #include <pro.h>
@@ -9,6 +11,7 @@
 #include <idp.hpp>
 #include <loader.hpp>
 #include <nalt.hpp>
+#include <name.hpp>
 #include <segment.hpp>
 #include "../../common/warn_on.h"
 #include <algorithm>
@@ -41,33 +44,6 @@ rxt::ImageFormat find_format()
     }
 }
 
-// Instruction sets that recordings of this code can have. A processor for
-// 64-bit ARM also runs the code of older ones.
-std::vector<rxt::Isa> find_isas()
-{
-    switch (PH.id)
-    {
-    case PLFM_386:
-        return {rxt::Isa::x86_64};
-    case PLFM_ARM:
-        return inf_is_64bit() ? std::vector<rxt::Isa>{rxt::Isa::aarch64}
-                              : std::vector<rxt::Isa>{rxt::Isa::aarch32, rxt::Isa::cortex_m,
-                                                      rxt::Isa::aarch64};
-    case PLFM_RISCV:
-        return inf_is_64bit() ? std::vector<rxt::Isa>{rxt::Isa::riscv64} : std::vector<rxt::Isa>{};
-    default:
-        break;
-    }
-    // Modules from others have no constants in the SDK.
-    qstring name = inf_get_procname();
-    qstrlwr(name.begin());
-    if (name.find("hexagon") != qstring::npos || name.find("qdsp6") != qstring::npos)
-        return {rxt::Isa::hexagon};
-    if (name.find("bpf") != qstring::npos)
-        return {rxt::Isa::ebpf};
-    return {};
-}
-
 // The address after the program. Segments for names from elsewhere follow it,
 // but they were never in memory.
 uint64_t find_end()
@@ -96,7 +72,7 @@ const DatabaseImage &CurrentDatabase::describe()
     if (get_root_filename(name, sizeof name) > 0)
         image_.name = name;
     image_.format = find_format();
-    image_.isas = find_isas();
+    image_.isas = instruction_sets();
     uchar digest[sizeof(Digest)];
     if (retrieve_input_file_sha256(digest))
         std::copy_n(digest, sizeof digest, image_.digest.emplace().begin());
@@ -177,9 +153,60 @@ std::vector<DatabaseFunction> CurrentDatabase::functions()
     return functions;
 }
 
+std::string CurrentDatabase::name(uint64_t address)
+{
+    qstring name;
+    if (get_ea_name(&name, ea_t(address), GN_VISIBLE | GN_SHORT | GN_DEMANGLED) <= 0)
+        return "";
+    return name.c_str();
+}
+
+FunctionText CurrentDatabase::read_text(uint64_t address)
+{
+    if (!init_hexrays_plugin())
+        throw UnavailableError("there is no decompiler for this program");
+    func_t *function = get_func(ea_t(address));
+    if (function == nullptr)
+        throw UnavailableError("there is no function at this address");
+    hexrays_failure_t failure;
+    const cfuncptr_t text = decompile(function, &failure);
+    if (text == nullptr)
+        throw UnavailableError(std::string("the decompiler failed: ") + failure.desc().c_str());
+    text->get_pseudocode();
+    return read_function(*text);
+}
+
 std::string CurrentDatabase::path()
 {
     const char *path = get_path(PATH_TYPE_IDB);
     return path != nullptr ? path : "";
+}
+
+std::vector<rxt::Isa> CurrentDatabase::instruction_sets()
+{
+    using rxt::Isa;
+    switch (PH.id)
+    {
+    case PLFM_386:
+        return {Isa::x86_64};
+    case PLFM_ARM:
+        if (inf_is_64bit())
+            return {Isa::aarch64};
+        return {Isa::aarch32, Isa::cortex_m, Isa::aarch64};
+    case PLFM_RISCV:
+        if (inf_is_64bit())
+            return {Isa::riscv64};
+        return {};
+    default:
+        break;
+    }
+    // Modules from others have no constants in the SDK.
+    qstring name = inf_get_procname();
+    qstrlwr(name.begin());
+    if (name.find("hexagon") != qstring::npos || name.find("qdsp6") != qstring::npos)
+        return {Isa::hexagon};
+    if (name.find("bpf") != qstring::npos)
+        return {Isa::ebpf};
+    return {};
 }
 } // namespace chernobog::trace::ida

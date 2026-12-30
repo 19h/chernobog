@@ -439,9 +439,14 @@ ida_add_plugin(
     src/plugin/idc_api.cpp
     src/plugin/idc_trace_api.cpp
     src/plugin/runtime_settings.cpp
+    src/trace/ida/annotator.cpp
+    src/trace/ida/conditions.cpp
     src/trace/ida/database.cpp
     src/trace/ida/desk.cpp
+    src/trace/ida/function_reader.cpp
+    src/trace/ida/instructions.cpp
     src/trace/ida/painter.cpp
+    src/trace/ida/pseudocode.cpp
     src/ida_analysis/forwarder_inline.cpp
     src/ida_analysis/analysis_config.cpp
     src/ida_analysis/native_classifier.cpp

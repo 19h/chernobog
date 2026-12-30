@@ -1,4 +1,5 @@
 #include "desk.hpp"
+#include "annotator.hpp"
 #include "database.hpp"
 #include "painter.hpp"
 #include "../../common/warn_off.h"
@@ -21,6 +22,7 @@ struct Desk
     CurrentDatabase database;
     std::unique_ptr<Session> session;
     std::unique_ptr<Painter> painter;
+    std::unique_ptr<Annotator> annotator;
 };
 
 std::map<int64_t, std::unique_ptr<Desk>> &desks()
@@ -56,6 +58,7 @@ Desk &current_desk(int64_t database)
             Session::Places{find_place(Cache::default_root), find_place(Workspace::default_file)});
         desk->painter =
             std::make_unique<Painter>(database, desk->session->overlay(), desk->database);
+        desk->annotator = std::make_unique<Annotator>(database, *desk->session, desk->database);
     }
     desk->session->set_program(program);
     desk->session->set_database(path);
@@ -115,6 +118,7 @@ std::string ask(const Question &question)
         Desk &desk = current_desk(database);
         const std::string text = answer(*desk.session, desk.database, question, run_beside);
         desk.painter->update();
+        desk.annotator->update();
         return text;
     }
     catch (const std::exception &error)

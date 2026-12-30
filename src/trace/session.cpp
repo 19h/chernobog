@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "note_request.hpp"
 #include "overlay.hpp"
 #include <algorithm>
 #include <stdexcept>
@@ -263,7 +264,7 @@ const char *name_of(Attachment::State state)
 
 Session::Session(std::string database, DatabaseImage program, Places places)
     : database_(std::move(database)), program_(std::move(program)), places_(std::move(places)),
-      overlay_(std::make_unique<Overlay>())
+      overlay_(std::make_unique<Overlay>()), notes_(std::make_unique<NoteSettings>())
 {
     if (places_.workspace)
         workspace_.emplace(*places_.workspace);

@@ -101,15 +101,16 @@ void test_registers()
     };
     // The offset is that from the first byte of the whole register.
     const Example examples[] = {
-        {rxt::Isa::x86_64, "rax", "rax", 0, 8},    {rxt::Isa::x86_64, "eax", "rax", 0, 4},
-        {rxt::Isa::x86_64, "AH", "rax", 1, 1},     {rxt::Isa::x86_64, "bpl", "rbp", 0, 1},
-        {rxt::Isa::x86_64, "r8w", "r8", 0, 2},     {rxt::Isa::x86_64, "xmm1", "ymm1", 0, 16},
-        {rxt::Isa::x86_64, "ymm1", "ymm1", 0, 32}, {rxt::Isa::aarch64, "w3", "x3", 0, 4},
-        {rxt::Isa::aarch64, "lr", "x30", 0, 8},    {rxt::Isa::aarch64, "q1", "v1", 0, 16},
-        {rxt::Isa::aarch64, "s1", "v1", 0, 4},     {rxt::Isa::riscv64, "a0", "x10", 0, 8},
-        {rxt::Isa::riscv64, "t6", "x31", 0, 8},    {rxt::Isa::riscv64, "s2", "x18", 0, 8},
-        {rxt::Isa::aarch32, "lr", "r14", 0, 4},    {rxt::Isa::aarch32, "s3", "d1", 4, 4},
-        {rxt::Isa::aarch32, "q1", "d2", 0, 16},
+        {rxt::Isa::x86_64, "rax", "rax", 0, 8},      {rxt::Isa::x86_64, "eax", "rax", 0, 4},
+        {rxt::Isa::x86_64, "AH", "rax", 1, 1},       {rxt::Isa::x86_64, "bpl", "rbp", 0, 1},
+        {rxt::Isa::x86_64, "r8w", "r8", 0, 2},       {rxt::Isa::x86_64, "xmm1", "ymm1", 0, 16},
+        {rxt::Isa::x86_64, "ymm1", "ymm1", 0, 32},   {rxt::Isa::aarch64, "w3", "x3", 0, 4},
+        {rxt::Isa::aarch64, "lr", "x30", 0, 8},      {rxt::Isa::aarch64, "q1", "v1", 0, 16},
+        {rxt::Isa::aarch64, "s1", "v1", 0, 4},       {rxt::Isa::riscv64, "a0", "x10", 0, 8},
+        {rxt::Isa::riscv64, "t6", "x31", 0, 8},      {rxt::Isa::riscv64, "s2", "x18", 0, 8},
+        {rxt::Isa::aarch32, "lr", "r14", 0, 4},      {rxt::Isa::aarch32, "s3", "d1", 4, 4},
+        {rxt::Isa::aarch32, "q1", "d2", 0, 16},      {rxt::Isa::x86_64, "xmm1[0,8]", "ymm1", 0, 8},
+        {rxt::Isa::x86_64, "eax[2,2]", "rax", 2, 2},
     };
     for (const Example &example : examples)
     {
@@ -128,6 +129,17 @@ void test_registers()
     const rxt::Architecture arm = architecture_of(rxt::Isa::aarch32);
     check(throws<UnavailableError>([&] { find_register(arm, "q2"); }),
           "a register whose parts are not recorded");
+    const RegisterPart upper = find_register(x86, "xmm1[0x9,4]");
+    check(upper.cell == find_register(x86, "xmm1").cell + 1 && upper.offset == 1 && upper.size == 4,
+          "bytes in the middle of a register");
+    using rxt::Isa;
+    check(name_first_bytes(Isa::x86_64, "xmm1", 8) == "xmm1[0,8]" &&
+              name_first_bytes(Isa::x86_64, "ESI", 4) == "esi" &&
+              name_first_bytes(Isa::riscv64, "a0", 4) == "a0[0,4]" &&
+              name_first_bytes(Isa::aarch32, "SP", 4) == "sp" &&
+              name_first_bytes(Isa::x86_64, "al", 4).empty() &&
+              name_first_bytes(Isa::aarch64, "xmm1", 8).empty(),
+          "names of the first bytes");
 }
 
 void test_places()
@@ -137,7 +149,9 @@ void test_places()
     const uint16_t rbp = find_register(x86, "rbp").cell;
     check(parse("eax").kind == Place::before && parse("eax").part.size == 4 &&
               parse("eax:before").kind == Place::before && parse("al:after").kind == Place::after &&
-              parse("al:after").part.size == 1 && parse("rax:returned").kind == Place::returned,
+              parse("al:after").part.size == 1 && parse("rax:returned").kind == Place::returned &&
+              parse("xmm0[8,4]:after").kind == Place::after &&
+              parse("xmm0[8,4]:after").part.size == 4 && parse("eax[0,1]").part.size == 1,
           "places in registers");
     check(parse("read").kind == Place::read && !parse("read").number &&
               parse("write:2").kind == Place::write && parse("write:2").number == 2u &&
@@ -157,10 +171,32 @@ void test_places()
               is_memory("write[rbp,1]", Place::write, rbp, 0, 1) &&
               is_memory("read[0x404040,8]", Place::read, std::nullopt, 0x404040, 8),
           "places in named memory");
-    for (const char *const text :
-         {"", "eaxx", "rax:later", "rax:", "read:", "read:x", "read:0x100000000", "read[rbp-8]",
-          "read[rbp-8,0]", "read[rbp-8,65]", "read[rbp-8,4", "read[rbp-,4]", "read[bpl,4]",
-          "read[ymm0,4]", "read-address[rbp,4]", "next:1", "read[,4]", "[rbp,4]"})
+    for (const char *const text : {"",
+                                   "eaxx",
+                                   "rax:later",
+                                   "rax:",
+                                   "read:",
+                                   "read:x",
+                                   "read:0x100000000",
+                                   "read[rbp-8]",
+                                   "read[rbp-8,0]",
+                                   "read[rbp-8,65]",
+                                   "read[rbp-8,4",
+                                   "read[rbp-,4]",
+                                   "read[bpl,4]",
+                                   "read[ymm0,4]",
+                                   "read-address[rbp,4]",
+                                   "next:1",
+                                   "read[,4]",
+                                   "[rbp,4]",
+                                   "eax[0,5]",
+                                   "eax[4,1]",
+                                   "eax[0,0]",
+                                   "eax[1]",
+                                   "eax[0,2",
+                                   "eax[0,2]:later",
+                                   "eax[0,2][0,1]",
+                                   "xmm0[0xffffffffffffffff,2]"})
         check(throws<std::invalid_argument>([&] { parse(text); }),
               std::string("refuses the place \"") + text + "\"");
     check(throws<UnavailableError>([&] { parse("r9:after"); }), "a place that is not recorded");

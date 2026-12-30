@@ -12,6 +12,11 @@ struct AddressRange
 {
     uint64_t first = 0;
     uint64_t last = ~uint64_t(0);
+
+    bool operator==(const AddressRange &other) const
+    {
+        return first == other.first && last == other.last;
+    }
 };
 
 // Memory as instructions of the recording saw it. The same address can have

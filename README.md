@@ -206,7 +206,7 @@ Applied after microcode optimization for additional cleanup:
 - **String Decryption** - Decrypts strings visible only at Ctree maturity
 
 ### Scripting
-- **IDC Orchestration** - 105 `chernobog_*` functions registered in IDA's IDC
+- **IDC Orchestration** - 110 `chernobog_*` functions registered in IDA's IDC
   interpreter cover the whole plugin: introspection, runtime options,
   analysis-only detection, per-function and database-wide deobfuscation,
   pseudocode extraction, the native pre-lifting passes, bounded rax
@@ -654,6 +654,9 @@ database has changed, except for the progress of loading.
 | `chernobog_trace_registers(recording, options)` | `event`: the registers [before and after it](#registers-and-memory-at-an-event) |
 | `chernobog_trace_memory(recording, options)` | `event`, and `address` in the database, `recorded_address`, or `physical_address` of a machine: what the [memory](#registers-and-memory-at-an-event) had there. `size`: 16 bytes if it is missing, and at most 65536. `moment`: `"before"` or `"after"` |
 | `chernobog_trace_values(recording, options)` | `address` or `recorded_address` of an instruction, and `of`: what has the [values](#observed-values); or `places`, a list of such pairs. Filters. `from`, `limit`; or `history` with `from` or `before`, and `limit` |
+| `chernobog_trace_annotations(recording, options)` | Shows [notes in the pseudocode](#notes-in-the-pseudocode). `mode`, `filter`, and `event` for the mode `historical`. Without options, it only answers what is shown |
+| `chernobog_trace_notes(recording, options)` | `function`: an address in it. `mode`, `filter`, `event`: the same notes as text |
+| `chernobog_trace_variables(recording, options)` | `function`: its variables, and where their values can be observed |
 | `chernobog_trace_overlay(recording, options)` | Shows coverage as [colors in the windows](#show-coverage-in-the-windows-of-ida) of this database. `coverage`: an object with the options of `chernobog_trace_coverage` for the choice of recordings and executions. `colors`, `palette`, `opacity`, `unobserved`, `views`, `background`; `off` |
 | `chernobog_trace_bookmarks(recording, options)` | `set`: an event or a list, with `name`, `note`, `color` (`"#80c0ff"`) and `group`; `remove`: events; `remove_group`. `export` adds an object that `import` takes for the same recording, also on another computer. An event that has another bookmark already keeps it, unless there is `replace` |
 | `chernobog_trace_cache(options)` | `remove` with the `key` of an entry, `remove_stale` or `remove_all`; recordings are never removed |
@@ -675,9 +678,10 @@ takes its place, or the converted copy of an older trace in the cache.
 
 #### Registers and memory at an event
 
-A recording with registers and memory (`--record-profile standard`) can tell what
-an instruction found and what it left behind. `chernobog-trace registers` and
-`chernobog-trace memory` answer the same as these functions:
+A recording with registers and memory (`--record-profile standard`, which is the
+default of current RAX versions) can tell what an instruction found and what it left
+behind. `chernobog-trace registers` and `chernobog-trace memory` answer the same as
+these functions:
 
 ```python
 trace("registers", 0, event=1200)["rows"]                   # before, after, set
@@ -741,6 +745,7 @@ trace("values", 0, places=[{"address": 0x401200, "of": "rdi"},
 | `of` | What has the value |
 |---|---|
 | `eax` | A register, or a part of one, when the instruction starts |
+| `xmm0[8,4]` | Its 4 bytes that follow the first 8 |
 | `eax:after` | The same when the instruction has completed |
 | `eax:returned` | The same when a call has just returned to the instruction, so that this is a result of the call in front of it |
 | `read`, `write` | The only read or write of the instruction. `read:1` is the second one; they count from 0. |
@@ -761,6 +766,57 @@ are more than 65536 different values. They are not listed then, but everything e
 is still right. `database_address` is the address in the database when the value is
 one of the program. In the image of the program, targets of `next` are an `offset`
 from its first byte, so that they are the same wherever it was loaded.
+
+#### Notes in the pseudocode
+
+`chernobog_trace_annotations` shows what a recording tells about the lines of
+decompiled functions, as comments behind them:
+
+```c
+__int16 __fastcall sub_6C90(__int64 a1, int a2)  // entered 2 times · a1 unk_2BA60 × 1 · unk_2BB60 × 1 · a2 29 × 1 · 285 × 1
+  if ( *(_WORD *)(a1 + 2) != 0 )  // True 1 · False 1
+      v2 = *(unsigned __int16 *)(a1 + 4 * v6 + 6);  // 0–65535
+      if ( v2 == v10 && v9 < v4 )  // True 203 · False 113
+          --v9;  // 0 × 101 · 1 × 25 · 2 × 6
+```
+
+```python
+trace("annotations", 0, mode="standard")                    # show notes
+trace("annotations", 0, mode="standard", filter={"context": 3})      # of one thread
+trace("annotations", 0, mode="historical", event=1200)      # as it was at an event
+trace("annotations", 0, mode="off")
+trace("notes", 0, function=here())["lines"]                 # only tell them
+trace("variables", 0, function=here())["rows"]              # where to find values
+```
+
+| `mode` | Notes |
+|---|---|
+| `minimal` | How often each line ran |
+| `standard` | Results of conditions, calls, and values that variables, arguments and memory got |
+| `detailed` | All of these, also what is read from memory, with the place of each value in the machine and the first and last event |
+| `historical` | For every line the last time that it ran up to `event`, and the values that it had then |
+| `off` | None, as without a recording |
+
+The notes are only in the text and never in the database, and they disappear with the
+recording. A hint shows more about the notes of a line under the mouse, such as the
+most frequent values with their events. When reading takes longer than a moment, the
+text appears without notes first. A `filter` has the filters of
+`chernobog_trace_events()`, apart from those that choose addresses.
+
+A note is only there when it is certain what it is about. The decompiler does not tell
+where every value of its text is in the machine, and compilers move, share and remove
+code. So a condition has no note when it is unclear what one of its jumps means, and
+an assignment has none when several instructions could have made the value, or when
+the variable is only a part of a register. No note therefore never means that
+something did not happen. `not observed` means that the line did not run in this
+recording, not that it never can. Executions of other code than the database shows
+are not counted.
+
+In `standard` mode, addresses without a name are only in the hint. `variables` lists
+the variables of a function with their `location` and their `definitions`. Each of
+them has the instruction at which the variable gets a value, and `of` for
+`chernobog_trace_values()`, or a `problem` that tells why this value cannot be
+observed. With `address_taken`, other code can change the variable, too.
 
 #### Coverage of several recordings
 
@@ -1199,6 +1255,9 @@ each call, and the interpreter behaviours that are easy to get wrong.
 | `chernobog_trace_registers(recording, options)` | Registers before and after an event |
 | `chernobog_trace_memory(recording, options)` | Contents of memory at an event, and what tells them |
 | `chernobog_trace_values(recording, options)` | Values that registers, accesses and targets had at instructions, and how often |
+| `chernobog_trace_variables(recording, options)` | Variables of a decompiled function, and where their values can be observed |
+| `chernobog_trace_notes(recording, options)` | What a recording tells about each line of a decompiled function |
+| `chernobog_trace_annotations(recording, options)` | Show these notes in the pseudocode, or none |
 | `chernobog_trace_overlay(recording, options)` | Show coverage as colors in the windows of the database |
 | `chernobog_trace_known()` | Recordings that this or other databases have used |
 | `chernobog_trace_bookmarks(recording, options)` | Marked events of a recording, with names, notes, colors and groups |

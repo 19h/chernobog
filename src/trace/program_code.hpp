@@ -1,4 +1,5 @@
 #pragma once
+#include "function_text.hpp"
 #include "mapping.hpp"
 #include <map>
 
@@ -12,6 +13,11 @@ struct DatabaseCode
     std::vector<bool> is_known;
     // Whether the loader changes it, as for `compare_code`.
     std::vector<bool> is_fixed;
+
+    bool operator==(const DatabaseCode &other) const
+    {
+        return bytes == other.bytes && is_known == other.is_known && is_fixed == other.is_fixed;
+    }
 };
 // Compares an instruction with the code from its address on.
 CodeMatch compare_code(const rxt::Form &form, const DatabaseCode &code);
@@ -33,6 +39,11 @@ class DatabaseReader
     virtual DatabaseCode read(uint64_t address, size_t size) = 0;
     // In the order of their addresses.
     virtual std::vector<DatabaseFunction> functions() = 0;
+    // What people call the code or data that starts at an address, or empty.
+    virtual std::string name(uint64_t address);
+    // What the decompiler shows for the function that has an address. Throws
+    // UnavailableError with the reason when there is nothing.
+    virtual FunctionText read_text(uint64_t address);
 };
 
 // Compares code with the database, which is read in larger pieces and must not
