@@ -1,6 +1,8 @@
 #pragma once
+#include "file.hpp"
 #include "progress.hpp"
 #include "store.hpp"
+#include "summary.hpp"
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,22 +12,25 @@
 // and marks the rest as unavailable.
 namespace chernobog::trace
 {
+// Caches store these numbers.
 enum class SourceFormat : uint8_t
 {
     // A recording.
-    rxt,
+    rxt = 0,
     // Text from `rax-user --trace`: addresses and bytes of instructions.
-    user_text,
+    user_text = 1,
     // Text from `rax --trace`: x86 instructions with changed registers.
-    machine_text,
+    machine_text = 2,
     // Binary file from `rax-user --mem-trace`: addresses of x86 instructions
     // and their memory accesses.
-    memory_trace
+    memory_trace = 3
 };
 // A short name for output, such as "user-text".
 const char *name_of(SourceFormat format);
 // Recognizes a file by its start.
 std::optional<SourceFormat> detect_format(Bytes file);
+// The same, but throws FormatError for other files.
+SourceFormat require_format(Bytes file);
 
 // A part of a trace that is not in the recording.
 struct Omission
@@ -52,14 +57,19 @@ ImportReport import_trace(Bytes file, SourceFormat format,
                           const std::vector<std::pair<std::string, std::string>> &properties,
                           const std::function<void(Bytes)> &sink, Progress *progress);
 
-// A recording, or an older trace that was imported into memory.
+// A recording, or an older trace that was converted.
 struct OpenTrace
 {
     std::shared_ptr<const Store> store;
     // Its format is `SourceFormat::rxt` when nothing had to be imported.
     ImportReport report;
+    // Missing unless it was read from a cache.
+    std::optional<Summary> summary;
+    // Something about the file that the user should know, or empty.
+    std::string warning;
 };
-// Throws std::system_error when the file cannot be read, and FormatError when
-// it is damaged or has an unknown format.
+// Converts an older trace in memory. Throws std::system_error when the file
+// cannot be read, and FormatError when it is damaged or has an unknown format.
 OpenTrace open_trace(const std::filesystem::path &path, Progress *progress = nullptr);
+OpenTrace open_trace(const std::shared_ptr<const MappedFile> &file, Progress *progress = nullptr);
 } // namespace chernobog::trace

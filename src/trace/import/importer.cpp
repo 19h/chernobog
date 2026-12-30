@@ -256,14 +256,24 @@ ImportReport import_trace(Bytes file, SourceFormat format,
     }
 }
 
-OpenTrace open_trace(const std::filesystem::path &path, Progress *progress)
+SourceFormat require_format(Bytes file)
 {
-    const std::shared_ptr<const MappedFile> file = MappedFile::open(path);
-    const std::optional<SourceFormat> format = detect_format(file->bytes());
+    const std::optional<SourceFormat> format = detect_format(file);
     if (!format)
         throw FormatError(FormatError::Kind::invalid, "not a recording or a trace of RAX");
+    return *format;
+}
+
+OpenTrace open_trace(const std::filesystem::path &path, Progress *progress)
+{
+    return open_trace(MappedFile::open(path), progress);
+}
+
+OpenTrace open_trace(const std::shared_ptr<const MappedFile> &file, Progress *progress)
+{
+    const SourceFormat format = require_format(file->bytes());
     OpenTrace trace;
-    if (*format == SourceFormat::rxt)
+    if (format == SourceFormat::rxt)
     {
         trace.store = std::make_shared<const Store>(file, file->bytes());
         return trace;
@@ -271,7 +281,7 @@ OpenTrace open_trace(const std::filesystem::path &path, Progress *progress)
     const auto memory = std::make_shared<std::vector<uint8_t>>();
     const auto sink = [&](Bytes bytes)
     { memory->insert(memory->end(), bytes.begin(), bytes.end()); };
-    trace.report = import_trace(file->bytes(), *format, {}, sink, progress);
+    trace.report = import_trace(file->bytes(), format, {}, sink, progress);
     trace.store = std::make_shared<const Store>(memory, Bytes(memory->data(), memory->size()));
     return trace;
 }

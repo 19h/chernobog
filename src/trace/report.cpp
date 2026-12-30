@@ -541,4 +541,43 @@ Table describe_windows(const Summary &summary)
     }
     return table;
 }
+
+Table describe_cache(const std::vector<Cache::Entry> &entries)
+{
+    Table table;
+    table.columns = {"key", "format", "instructions", "size", "sources"};
+    for (const Cache::Entry &entry : entries)
+    {
+        Value sources = Value::list();
+        for (const Cache::Source &source : entry.sources)
+        {
+            Value file = Value::object();
+            file.set("state", Value::text(name_of(source.state)));
+            file.set("path", Value::text(source.path));
+            sources.push(std::move(file));
+        }
+        Value row = Value::object();
+        row.set("key", Value::text(entry.key));
+        row.set("format", Value::text(name_of(entry.format)));
+        row.set("instructions", Value::number(entry.instructions));
+        row.set("size", Value::number(entry.bytes));
+        row.set("sources", std::move(sources));
+        table.rows.push_back(std::move(row));
+    }
+    return table;
+}
+
+Value describe_added(const Cache::Added &added)
+{
+    Value built = Value::list();
+    for (const std::string &part : added.built)
+        built.push(Value::text(part));
+    Value result = Value::object();
+    result.set("schema", Value::number(report_schema));
+    result.set("key", Value::text(added.key));
+    result.set("format", Value::text(name_of(added.trace.report.format)));
+    result.set("instructions", Value::number(added.trace.store->events()));
+    result.set("built", std::move(built));
+    return result;
+}
 } // namespace chernobog::trace

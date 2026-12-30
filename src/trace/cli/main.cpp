@@ -6,7 +6,6 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
-#include <fstream>
 #include <system_error>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -138,16 +137,10 @@ int run_export(const OpenTrace &trace, const Arguments &arguments)
 int run_verify(const OpenTrace &trace, const Arguments &arguments)
 {
     const rxt::Recording &recording = trace.store->recording();
-    const StatusLine status(progress);
-    progress.start(trace.store->events());
-    const bool finished = recording.verify(
-        [](uint64_t instructions)
-        {
-            progress.advance(instructions - progress.done());
-            return !progress.is_cancelled();
-        });
-    if (!finished)
-        throw Cancelled();
+    {
+        const StatusLine status(progress);
+        trace.store->verify(&progress);
+    }
     Value result = Value::object();
     result.set("schema", Value::number(report_schema));
     result.set("valid", Value::boolean(true));
@@ -214,24 +207,90 @@ void complete(Arguments &arguments, const rxt::Recording &recording)
     }
 }
 
+std::filesystem::path cache_root(const Arguments &arguments)
+{
+    return arguments.cache.empty() ? Cache::default_root()
+                                   : std::filesystem::u8path(arguments.cache);
+}
+
+int run_index(const Arguments &arguments)
+{
+    Cache::Added added;
+    {
+        const StatusLine status(progress);
+        added = Cache::create(cache_root(arguments))
+                    ->add(std::filesystem::u8path(arguments.file), &progress);
+    }
+    warn_about(added.trace.report);
+    print(render(describe_added(added), arguments.format));
+    return success;
+}
+
+int run_cache(const Arguments &arguments)
+{
+    const std::filesystem::path root = cache_root(arguments);
+    if (arguments.remove_all)
+    {
+        Cache::remove_all(root);
+        return success;
+    }
+    const bool removes = arguments.remove_stale || !arguments.remove.empty();
+    // Listing must also be possible where nothing can be written.
+    const bool exists = std::filesystem::exists(root);
+    const std::unique_ptr<Cache> cache =
+        removes && exists ? Cache::create(root) : Cache::open(root);
+    if (!arguments.remove.empty() && !(cache && cache->remove(arguments.remove)))
+        throw UsageError("--remove: the cache has no such entry");
+    if (arguments.remove_stale && cache)
+        cache->remove_stale();
+    if (!removes)
+        print_table(describe_cache(cache ? cache->entries() : std::vector<Cache::Entry>()),
+                    arguments);
+    return success;
+}
+
+// The cache only makes it faster, so that the file is read without it when it
+// cannot be used.
+OpenTrace open_file(const Arguments &arguments)
+{
+    const std::filesystem::path path = std::filesystem::u8path(arguments.file);
+    const StatusLine status(progress);
+    try
+    {
+        std::unique_ptr<Cache> cache;
+        if (!arguments.no_cache)
+            cache = Cache::open(cache_root(arguments));
+        if (cache)
+            return cache->open_trace(path, &progress);
+    }
+    catch (const CacheError &error)
+    {
+        warn(error.what());
+    }
+    return open_trace(path, &progress);
+}
+
 int run(Arguments arguments)
 {
     if (arguments.command == Command::import)
         return run_import(arguments);
-    OpenTrace trace;
-    {
-        const StatusLine status(progress);
-        trace = open_trace(std::filesystem::u8path(arguments.file), &progress);
-    }
+    if (arguments.command == Command::index)
+        return run_index(arguments);
+    if (arguments.command == Command::cache)
+        return run_cache(arguments);
+    const OpenTrace trace = open_file(arguments);
+    if (!trace.warning.empty())
+        warn(arguments.file + ": " + trace.warning);
     if (arguments.command != Command::inspect)
         warn_about(trace.report);
     const Store &store = *trace.store;
     complete(arguments, store.recording());
+    const auto find_summary = [&]
+    { return trace.summary ? *trace.summary : summarize(store, &progress); };
     switch (arguments.command)
     {
     case Command::stats:
-        print(render(describe_statistics(store, summarize(store, &progress), &progress),
-                     arguments.format));
+        print(render(describe_statistics(store, find_summary(), &progress), arguments.format));
         return success;
     case Command::verify:
         return run_verify(trace, arguments);
@@ -245,10 +304,10 @@ int run(Arguments arguments)
                     arguments);
         return success;
     case Command::contexts:
-        print_table(describe_contexts(store, summarize(store, &progress)), arguments);
+        print_table(describe_contexts(store, find_summary()), arguments);
         return success;
     case Command::windows:
-        print_table(describe_windows(summarize(store, &progress)), arguments);
+        print_table(describe_windows(find_summary()), arguments);
         return success;
     default:
         print(render(describe_recording(trace), arguments.format));

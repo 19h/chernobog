@@ -1,4 +1,5 @@
 #pragma once
+#include "progress.hpp"
 #include "rxt/recording.hpp"
 #include <list>
 #include <memory>
@@ -112,6 +113,9 @@ class Store
     // An event that exists.
     Execution execution(uint64_t event) const;
     Execution execution(size_t segment, const Section &section, uint32_t position) const;
+
+    // Checks every digest and restores every instruction. Progress counts them.
+    void verify(Progress *progress = nullptr) const;
 
   private:
     struct Entry

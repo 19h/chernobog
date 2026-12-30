@@ -1,5 +1,5 @@
 #include "arguments.hpp"
-#include <algorithm>
+#include <iterator>
 #include <tuple>
 
 namespace chernobog::trace::cli
@@ -8,10 +8,11 @@ const char *const help_text =
     R"(chernobog-trace: read execution recordings of RAX
 
 Usage: chernobog-trace COMMAND FILE [OPTIONS]
+       chernobog-trace cache [OPTIONS]
 
 FILE is a recording (.rxt) or an older trace from `rax --trace`,
 `rax-user --trace` or `rax-user --mem-trace`. An older trace is converted in
-memory each time; `import` keeps the result.
+memory each time, unless `index` has put it into the cache.
 
 Commands:
   inspect              What the recording contains and how it ended
@@ -23,6 +24,9 @@ Commands:
   contexts             Guest threads or CPUs
   windows              Recording windows
   import -o OUT.rxt    Convert an older trace into a recording
+  index                Put what other commands derive from the file into the
+                       cache, so that they start faster
+  cache                List what is in the cache, or remove it
 
 Options for events, export and coverage:
   --address A[:B]      Only instructions at A, or from A up to but not
@@ -43,6 +47,17 @@ Options for events, export and coverage:
 The first five can be repeated. One of several addresses, registers or
 accesses is enough, but each kind of option has to apply.
 
+Cache:
+  --cache DIR          Directory of the cache. The default is the environment
+                       variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
+                       user's directory for caches.
+  --no-cache           Do not use what is in the cache
+  --remove KEY         Remove this entry (cache)
+  --remove-stale       Remove entries whose files are missing or changed (cache)
+  --remove-all         Remove everything (cache)
+Only `index` and `cache` change the cache. No command changes or deletes a
+recording or a trace.
+
 Output:
   --format FORMAT      text (default), json, jsonl or csv. The last two are
                        for commands that print rows; `export` knows only
@@ -59,7 +74,7 @@ Exit status:
   0    Success. The recording can still be incomplete; see `inspect`.
   1    The file is damaged, or not a recording
   2    The command line is wrong
-  3    A file cannot be read or written
+  3    A file or the cache cannot be read or written
   4    The recording does not have what a filter needs
   130  Interrupted
 )";
@@ -114,8 +129,9 @@ AddressRange parse_address(const std::string &text, const std::string &option)
     return {range.first, range.second - 1};
 }
 
-constexpr const char *command_names[] = {"inspect",  "stats",    "verify",  "events", "export",
-                                         "coverage", "contexts", "windows", "import"};
+constexpr const char *command_names[] = {"inspect", "stats",    "verify",   "events",
+                                         "export",  "coverage", "contexts", "windows",
+                                         "import",  "index",    "cache"};
 
 Command parse_command(const std::string &name)
 {
@@ -138,6 +154,8 @@ constexpr unsigned only(Command command) { return 1u << unsigned(command); }
 constexpr unsigned selecting =
     only(Command::events) | only(Command::exports) | only(Command::coverage);
 constexpr unsigned everywhere = ~0u;
+constexpr unsigned caching = everywhere & ~only(Command::import);
+constexpr unsigned reading = caching & ~only(Command::index) & ~only(Command::cache);
 
 struct Option
 {
@@ -193,6 +211,14 @@ const Option options[] = {
      { arguments.limit = parse_number(value, option); }},
     {"--count", only(Command::events), nullptr, &Arguments::count},
     {"--ranges", only(Command::coverage), nullptr, &Arguments::ranges},
+    {"--cache", caching, [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.cache = value; }},
+    {"--no-cache", reading, nullptr, &Arguments::no_cache},
+    {"--remove", only(Command::cache),
+     [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.remove = value; }},
+    {"--remove-stale", only(Command::cache), nullptr, &Arguments::remove_stale},
+    {"--remove-all", only(Command::cache), nullptr, &Arguments::remove_all},
     {"--output", only(Command::import) | only(Command::exports),
      [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.output = value; }},
@@ -229,12 +255,19 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         throw UsageError("import needs -o with the name of the recording");
     if (arguments.before && (arguments.count || arguments.from))
         throw UsageError("--before does not fit --from and --count");
+    const int removals =
+        int(!arguments.remove.empty()) + int(arguments.remove_stale) + int(arguments.remove_all);
+    if (removals > 1)
+        throw UsageError("only one of the options that remove something is possible");
+    if (arguments.no_cache && !arguments.cache.empty())
+        throw UsageError("--cache does not fit --no-cache");
     const bool is_lines = arguments.format == Format::csv || arguments.format == Format::jsonl;
     if (command == Command::exports && has_format && !is_lines)
         throw UsageError("export prints jsonl or csv");
     const bool has_rows = (command == Command::events && !arguments.count) ||
-                          command == Command::exports || command == Command::coverage ||
-                          command == Command::contexts || command == Command::windows;
+                          (command == Command::cache && !removals) || command == Command::exports ||
+                          command == Command::coverage || command == Command::contexts ||
+                          command == Command::windows;
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");
 }
@@ -289,9 +322,13 @@ Arguments parse_arguments(const std::vector<std::string> &arguments)
     if (positional.empty())
         throw UsageError("a command is missing");
     result.command = parse_command(positional[0]);
-    if (positional.size() != 2)
-        throw UsageError(positional.size() < 2 ? "a file is missing" : "only one file is possible");
-    result.file = positional[1];
+    const size_t files = result.command == Command::cache ? 0 : 1;
+    if (positional.size() != 1 + files)
+        throw UsageError(positional.size() < 1 + files
+                             ? "a file is missing"
+                             : "\"" + positional[1 + files] + "\" is too much");
+    if (files)
+        result.file = positional[1];
     check_combination(result, used);
     if (result.command == Command::exports && result.format == Format::text)
         result.format = Format::jsonl;

@@ -51,10 +51,48 @@ add_library(chernobog_trace_zstd OBJECT rxt/zstd_decoder.c)
 target_include_directories(chernobog_trace_zstd SYSTEM PRIVATE "${_trace_zstd}/lib")
 set_target_properties(chernobog_trace_zstd PROPERTIES C_VISIBILITY_PRESET hidden)
 
+# Lists what is in the cache of derived data.
+set(CHERNOBOG_SQLITE_SOURCE_DIR
+    ""
+    CACHE PATH "Amalgamation of SQLite 3.55.0; downloaded when empty")
+set(_trace_sqlite "${CHERNOBOG_SQLITE_SOURCE_DIR}")
+if(NOT _trace_sqlite)
+    set(_trace_sqlite "${CMAKE_CURRENT_BINARY_DIR}/sqlite-amalgamation-3550000")
+    if(NOT EXISTS "${_trace_sqlite}/sqlite3.h")
+        file(
+            DOWNLOAD https://sqlite.org/2026/sqlite-amalgamation-3550000.zip "${_trace_sqlite}.zip"
+            EXPECTED_HASH
+                SHA3_256=d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214
+            TLS_VERIFY ON)
+        file(ARCHIVE_EXTRACT INPUT "${_trace_sqlite}.zip" DESTINATION
+             "${CMAKE_CURRENT_BINARY_DIR}")
+    endif()
+endif()
+
+# IDA and Python can have other copies in the same process, so that the names of this one must not
+# leave the plugin.
+add_library(chernobog_trace_sqlite OBJECT "${_trace_sqlite}/sqlite3.c")
+set_target_properties(chernobog_trace_sqlite PROPERTIES C_VISIBILITY_PRESET hidden)
+target_compile_definitions(
+    chernobog_trace_sqlite
+    PRIVATE SQLITE_DEFAULT_FILE_PERMISSIONS=0600
+            SQLITE_DEFAULT_MEMSTATUS=0
+            SQLITE_DQS=0
+            SQLITE_OMIT_DEPRECATED
+            SQLITE_OMIT_LOAD_EXTENSION
+            SQLITE_OMIT_SHARED_CACHE
+            SQLITE_THREADSAFE=2)
+if(NOT MSVC)
+    # It is not our code.
+    target_compile_options(chernobog_trace_sqlite PRIVATE -w)
+endif()
+
 add_library(
     chernobog_trace_core STATIC
     bytes.cpp
+    cache.cpp
     coverage.cpp
+    database.cpp
     effects.cpp
     file.cpp
     progress.cpp
@@ -80,9 +118,11 @@ add_library(
     rxt/shadow.cpp
     rxt/transcript.cpp
     rxt/writer.cpp
+    $<TARGET_OBJECTS:chernobog_trace_sqlite>
     $<TARGET_OBJECTS:chernobog_trace_zstd>)
 add_library(chernobog::trace ALIAS chernobog_trace_core)
 target_include_directories(chernobog_trace_core PUBLIC "${_trace_root}/src")
+target_include_directories(chernobog_trace_core SYSTEM PRIVATE "${_trace_sqlite}")
 target_compile_features(chernobog_trace_core PUBLIC cxx_std_17)
 target_link_libraries(chernobog_trace_core PUBLIC ${_trace_threads})
 if(MSVC)
@@ -113,6 +153,11 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_trace_import_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_import
              COMMAND chernobog_trace_import_tests "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_cache_tests "${_trace_root}/tests/trace_cache_tests.cpp")
+    target_link_libraries(chernobog_trace_cache_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_cache
+             COMMAND chernobog_trace_cache_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-cache-test")
     add_test(
         NAME chernobog.trace_cli
         COMMAND

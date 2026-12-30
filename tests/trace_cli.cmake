@@ -2,6 +2,8 @@
 # directory that can be overwritten. TOOL can be a list that starts with an emulator.
 file(REMOVE_RECURSE "${WORK}")
 file(MAKE_DIRECTORY "${WORK}")
+# The cache of the user must not take part.
+set(ENV{CHERNOBOG_TRACE_CACHE} "${WORK}/cache")
 
 # expect(STATUS OUTPUT ARGUMENTS...) compares the whole standard output. An output that starts with
 # "~" is a regular expression that has to match a part of the standard output or the messages.
@@ -174,6 +176,48 @@ endif()
 expect(0 "~\"valid\":true,\"complete\":true,\"closed\":true" verify "${FIXTURES}/x86_64.rxt" --format
        json)
 expect(0 "~\"architecture\":\"aarch64\"" inspect "${FIXTURES}/aarch64.rxt" --format json)
+
+# Cache: the result is the same with and without it, and only `index` makes it.
+if(EXISTS "${WORK}/cache")
+    message(SEND_ERROR "a command that only reads has made a cache")
+endif()
+set(empty_cache "key,format,instructions,size,sources\n")
+expect(0 "${empty_cache}" cache --format csv)
+execute_process(COMMAND ${TOOL} inspect "${WORK}/user.txt" OUTPUT_VARIABLE without_cache)
+execute_process(COMMAND ${TOOL} stats "${WORK}/user.txt" OUTPUT_VARIABLE statistics)
+expect(0 "schema: 1\nkey: ${source}\nformat: user-text\ninstructions: 4\nbuilt: recording; summary\n"
+       index "${WORK}/user.txt")
+expect(0 "~\"built\":[[]]}" index "${WORK}/user.txt" --format json)
+expect(0 "${without_cache}" inspect "${WORK}/user.txt")
+expect(0 "${statistics}" stats "${WORK}/user.txt")
+expect(0 "${statistics}" stats "${WORK}/user.txt" --no-cache)
+expect(0 "~^key,format,instructions,size,sources\n${source},user-text,4,[0-9]+,state=present path="
+       cache --format csv)
+expect(0 "~\"key\":\"${source}\"" cache --cache "${WORK}/cache" --format json)
+expect(0 "${empty_cache}" cache --cache "${WORK}/another" --format csv)
+file(RENAME "${WORK}/user.txt" "${WORK}/moved.txt")
+expect(0 "~user.txt: the file cannot be read; this is its converted copy" events "${WORK}/user.txt")
+expect(3 "~user.txt" events "${WORK}/user.txt" --no-cache)
+expect(0 "" cache --remove-stale)
+expect(3 "~user.txt" events "${WORK}/user.txt")
+file(RENAME "${WORK}/moved.txt" "${WORK}/user.txt")
+expect(0 "~built: recording; summary" index "${WORK}/user.txt")
+expect(0 "" cache --remove "${source}")
+expect(2 "~no such entry" cache --remove "${source}")
+expect(0 "~built: summary" index "${WORK}/user.rxt")
+expect(0 "" cache --remove-all)
+expect(0 "${empty_cache}" cache --format csv)
+file(WRITE "${WORK}/another/cache.sqlite" "This is not a database, and nobody may delete it.")
+expect(0 "~the cache is damaged.*\n" stats "${WORK}/user.txt" --cache "${WORK}/another")
+expect(3 "~the cache is damaged" index "${WORK}/user.txt" --cache "${WORK}/another")
+expect(3 "~the cache is damaged" cache --remove-all --cache "${WORK}/another")
+if(NOT EXISTS "${WORK}/another/cache.sqlite" OR NOT EXISTS "${WORK}/user.txt")
+    message(SEND_ERROR "a file that is not part of the cache was deleted")
+endif()
+expect(2 "~only one of the options" cache --remove-all --remove-stale)
+expect(2 "~--cache does not fit --no-cache" events "${WORK}/user.txt" --cache x --no-cache)
+expect(2 "~--no-cache does not fit index" index "${WORK}/user.txt" --no-cache)
+expect(2 "~is too much" cache "${WORK}/user.txt")
 
 # Errors
 expect(1 "~other.txt: not a recording or a trace of RAX" events "${WORK}/other.txt")

@@ -130,6 +130,21 @@ size_t Store::segment_of(uint64_t event) const
     return size_t(after - segments_.begin()) - 1;
 }
 
+void Store::verify(Progress *progress) const
+{
+    if (progress)
+        progress->start(events());
+    const bool finished = recording_.verify(
+        [&](uint64_t instructions)
+        {
+            if (progress)
+                progress->advance(instructions - progress->done());
+            return !progress || !progress->is_cancelled();
+        });
+    if (!finished)
+        throw Cancelled();
+}
+
 std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const
 {
     {

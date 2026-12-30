@@ -1,4 +1,5 @@
 #pragma once
+#include "cache.hpp"
 #include "import.hpp"
 #include "query.hpp"
 #include "summary.hpp"
@@ -47,4 +48,7 @@ Table describe_coverage(const Store &store, const Filter &filter, bool ranges, u
 // Guest threads or CPUs, and recording windows.
 Table describe_contexts(const Store &store, const Summary &summary);
 Table describe_windows(const Summary &summary);
+// What is in a cache, and what was put into it.
+Table describe_cache(const std::vector<Cache::Entry> &entries);
+Value describe_added(const Cache::Added &added);
 } // namespace chernobog::trace

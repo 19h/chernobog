@@ -473,8 +473,23 @@ unavailable (`null` in JSON), never as zero: for example, `registers: {}` means
 that an instruction changed no register, and `registers: null` that registers
 were not recorded.
 
-The older traces of rax can be read as well. They are converted in memory;
-`chernobog-trace import trace.txt -o trace.rxt` keeps the result.
+The older traces of rax can be read as well. Every command converts them in
+memory, unless `index` has put the result into the cache. `import` writes it to a
+file of its own.
+
+```bash
+chernobog-trace import trace.txt -o trace.rxt
+chernobog-trace index trace.txt                      # later commands start faster
+chernobog-trace cache                                # what is in the cache
+chernobog-trace cache --remove-stale                 # drop missing and changed files
+```
+
+The cache contains only what can be made again: converted traces, and summaries
+of traces and recordings. It is in the user's directory for caches, or in the
+directory that `--cache` or `CHERNOBOG_TRACE_CACHE` names. An entry belongs to the
+contents of a file. It is therefore found when the file was moved, and not used
+when the file was changed. An interrupted `index` leaves the cache as it was. No
+command changes or deletes a recording or an older trace.
 
 | Source | What it has | What it does not have |
 |---|---|---|
@@ -932,7 +947,11 @@ ctest --test-dir build-trace --build-config Release --output-on-failure
 Its tests compare what it restores from the
 [published test vectors](tests/fixtures/trace/vectors.txt) of the format,
 including truncated and damaged files. They also compare every query with a walk
-over all instructions, and written recordings with what was put into them.
+over all instructions, and written recordings with what was put into them. Builds
+of the cache are cancelled at many points, damaged, and run at the same time. The
+first configuration downloads zstd and SQLite;
+`CHERNOBOG_ZSTD_SOURCE_DIR` and `CHERNOBOG_SQLITE_SOURCE_DIR` name local copies
+instead.
 
 Disposable live-IDB scripts under `tests/ida_early_*_smoke.py` cover x86
 call/pop CFG recovery at native, flowchart, and codegen stages plus ARM64

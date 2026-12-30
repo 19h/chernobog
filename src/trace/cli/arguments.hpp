@@ -22,7 +22,9 @@ enum class Command : uint8_t
     coverage,
     contexts,
     windows,
-    import
+    import,
+    index,
+    cache
 };
 
 enum class Format
@@ -50,6 +52,12 @@ struct Arguments
     // Print only the number of events.
     bool count = false;
     bool ranges = false;
+    // Directory of the cache, or empty for the default.
+    std::string cache;
+    bool no_cache = false;
+    // Key of an entry of the cache.
+    std::string remove;
+    bool remove_stale = false, remove_all = false;
     // Print the help or the version and nothing else.
     bool help = false, version = false;
 };
