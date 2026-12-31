@@ -1,0 +1,253 @@
+#include "regions.hpp"
+#include <algorithm>
+
+namespace chernobog::symbolic
+{
+namespace
+{
+constexpr uint32_t most_objects = 63;
+// How many stores `origins_of` looks at for a load. It takes the values of all others.
+constexpr size_t most_stores = 64;
+
+// How many of the lowest bits a mask such as 0xfffffff0 clears, or 0 for others.
+uint32_t count_cleared(uint64_t mask, uint32_t bits)
+{
+    const uint64_t cleared = ~mask & mask_of(bits);
+    if (cleared == 0 || (cleared & (cleared + 1)) != 0 || cleared == mask_of(bits))
+        return 0;
+    uint32_t count = 0;
+    while (((cleared >> count) & 1) != 0)
+        ++count;
+    return count;
+}
+} // namespace
+
+const char *name_of(Assumption::Kind kind)
+{
+    return kind == Assumption::Kind::outside ? "outside" : "inside";
+}
+
+Term make_apart(Terms &t, Term a, uint32_t size_a, Term b, uint32_t size_b)
+{
+    const Term forward = t.subtract(a, b), back = t.subtract(b, a);
+    return t.bit_and(t.bit_not(t.below(forward, t.number(a->bits, size_b))),
+                     t.bit_not(t.below(back, t.number(a->bits, size_a))));
+}
+
+Regions::Regions(Terms &terms) : terms_(terms)
+{
+    terms_.are_apart = [this](Term a, uint32_t size_a, Term b, uint32_t size_b)
+    { return are_apart(a, size_a, b, size_b); };
+}
+
+Regions::~Regions() { terms_.are_apart = nullptr; }
+
+void Regions::add_object(Term address, uint64_t before, uint64_t after)
+{
+    objects_.push_back({address, before, after});
+    origins_[address] = bit_of(&objects_.back());
+}
+
+Regions::Origins Regions::bit_of(const Object *object) const
+{
+    for (size_t at = 0; at < objects_.size(); ++at)
+        if (&objects_[at] == object)
+            return Origins(1) << std::min<size_t>(at, most_objects);
+    return 0;
+}
+
+void Regions::add_origin(Term input, const std::set<Term, IsOlder> &objects)
+{
+    Origins &origins = origins_[input];
+    for (const Object &object : objects_)
+        if (objects.count(object.address) != 0)
+            origins |= bit_of(&object);
+}
+
+std::set<Term, IsOlder> Regions::find_origins(Term term)
+{
+    const Origins origins = origins_of(term);
+    std::set<Term, IsOlder> found;
+    for (const Object &object : objects_)
+        if ((origins & bit_of(&object)) != 0)
+            found.insert(object.address);
+    return found;
+}
+
+Regions::Origins Regions::origins_of(Term term)
+{
+    if (const auto found = origins_.find(term); found != origins_.end())
+        return found->second;
+    for (Term each : list_terms({term}))
+        if (origins_.count(each) == 0)
+        {
+            const Origins found = find(each);
+            origins_[each] = found;
+        }
+    return origins_.at(term);
+}
+
+// The operands are known.
+Regions::Origins Regions::find(Term term)
+{
+    Origins all = 0;
+    switch (term->op)
+    {
+    case Op::equal:
+    case Op::below:
+    case Op::less:
+        // One bit has no address.
+        return 0;
+    case Op::store:
+        return origins_.at(term->of[0]) | origins_.at(term->of[2]);
+    case Op::choose:
+        return origins_.at(term->of[1]) | origins_.at(term->of[2]);
+    case Op::load:
+    {
+        const Term address = term->of[1];
+        Term memory = term->of[0];
+        // Most loads find nothing, and need no closer look.
+        if (origins_.at(memory) == 0)
+            return 0;
+        for (size_t count = 0; memory->op == Op::store && count < most_stores; ++count)
+        {
+            const Term place = memory->of[1], value = memory->of[2];
+            const Origins stored = origins_.at(value);
+            if ((stored & ~all) != 0 &&
+                !are_apart(address, term->bits / 8u, place, value->bits / 8u))
+                all |= stored;
+            memory = memory->of[0];
+        }
+        return all | origins_.at(memory);
+    }
+    default:
+        for (Term operand : term->of)
+            all |= origins_.at(operand);
+        return all;
+    }
+}
+
+// Masks that round an address down become differences, so that its origin is a summand.
+Sum Regions::split(Term address) const
+{
+    const uint32_t bits = address->bits;
+    Sum sum(bits);
+    sum.add(terms_, address);
+    for (bool goes_on = true; goes_on;)
+    {
+        goes_on = false;
+        for (const auto &[term, factor] : sum.factors)
+        {
+            if (factor.is_zero() || term->op != Op::bit_and || term->of.size() != 2 ||
+                term->of[1]->op != Op::number)
+                continue;
+            const uint32_t cleared = count_cleared(term->of[1]->value, bits);
+            if (cleared == 0)
+                continue;
+            const Term whole = term->of[0];
+            const Number times = factor;
+            sum.factors.erase(term);
+            sum.add(terms_, whole, times);
+            sum.add(terms_, terms_.resize(terms_.extract(whole, 0, cleared), bits), negate(times));
+            goes_on = true;
+            break;
+        }
+    }
+    return sum;
+}
+
+Regions::Based Regions::find_object(Term address, uint32_t size)
+{
+    Sum sum = split(address);
+    const uint64_t mask = mask_of(address->bits);
+    for (const Object &object : objects_)
+    {
+        const auto found = sum.factors.find(object.address);
+        if (found == sum.factors.end() || found->second != Number(address->bits, 1))
+            continue;
+        sum.factors.erase(found);
+        Based based;
+        based.object = &object;
+        // Counted from the start of the object.
+        const Range range =
+            add(ranges_.range_of(sum), Range::one(address->bits, object.before & mask));
+        const uint64_t end = object.before + object.after;
+        based.is_inside = size <= end && range.is_within(0, end - size);
+        based.is_outside = range.is_within(end, (0 - uint64_t(size)) & mask);
+        return based;
+    }
+    return {};
+}
+
+bool Regions::are_apart(Term a, uint32_t size_a, Term b, uint32_t size_b)
+{
+    if (IsOlder()(b, a))
+    {
+        std::swap(a, b);
+        std::swap(size_a, size_b);
+    }
+    const Places places{{a, size_a}, {b, size_b}};
+    if (const auto found = answers_.find(places); found != answers_.end())
+        return found->second;
+    // While this one is open, the answer is the careful one.
+    answers_[places] = false;
+    const bool answer = decide(a, size_a, b, size_b);
+    answers_[places] = answer;
+    return answer;
+}
+
+bool Regions::decide(Term a, uint32_t size_a, Term b, uint32_t size_b)
+{
+    const uint32_t bits = a->bits;
+    if (bits > 64 || bits != b->bits || size_a == 0 || size_b == 0)
+        return false;
+    // The distance is in a range that leaves room for both.
+    Sum distance = split(a);
+    for (const auto &[term, factor] : split(b).factors)
+        distance.add(terms_, term, negate(factor));
+    distance.constant = subtract(distance.constant, split(b).constant);
+    if (ranges_.range_of(distance).is_within(size_b, (0 - uint64_t(size_a)) & mask_of(bits)))
+        return true;
+
+    const Based first = find_object(a, size_a), second = find_object(b, size_b);
+    if (first.object == second.object || first.is_outside || second.is_outside)
+        return false;
+    // Each object is apart from everything with another origin.
+    const auto is_separate = [&](const Based &based, Term other)
+    { return based.object && (origins_of(other) & bit_of(based.object)) == 0; };
+    const bool is_first = is_separate(first, b), is_second = is_separate(second, a);
+    if (!is_first && !is_second)
+        return false;
+    const Term condition = make_apart(terms_, a, size_a, b, size_b);
+    const auto use = [&](const Based &based, Term own, Term other)
+    {
+        assume(Assumption::Kind::outside, *based.object, other, condition);
+        if (!based.is_inside)
+            assume(Assumption::Kind::inside, *based.object, own, condition);
+    };
+    if (is_first && (first.is_inside || !is_second || !second.is_inside))
+        use(first, a, b);
+    else
+        use(second, b, a);
+    return true;
+}
+
+void Regions::assume(Assumption::Kind kind, const Object &object, Term pointer, Term condition)
+{
+    // The number does not matter.
+    Sum sum(pointer->bits);
+    sum.add(terms_, pointer);
+    if (std::any_of(sum.factors.begin(), sum.factors.end(),
+                    [](const auto &each) { return !each.second.is_zero(); }))
+        sum.constant = Number(pointer->bits);
+    pointer = sum.build(terms_);
+    auto found = std::find_if(
+        assumptions_.begin(), assumptions_.end(), [&](const Assumption &each)
+        { return each.kind == kind && each.object == object.address && each.pointer == pointer; });
+    if (found == assumptions_.end())
+        found = assumptions_.insert(found, {kind, object.address, pointer, {}});
+    if (std::find(found->conditions.begin(), found->conditions.end(), condition) ==
+        found->conditions.end())
+        found->conditions.push_back(condition);
+}
+} // namespace chernobog::symbolic

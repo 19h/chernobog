@@ -70,7 +70,11 @@ enum class Op : uint8_t
     // The memory at the first operand gets the second one.
     store,
     // One of `Code::calls`.
-    call
+    call,
+
+    // Code has none of these. They are for src/symbolic/terms.
+    input,
+    memory
 };
 const char *name_of(Op op);
 std::optional<Op> find_op(const std::string &name);

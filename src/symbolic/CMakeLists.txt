@@ -4,11 +4,30 @@ add_library(chernobog_symbolic_core STATIC code/builder.cpp code/code.cpp code/h
 add_library(chernobog::symbolic ALIAS chernobog_symbolic_core)
 target_include_directories(chernobog_symbolic_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+# What functions calculate, as terms, and questions about them for Z3.
+add_library(
+    chernobog_symbolic_terms STATIC
+    memory/regions.cpp
+    memory/resolve.cpp
+    memory/rules.cpp
+    prove/question.cpp
+    terms/evaluate.cpp
+    terms/ranges.cpp
+    terms/rules.cpp
+    terms/state.cpp
+    terms/terms.cpp)
+target_link_libraries(
+    chernobog_symbolic_terms
+    PUBLIC chernobog_symbolic_core
+    PRIVATE libz3)
+target_include_directories(chernobog_symbolic_terms SYSTEM PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
+
 # The comparison with execution recordings.
 add_library(chernobog_symbolic_recordings STATIC recordings/translation_check.cpp)
 target_link_libraries(chernobog_symbolic_recordings PUBLIC chernobog_symbolic_core chernobog::trace)
 
-foreach(_library IN ITEMS chernobog_symbolic_core chernobog_symbolic_recordings)
+foreach(_library IN ITEMS chernobog_symbolic_core chernobog_symbolic_terms
+                          chernobog_symbolic_recordings)
     target_compile_features(${_library} PUBLIC cxx_std_17)
     # They become a part of the plugin, too.
     set_target_properties(
@@ -31,6 +50,15 @@ if(BUILD_TESTING)
     add_executable(chernobog_symbolic_helper_tests "${_symbolic_tests}/symbolic_helper_tests.cpp")
     target_link_libraries(chernobog_symbolic_helper_tests PRIVATE chernobog::symbolic)
     add_test(NAME chernobog.symbolic_helpers COMMAND chernobog_symbolic_helper_tests)
+    find_package(Threads REQUIRED)
+    add_executable(chernobog_symbolic_memory_tests "${_symbolic_tests}/symbolic_memory_tests.cpp")
+    target_link_libraries(chernobog_symbolic_memory_tests PRIVATE chernobog_symbolic_terms
+                                                                  Threads::Threads)
+    add_test(NAME chernobog.symbolic_memory COMMAND chernobog_symbolic_memory_tests)
+    add_executable(chernobog_symbolic_term_tests "${_symbolic_tests}/symbolic_term_tests.cpp")
+    target_link_libraries(chernobog_symbolic_term_tests PRIVATE chernobog_symbolic_terms
+                                                                Threads::Threads)
+    add_test(NAME chernobog.symbolic_terms COMMAND chernobog_symbolic_term_tests)
     add_executable(chernobog_symbolic_translation_tests
                    "${_symbolic_tests}/symbolic_translation_tests.cpp")
     target_link_libraries(chernobog_symbolic_translation_tests

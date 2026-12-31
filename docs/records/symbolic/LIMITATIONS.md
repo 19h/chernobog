@@ -7,8 +7,9 @@ limitation that the [experiment](FEASIBILITY.md) ran into, or that follows from 
 
 A row is **solved** when a test of this repository shows it, and when that test fails without
 the solution. Until then it is **open**. The status names the test. "Steps" stands for the
-[translation of single instructions](TRANSLATION.md): that part is solved, and the part
-for whole functions is open.
+[translation of single instructions](TRANSLATION.md), and "terms" for the
+[calculation with them](../../specifications/symbolic/terms.md): that part is solved, and the
+part for whole functions is open.
 
 | # | Limitation | Solution | Shown by | Status |
 |---|---|---|---|---|
@@ -19,8 +20,8 @@ for whole functions is open.
 | L5 | Calls were always followed | A call is an effect with a target, arguments, a result and changed memory. A small callee can be inserted on request | Functions with calls, recursion, tail calls, and calls that do not return | open |
 | L6 | Only x86-64 | Translation from microcode, for x86-64, i386, AArch64, ARM, Thumb and RV64 | The same programs and a corpus for each | open |
 | L7 | Values from outside, such as those of `cpuid`, a clock or the system, were assumed | Each execution has a new, named value. Comparisons take the recorded one | `handle_intel` agrees with its recordings | open |
-| L8 | An address that depends on an input was fixed to the recorded one | Memory has regions with offsets: the frame, globals, what a pointer refers to. Whether two overlap is proved or stays a condition | Copies with and without overlap, at new addresses | open |
-| L9 | The existing translation to Z3 (`z3_solver.cpp`) forgets all memory when one address is unknown | Versions of memory. A read finds the writes that can reach it | Programs with reads and writes, compared with recorded memory | open |
+| L8 | An address that depends on an input was fixed to the recorded one | Memory has regions with offsets: the frame, globals, what a pointer refers to. Whether two overlap is proved or stays a condition | Copies with and without overlap, at new addresses | terms: `chernobog.symbolic_memory` |
+| L9 | The existing translation to Z3 (`z3_solver.cpp`) forgets all memory when one address is unknown | Versions of memory. A read finds the writes that can reach it | Programs with reads and writes, compared with recorded memory | terms: `chernobog.symbolic_memory`, `chernobog.symbolic_terms` |
 | L10 | Expressions stayed long. Somebody had to select what to simplify | Simplification is a part of the analysis. Conditions are solved for their values | `x + y`, `a - b + 5` and `2 * b + 5` without help | open |
 | L11 | Conditions that always hold were still shown | A question has three answers: proved, refuted, unknown. What is proved disappears | `opaque_x * (opaque_x + 1)` is not shown | open |
 | L12 | Only one register with the result was compared | Results, memory, and calls in their order are compared | Every recorded call of the corpus | open |
@@ -34,7 +35,7 @@ for whole functions is open.
 | L20 | Code that exists only while the program runs is not in the database | x86-64 is translated from the recorded bytes. Otherwise it is shown as unknown | `unpack.c` | open |
 | L21 | Virtualized code was not tried | A dispatcher is split by the value that chooses the next code | Protected functions, equal to a specification for every input | open |
 | L22 | A recording can lack registers, vectors or memory. x87, MXCSR, ZMM and mask registers are never recorded | A comparison says what it did not check, and why. The formula does not depend on it | The same function with four profiles, and one with x87 | open |
-| L23 | Z3 can report a solution that is none after it ran out of memory | A new context with its own limits for each question. Every solution is calculated again. Only "impossible" counts as a proof | A test with too little memory | open |
+| L23 | Z3 can report a solution that is none after it ran out of memory | A new context with its own limits for each question. Every solution is calculated again. Only "impossible" counts as a proof | A test with too little memory, and one that changes the solutions of Z3 | solved: `chernobog.symbolic_terms` |
 | L24 | The experiment had one program | Dynamic, position-independent and optimized programs, other architectures, and recordings that were not used | The corpus | open |
 | L25 | The experiment was a separate program with its own solver and emulator | One library in the plugin, with the Z3 and rax that it already has | The list of linked libraries does not change | open |
 

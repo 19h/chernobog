@@ -49,8 +49,10 @@ constexpr Operation operations[] = {{"number", 0},
                                     {"outside", 0},
                                     {"write", 1},
                                     {"store", 2},
-                                    {"call", 0}};
-static_assert(std::size(operations) == size_t(Op::call) + 1);
+                                    {"call", 0},
+                                    {"input", 0},
+                                    {"memory", 0}};
+static_assert(std::size(operations) == size_t(Op::memory) + 1);
 
 constexpr const char *ends[] = {"go", "branch", "table", "computed", "stop"};
 static_assert(std::size(ends) == size_t(Block::End::stop) + 1);
@@ -237,6 +239,10 @@ class Checker
         case Op::call:
             need(step.value < code_.calls.size(), "a call that does not exist");
             check_call(code_.calls[size_t(step.value)]);
+            break;
+        case Op::input:
+        case Op::memory:
+            need(false, "something that only a term can be");
             break;
         }
     }
