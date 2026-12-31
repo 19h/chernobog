@@ -4,14 +4,20 @@
 
 namespace chernobog::trace
 {
-namespace
+const char *name_of(Match match)
 {
+    constexpr const char *names[] = {nullptr, "name", "identity", "digest"};
+    return names[size_t(match)];
+}
+
 std::string file_name(const std::string &path)
 {
     const size_t slash = path.find_last_of("/\\");
     return slash == std::string::npos ? path : path.substr(slash + 1);
 }
 
+namespace
+{
 // The names of files on Windows do not distinguish these letters.
 std::string lower(std::string text)
 {

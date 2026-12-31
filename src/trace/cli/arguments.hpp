@@ -2,6 +2,7 @@
 #include "trace/allocation_report.hpp"
 #include "trace/options.hpp"
 #include "trace/text_report.hpp"
+#include <array>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@ enum class Command : uint8_t
     code,
     exports,
     coverage,
+    compare,
     contexts,
     spaces,
     modules,
@@ -102,6 +104,23 @@ struct Arguments
     bool ranges = false;
     // Print the first event of each address.
     bool first = false;
+    // What is compared. The first file is that of side A.
+    struct Side
+    {
+        std::vector<std::string> files;
+        // Only the lane, the context, the window and the events are set.
+        Filter filter;
+        // The invocation that is compared instead.
+        std::optional<uint64_t> call;
+    };
+    std::array<Side, 2> sides;
+    // Which table is printed, or empty for a summary of all of them. Its rows, together
+    // with the addresses and `ranges`, as in `ComparisonOrder`.
+    std::string show;
+    bool has_same = false, is_ranked = false;
+    std::optional<uint32_t> image;
+    // Whether files with the same name are taken for the same image.
+    bool by_name = false;
     // Directory of the cache, or empty for the default.
     std::string cache;
     bool no_cache = false;

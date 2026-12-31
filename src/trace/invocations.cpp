@@ -191,10 +191,29 @@ std::shared_ptr<const Invocations::Expansion> Invocations::walk_again(size_t seg
 
 std::vector<CallEdge> Invocations::edges(const Filter &filter, Progress *progress) const
 {
-    const std::vector<Store::Segment> &segments = store_.segments();
     const bool has_choice = filter.lane || filter.context || filter.window;
     if (!has_choice && !filter.begin && filter.end >= store_.events())
         return edges_;
+    std::mutex mutex;
+    CallCounter counter;
+    visit(
+        filter,
+        [&](const std::vector<const Invocation *> &calls)
+        {
+            const std::lock_guard<std::mutex> lock(mutex);
+            for (const Invocation *call : calls)
+                if (call->kind == Invocation::Kind::call)
+                    counter.add(*call);
+        },
+        progress);
+    return counter.take();
+}
+
+void Invocations::visit(const Filter &filter,
+                        const std::function<void(const std::vector<const Invocation *> &)> &take,
+                        Progress *progress) const
+{
+    const std::vector<Store::Segment> &segments = store_.segments();
     std::vector<size_t> wanted;
     for (size_t number = 0; number < segments.size(); ++number)
     {
@@ -205,31 +224,39 @@ std::vector<CallEdge> Invocations::edges(const Filter &filter, Progress *progres
     }
     if (progress)
         progress->start(wanted.size());
-    std::mutex mutex;
-    CallCounter counter;
-    for_each_parallel(
-        wanted.size(),
-        [&](size_t at)
-        {
-            Progress::step(progress, 1);
-            const uint64_t first = segments[wanted[at]].first;
-            const std::shared_ptr<const Section> section =
-                filter.window ? store_.section(wanted[at]) : nullptr;
-            const std::shared_ptr<const Expansion> expansion =
-                wanted.size() > most_expansions ? walk_again(wanted[at]) : expand(wanted[at]);
-            std::vector<const Invocation *> calls;
-            for (const Invocation &call : expansion->invocations)
-                if (call.kind == Invocation::Kind::call && *call.caller >= filter.begin &&
-                    *call.caller < filter.end &&
-                    (!filter.context || call.context == *filter.context) &&
-                    (!section ||
-                     section->span_at(uint32_t(*call.caller - first)).window == *filter.window))
-                    calls.push_back(&call);
-            const std::lock_guard<std::mutex> lock(mutex);
-            for (const Invocation *call : calls)
-                counter.add(*call);
-        });
-    return counter.take();
+    for_each_parallel(wanted.size(),
+                      [&](size_t at)
+                      {
+                          Progress::step(progress, 1);
+                          const Store::Segment &segment = segments[wanted[at]];
+                          const std::shared_ptr<const Section> section =
+                              filter.window ? store_.section(wanted[at]) : nullptr;
+                          const std::shared_ptr<const Expansion> expansion =
+                              wanted.size() > most_expansions ? walk_again(wanted[at])
+                                                              : expand(wanted[at]);
+                          const auto window_at = [&](uint64_t event)
+                          {
+                              // The first instruction of a handler can be in the next chunk.
+                              return event < segment.end()
+                                         ? section->span_at(uint32_t(event - segment.first)).window
+                                         : store_.execution(event).window;
+                          };
+                          const auto is_wanted = [&](const Invocation &invocation)
+                          {
+                              const std::optional<uint64_t> &event =
+                                  invocation.kind == Invocation::Kind::call ? invocation.caller
+                                                                            : invocation.first;
+                              return event && *event >= filter.begin && *event < filter.end &&
+                                     (!filter.context || invocation.context == *filter.context) &&
+                                     (!section || window_at(*event) == *filter.window);
+                          };
+                          std::vector<const Invocation *> found;
+                          for (const Invocation &invocation : expansion->invocations)
+                              if (is_wanted(invocation))
+                                  found.push_back(&invocation);
+                          if (!found.empty())
+                              take(found);
+                      });
 }
 
 Invocation Invocations::get(uint64_t number) const
@@ -240,10 +267,11 @@ Invocation Invocations::get(uint64_t number) const
     return expand(segment)->invocations[size_t(number - segments_[segment].base - 1)];
 }
 
-uint64_t Invocations::at(uint64_t event) const
+Invocations::Stretch Invocations::stretch(uint64_t event) const
 {
     const size_t segment = store_.segment_of(event);
-    const uint32_t position = uint32_t(event - store_.segments()[segment].first);
+    const uint64_t first = store_.segments()[segment].first;
+    const uint32_t position = uint32_t(event - first);
     const uint64_t context = store_.section(segment)->span_at(position).context;
     const std::shared_ptr<const Expansion> expansion = expand(segment);
     const std::vector<CallWalk::Change> &changes = expansion->changes;
@@ -251,9 +279,13 @@ uint64_t Invocations::at(uint64_t event) const
         std::upper_bound(changes.begin(), changes.end(), std::pair(context, position),
                          [](const auto &wanted, const CallWalk::Change &change)
                          { return wanted < std::pair(change.context, change.position); });
-    return after != changes.begin() && std::prev(after)->context == context
-               ? std::prev(after)->number
-               : 0;
+    Stretch stretch;
+    if (after != changes.begin() && std::prev(after)->context == context)
+        stretch.number = std::prev(after)->number;
+    stretch.end = after != changes.end() && after->context == context
+                      ? first + after->position
+                      : store_.segments()[segment].end();
+    return stretch;
 }
 
 std::optional<uint64_t> Invocations::begun_by(uint64_t event) const

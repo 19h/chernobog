@@ -160,7 +160,16 @@ class Invocations
     Invocation get(uint64_t number) const;
     // The innermost one in which an event ran. Zero when the recording does not tell
     // its context.
-    uint64_t at(uint64_t event) const;
+    uint64_t at(uint64_t event) const { return stretch(event).number; }
+    // The same with an event to which the context stays in it. This looks only at the
+    // chunk of the event.
+    struct Stretch
+    {
+        uint64_t number = 0;
+        // Not included.
+        uint64_t end = 0;
+    };
+    Stretch stretch(uint64_t event) const;
     // The one that a call instruction began. Nothing when the event is no completed
     // call.
     std::optional<uint64_t> begun_by(uint64_t event) const;
@@ -182,6 +191,12 @@ class Invocations
     // Only for calls of these events, where addresses, images and spaces are not
     // compared. This reads all chunks that can have some.
     std::vector<CallEdge> edges(const Filter &filter, Progress *progress = nullptr) const;
+    // Calls `take` for each chunk with the invocations that these events began: a call
+    // itself, and otherwise the first instruction. In a filter, the same is ignored as
+    // for `edges`. Several threads do this, in any order.
+    void visit(const Filter &filter,
+               const std::function<void(const std::vector<const Invocation *> &)> &take,
+               Progress *progress = nullptr) const;
 
   private:
     friend class CallWalk;

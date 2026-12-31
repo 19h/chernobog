@@ -578,7 +578,8 @@ void LaneWriter::start_chunk()
     contexts_ = {{context_, registers_}};
 }
 
-void LaneWriter::finish(EndReason reason, const std::string &detail)
+void LaneWriter::finish(EndReason reason, const std::string &detail,
+                        const std::optional<uint64_t> &omitted)
 {
     if (!accesses_.empty() || !changes_.empty())
         fail_invalid("effects without an instruction");
@@ -590,6 +591,8 @@ void LaneWriter::finish(EndReason reason, const std::string &detail)
     fields.u8(uint8_t(reason));
     fields.varint(forms_.size());
     fields.varint(chunks_);
+    if (omitted)
+        fields.varint(*omitted);
     text.raw({detail.data(), detail.size()});
     page.stream(lane_stream::fields, std::move(fields));
     page.stream(lane_stream::text, std::move(text));

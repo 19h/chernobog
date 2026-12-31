@@ -11,6 +11,7 @@ const char *const help_text =
     R"(chernobog-trace: read execution recordings of RAX
 
 Usage: chernobog-trace COMMAND FILE [OPTIONS]
+       chernobog-trace compare FILE_A FILE_B [OPTIONS]
        chernobog-trace cache [OPTIONS]
 
 FILE is a recording (.rxt) or an older trace from `rax --trace`,
@@ -33,6 +34,7 @@ Commands:
   code                 Code that programs made or changed while they ran
   export [-o OUT]      All events, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
+  compare              What differs between two recordings, or two parts of one
   contexts             Guest threads or CPUs
   spaces               Address spaces: programs that processes ran, or the
                        translation tables that the CPUs of a machine used
@@ -245,6 +247,46 @@ at the same time. It is no-page when a machine ran the code and the recording do
 not tell where it was in the memory. It is empty when nothing has written it: the
 code came with the program, or was there before the recording.
 
+Options for compare:
+  --show TABLE         What is printed: a summary (default), or one of these tables:
+                       images     the images of both sides, and why copies in
+                                  several recordings are taken for the same file
+                       code       how often each instruction ran
+                       branches   how often conditional jumps were taken
+                       calls      which places each instruction called
+                       functions  how often each function was called, and how many
+                                  instructions it ran without those of others
+                       path       where the executions differ: what corresponds is
+                                  found with the calls and the sequence of
+                                  instructions, never with the numbers of events
+  --a FILE             A further recording for side A or B, which then stands for a
+  --b FILE             group. It can be repeated.
+  --a-events A:B, --a-window N, --a-lane N, --a-context N, and the same for b
+                       Only this part of each recording of the side
+  --a-call N           Only invocation N of side A or B, with what it called;
+  --b-call N           `calls` lists them
+  --by-name            Files with the same name are the same image, although neither
+                       their contents nor their build IDs show that
+  --all                Also rows that do not differ
+  --ranked             The greatest differences first
+  --count              How many rows there are
+  --from N             Start at this position in the list
+  --limit N            At most N rows, 100 by default
+  --image N            Only code in this image; `images` lists them
+  --address A[:B]      Only code at A, or from A up to but not including B, as
+                       offsets from the first byte of its image
+  --ranges             Neighbours that differ in the same way are one row (code)
+`change` tells what B has against A: more, less, only-a, only-b, or other when only
+something else than the number differs. In groups, a difference counts when the
+numbers of all recordings of one side are above those of the other side; otherwise
+it varies. `rate` is for a million instructions, and `share` for the jumps or calls
+of one instruction. A difference is not `certain` when a recording has left out
+instructions that it could depend on. Rows of path are added, when only one side ran
+something; changed, when both did; unmatched, when nothing tells what corresponds;
+interrupted by a signal or a device; or unpaired, for a thread without a counterpart.
+`offset` is the last instruction that both ran before, and `last` its event. Code
+outside of images is compared by its address.
+
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
                        variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
@@ -314,9 +356,11 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 
 // By `Command`.
 constexpr const char *command_names[] = {
-    "inspect", "stats",   "verify",      "events", "registers", "memory",   "values",
-    "calls",   "strings", "allocations", "code",   "export",    "coverage", "contexts",
-    "spaces",  "modules", "windows",     "import", "index",     "cache"};
+    "inspect",  "stats",   "verify",      "events",  "registers", "memory",   "values",
+    "calls",    "strings", "allocations", "code",    "export",    "coverage", "compare",
+    "contexts", "spaces",  "modules",     "windows", "import",    "index",    "cache"};
+// The tables of `compare`, apart from the summary.
+constexpr const char *comparisons[] = {"images", "code", "branches", "calls", "functions", "path"};
 // Bytes of memory when only the first address is named.
 constexpr uint64_t default_memory = 16;
 
@@ -378,6 +422,34 @@ AllocatorFunction parse_allocator(const std::string &text, const std::string &op
     return function;
 }
 
+// Options about one side of a comparison, which come twice.
+template <size_t side>
+void set_side(Arguments &arguments, const std::string &value, const std::string &option)
+{
+    Arguments::Side &wanted = arguments.sides[side];
+    const std::string name = option.substr(4);
+    if (name == "events")
+    {
+        const std::optional<std::pair<uint64_t, uint64_t>> range = parse_events(value);
+        if (!range)
+            throw UsageError(option + ": \"" + value + "\" is not a range of events");
+        std::tie(wanted.filter.begin, wanted.filter.end) = *range;
+    }
+    else if (name == "lane")
+        wanted.filter.lane = parse_index(value, option);
+    else if (name == "context")
+        wanted.filter.context = parse_number(value, option);
+    else if (name == "window")
+        wanted.filter.window = parse_number(value, option);
+    else
+        wanted.call = parse_number(value, option);
+}
+template <size_t side>
+void add_file(Arguments &arguments, const std::string &value, const std::string &)
+{
+    arguments.sides[side].files.push_back(value);
+}
+
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
 constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
                                only(Command::coverage) | only(Command::values) |
@@ -400,7 +472,33 @@ struct Option
 };
 
 const Option options[] = {
-    {"--address", placing | only(Command::memory),
+    {"--show", only(Command::compare),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     {
+         if (value != "summary" && std::find(std::begin(comparisons), std::end(comparisons),
+                                             value) == std::end(comparisons))
+             throw UsageError(option + ": \"" + value + "\" is no table");
+         arguments.show = value == "summary" ? "" : value;
+     }},
+    {"--a", only(Command::compare), add_file<0>},
+    {"--b", only(Command::compare), add_file<1>},
+    {"--a-events", only(Command::compare), set_side<0>},
+    {"--b-events", only(Command::compare), set_side<1>},
+    {"--a-window", only(Command::compare), set_side<0>},
+    {"--b-window", only(Command::compare), set_side<1>},
+    {"--a-lane", only(Command::compare), set_side<0>},
+    {"--b-lane", only(Command::compare), set_side<1>},
+    {"--a-context", only(Command::compare), set_side<0>},
+    {"--b-context", only(Command::compare), set_side<1>},
+    {"--a-call", only(Command::compare), set_side<0>},
+    {"--b-call", only(Command::compare), set_side<1>},
+    {"--all", only(Command::compare), nullptr, &Arguments::has_same},
+    {"--ranked", only(Command::compare), nullptr, &Arguments::is_ranked},
+    {"--by-name", only(Command::compare), nullptr, &Arguments::by_name},
+    {"--image", only(Command::compare),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.image = parse_index(value, option); }},
+    {"--address", placing | only(Command::memory) | only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
          arguments.filter.addresses.push_back(parse_address(value, option));
@@ -508,7 +606,7 @@ const Option options[] = {
              throw UsageError(option + ": \"" + value + "\" is not a range of events");
          std::tie(arguments.filter.begin, arguments.filter.end) = *range;
      }},
-    {"--from", placing | only(Command::memory),
+    {"--from", placing | only(Command::memory) | only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.from = parse_number(value, option); }},
     {"--of", only(Command::values),
@@ -521,12 +619,12 @@ const Option options[] = {
     {"--limit",
      only(Command::events) | only(Command::coverage) | only(Command::values) |
          only(Command::calls) | only(Command::strings) | only(Command::allocations) |
-         only(Command::code) | only(Command::memory),
+         only(Command::code) | only(Command::memory) | only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
     {"--count",
      only(Command::events) | only(Command::calls) | only(Command::strings) |
-         only(Command::allocations) | only(Command::code),
+         only(Command::allocations) | only(Command::code) | only(Command::compare),
      nullptr, &Arguments::count},
     {"--return-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
@@ -534,7 +632,7 @@ const Option options[] = {
     {"--call-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.call_of = parse_number(value, option); }},
-    {"--ranges", only(Command::coverage), nullptr, &Arguments::ranges},
+    {"--ranges", only(Command::coverage) | only(Command::compare), nullptr, &Arguments::ranges},
     {"--first", only(Command::coverage), nullptr, &Arguments::first},
     {"--cache", caching, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.cache = value; }},
@@ -610,6 +708,27 @@ void check_allocations(const Arguments &arguments, const std::vector<const Optio
     }
 }
 
+void check_comparison(const Arguments &arguments)
+{
+    const bool has_rows = !arguments.show.empty();
+    const bool has_place = arguments.image || !arguments.filter.addresses.empty();
+    if (!has_rows && (arguments.has_same || arguments.is_ranked || has_place || arguments.count ||
+                      arguments.from || arguments.limit))
+        throw UsageError("options for rows need --show with a table");
+    if (has_place && (arguments.show == "path" || arguments.show == "images"))
+        throw UsageError("--image and --address do not fit --show " + arguments.show);
+    if (arguments.show == "images" && (arguments.has_same || arguments.is_ranked ||
+                                       arguments.count || arguments.from || arguments.limit))
+        throw UsageError("--show images prints all images");
+    if (arguments.ranges && arguments.show != "code")
+        throw UsageError("--ranges needs --show code");
+    if (arguments.count && (arguments.from || arguments.limit || arguments.is_ranked))
+        throw UsageError("--from, --limit and --ranked do not fit --count");
+    for (const Arguments::Side &side : arguments.sides)
+        if (side.call && !(side.filter == Filter()))
+            throw UsageError("--a-call and --b-call do not fit other options for the same side");
+}
+
 void check_combination(const Arguments &arguments, const std::vector<const Option *> &used)
 {
     const Command command = arguments.command;
@@ -654,6 +773,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         check_calls(arguments, used);
     if (command == Command::allocations)
         check_allocations(arguments, used);
+    if (command == Command::compare)
+        check_comparison(arguments);
     if (arguments.is_changed && arguments.has_unchanged)
         throw UsageError("--changed does not fit --unchanged");
     // Lists whose rows are counted with an option.
@@ -678,7 +799,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
                           command == Command::coverage || command == Command::contexts ||
                           command == Command::spaces || command == Command::modules ||
                           command == Command::windows || command == Command::values ||
-                          command == Command::calls || is_state;
+                          command == Command::calls || is_state ||
+                          (!arguments.show.empty() && !arguments.count);
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");
 }
@@ -733,12 +855,20 @@ Arguments parse_arguments(const std::vector<std::string> &arguments)
     if (positional.empty())
         throw UsageError("a command is missing");
     result.command = parse_command(positional[0]);
-    const size_t files = result.command == Command::cache ? 0 : 1;
+    const size_t files = result.command == Command::cache     ? 0
+                         : result.command == Command::compare ? 2
+                                                              : 1;
     if (positional.size() != 1 + files)
         throw UsageError(positional.size() < 1 + files
                              ? "a file is missing"
                              : "\"" + positional[1 + files] + "\" is too much");
-    if (files)
+    if (files == 2)
+        for (size_t side = 0; side < 2; ++side)
+        {
+            std::vector<std::string> &names = result.sides[side].files;
+            names.insert(names.begin(), positional[1 + side]);
+        }
+    else if (files)
         result.file = positional[1];
     check_combination(result, used);
     if (result.command == Command::exports && result.format == Format::text)

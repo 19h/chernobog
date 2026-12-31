@@ -74,8 +74,10 @@ class LaneWriter
     void instruction(uint32_t site);
 
     uint64_t instructions() const { return base_ + path_.size(); }
-    // Ends the lane. Effects without an instruction must not be left.
-    void finish(EndReason reason, const std::string &detail);
+    // Ends the lane. Effects without an instruction must not be left. `omitted` are the
+    // instructions that ran and are not in the lane, if that is known.
+    void finish(EndReason reason, const std::string &detail,
+                const std::optional<uint64_t> &omitted = std::nullopt);
 
   private:
     struct Site

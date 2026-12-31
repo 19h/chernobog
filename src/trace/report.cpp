@@ -686,7 +686,6 @@ Table describe_modules(const Store &store, Progress *progress)
 Value describe_mapping(const Store &store, const Mapping &mapping)
 {
     constexpr const char *states[] = {"unmapped", "ambiguous", "manual", "verified", "stale"};
-    constexpr const char *matches[] = {nullptr, "name", "identity", "digest"};
     const History &history = store.history();
     const DatabaseImage &database = mapping.database();
     const auto list = [](const std::vector<uint32_t> &numbers)
@@ -727,7 +726,7 @@ Value describe_mapping(const Store &store, const Mapping &mapping)
         spaces.push(std::move(row));
     }
 
-    const char *match = matches[size_t(mapping.match())];
+    const char *match = name_of(mapping.match());
     const std::string problem = mapping.problem();
     Value value = Value::object();
     value.set("state", Value::text(states[size_t(mapping.state())]));

@@ -1,5 +1,6 @@
 #include "output.hpp"
 #include "trace/code_report.hpp"
+#include "trace/comparison_report.hpp"
 #include "trace/file.hpp"
 #include "trace/invocation_report.hpp"
 #include "trace/options.hpp"
@@ -33,6 +34,13 @@ enum Status
 };
 
 Progress progress;
+// The one that is read, or empty when several ones are.
+std::string current_file;
+
+std::string about_file(const std::string &problem)
+{
+    return current_file.empty() ? problem : current_file + ": " + problem;
+}
 
 void interrupt(int)
 {
@@ -510,9 +518,9 @@ int run_cache(const Arguments &arguments)
 
 // The cache only makes it faster, so that the file is read without it when it
 // cannot be used.
-OpenTrace open_file(const Arguments &arguments)
+OpenTrace read_file(const Arguments &arguments)
 {
-    const std::filesystem::path path = std::filesystem::u8path(arguments.file);
+    const std::filesystem::path path = std::filesystem::u8path(current_file);
     const StatusLine status(progress);
     try
     {
@@ -529,19 +537,138 @@ OpenTrace open_file(const Arguments &arguments)
     return open_trace(path, &progress);
 }
 
+OpenTrace open_file(const Arguments &arguments, const std::string &file)
+{
+    current_file = file;
+    OpenTrace trace = read_file(arguments);
+    if (!trace.warning.empty())
+        warn(file + ": " + trace.warning);
+    if (arguments.command != Command::inspect)
+        warn_about(trace.report);
+    return trace;
+}
+
+// The part of a recording that a side of a comparison has.
+Filter find_part(const Store &store, const Arguments::Side &side)
+{
+    if (!side.call)
+    {
+        check_filter(store, side.filter, &progress);
+        return side.filter;
+    }
+    const Invocations &invocations = store.invocations(&progress);
+    if (!*side.call || *side.call > invocations.size())
+        throw std::invalid_argument("there is no invocation " + std::to_string(*side.call));
+    return find_part(invocations.get(*side.call));
+}
+
+ComparisonRows describe_differences(const Comparison &comparison, const Arguments &arguments)
+{
+    ComparisonOrder order;
+    order.has_same = arguments.has_same;
+    order.is_ranked = arguments.is_ranked;
+    order.has_ranges = arguments.ranges;
+    order.image = arguments.image;
+    order.addresses = arguments.filter.addresses;
+    order.from = arguments.from;
+    order.limit =
+        arguments.count
+            ? 0
+            : size_t(std::min<uint64_t>(arguments.limit.value_or(default_differences), max_rows));
+    const std::string &table = arguments.show;
+    return table == "code"        ? describe_code(comparison, order, &progress)
+           : table == "branches"  ? describe_branches(comparison, order, &progress)
+           : table == "calls"     ? describe_calls(comparison, order, &progress)
+           : table == "functions" ? describe_functions(comparison, order, &progress)
+                                  : describe_path(comparison, order, &progress);
+}
+
+int run_compare(const Arguments &arguments)
+{
+    std::vector<OpenTrace> traces;
+    std::vector<std::string> files;
+    std::vector<ComparedRecording> recordings;
+    Comparison::Sides sides;
+    for (size_t side = 0; side < 2; ++side)
+        for (const std::string &file : arguments.sides[side].files)
+        {
+            // Two parts of a recording can be compared, too.
+            const auto known = std::find_if(files.begin(), files.end(),
+                                            [&](const std::string &other)
+                                            {
+                                                std::error_code ignored;
+                                                return std::filesystem::equivalent(
+                                                    std::filesystem::u8path(file),
+                                                    std::filesystem::u8path(other), ignored);
+                                            });
+            const size_t number = size_t(known - files.begin());
+            if (known == files.end())
+            {
+                traces.push_back(open_file(arguments, file));
+                files.push_back(file);
+                recordings.push_back({traces.back().store.get(), nullptr});
+            }
+            current_file = file;
+            try
+            {
+                sides[side].push_back(
+                    {number, find_part(*recordings[number].store, arguments.sides[side])});
+            }
+            catch (const std::invalid_argument &error)
+            {
+                throw UsageError(file + ": " + error.what());
+            }
+        }
+    // What is wrong now can be about any of them.
+    current_file.clear();
+    const StatusLine status(progress);
+    const Comparison comparison(std::move(recordings), std::move(sides), arguments.by_name,
+                                &progress);
+    if (arguments.show == "images")
+    {
+        print_table(describe_images(comparison), arguments);
+        return success;
+    }
+    if (arguments.show.empty())
+    {
+        print(render(describe_comparison(comparison, &progress), arguments.format));
+        return success;
+    }
+    const ComparisonRows rows = describe_differences(comparison, arguments);
+    if (arguments.format == Format::json)
+    {
+        Value result = arguments.count ? Value::object() : rows.table.value();
+        if (arguments.count)
+            result.set("schema", Value::number(report_schema));
+        result.set("count", Value::number(rows.count));
+        set_sides(result, comparison, &progress);
+        print(result.json() + '\n');
+    }
+    else if (arguments.count)
+        print_count(rows.count, arguments);
+    else
+        print_table(rows.table, arguments);
+    const std::array<bool, 2> &is_complete = comparison.is_complete(&progress);
+    for (size_t side = 0; side < 2; ++side)
+        if (!is_complete[side])
+            warn(std::string("side ") + (side ? "B" : "A") +
+                 " does not have every instruction that ran, so what is missing there can have "
+                 "happened");
+    return success;
+}
+
 int run(Arguments arguments)
 {
+    current_file = arguments.file;
     if (arguments.command == Command::import)
         return run_import(arguments);
     if (arguments.command == Command::index)
         return run_index(arguments);
     if (arguments.command == Command::cache)
         return run_cache(arguments);
-    const OpenTrace trace = open_file(arguments);
-    if (!trace.warning.empty())
-        warn(arguments.file + ": " + trace.warning);
-    if (arguments.command != Command::inspect)
-        warn_about(trace.report);
+    if (arguments.command == Command::compare)
+        return run_compare(arguments);
+    const OpenTrace trace = open_file(arguments, arguments.file);
     const Store &store = *trace.store;
     complete(arguments, store);
     const auto find_summary = [&]
@@ -629,12 +756,12 @@ int run_program(const std::vector<std::string> &command_line)
     }
     catch (const UnavailableError &error)
     {
-        warn(arguments.file + ": " + error.what());
+        warn(about_file(error.what()));
         return unavailable;
     }
     catch (const FormatError &error)
     {
-        warn(arguments.file + ": " + error.what());
+        warn(about_file(error.what()));
         return damaged;
     }
     catch (const std::system_error &error)

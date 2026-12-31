@@ -91,6 +91,7 @@ endif()
 add_library(
     chernobog_trace_core STATIC
     accesses.cpp
+    alignment.cpp
     allocation_calls.cpp
     allocation_report.cpp
     allocation_request.cpp
@@ -110,6 +111,10 @@ add_library(
     code_source.cpp
     code_versions.cpp
     colors.cpp
+    common_images.cpp
+    common_places.cpp
+    comparison.cpp
+    comparison_report.cpp
     context_ranges.cpp
     coverage.cpp
     coverage_request.cpp
@@ -134,6 +139,7 @@ add_library(
     options.cpp
     overlay.cpp
     overlay_request.cpp
+    place_counts.cpp
     program_code.cpp
     progress.cpp
     query.cpp
@@ -149,6 +155,7 @@ add_library(
     state_request.cpp
     statements.cpp
     store.cpp
+    strands.cpp
     summary.cpp
     text_finder.cpp
     text_report.cpp
@@ -252,6 +259,10 @@ if(BUILD_TESTING)
                    "${_trace_root}/tests/trace_allocation_tests.cpp")
     target_link_libraries(chernobog_trace_allocation_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_allocation COMMAND chernobog_trace_allocation_tests)
+    add_executable(chernobog_trace_comparison_tests
+                   "${_trace_root}/tests/trace_comparison_tests.cpp")
+    target_link_libraries(chernobog_trace_comparison_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_comparison COMMAND chernobog_trace_comparison_tests)
     add_executable(chernobog_trace_code_tests "${_trace_root}/tests/trace_code_tests.cpp")
     target_link_libraries(chernobog_trace_code_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_code COMMAND chernobog_trace_code_tests)

@@ -54,6 +54,8 @@ enum class Match : uint8_t
     // The same file.
     digest
 };
+// Null for `none`.
+const char *name_of(Match match);
 
 // An address space in which the program can be found.
 struct Candidate
@@ -185,6 +187,8 @@ class Mapping
 // space of a machine has.
 bool is_shared_half(rxt::Isa isa, uint64_t address);
 
+// The part of a path behind its directories, for every system.
+std::string file_name(const std::string &path);
 // How well an image of a recording fits a database.
 Match match_image(const rxt::Module &module, const DatabaseImage &database);
 

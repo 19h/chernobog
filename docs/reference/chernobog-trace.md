@@ -8,6 +8,7 @@ questions with the addresses of a database.
 
 ```text
 chernobog-trace COMMAND FILE [OPTIONS]
+chernobog-trace compare FILE_A FILE_B [OPTIONS]
 chernobog-trace cache [OPTIONS]
 ```
 
@@ -33,6 +34,7 @@ plugin build also makes this program. To build it alone, see
 | `allocations` | Memory from `malloc` and similar functions, which `--allocator` names |
 | `code` | Code that the program made or changed, and what wrote it |
 | `coverage` | Addresses that ran, with counts |
+| `compare` | What differs between two recordings, groups of them, or parts of one |
 | `contexts` | Threads or CPUs of the guest |
 | `spaces` | Address spaces |
 | `modules` | Loaded images |
@@ -47,8 +49,9 @@ The rows of `events` and the counts of `coverage` are explained in
 [coverage](../guides/recordings/coverage.md), those of `registers`, `memory`, `values` and
 `allocations` in [state](../guides/recordings/state.md), those of `calls` in
 [calls](../guides/recordings/calls.md), those of `strings` in
-[strings](../guides/recordings/strings.md), and those of `code` in
-[code that changes](../guides/recordings/code.md).
+[strings](../guides/recordings/strings.md), those of `code` in
+[code that changes](../guides/recordings/code.md), and those of `compare` in
+[comparing](../guides/recordings/compare.md).
 
 ## Filters
 

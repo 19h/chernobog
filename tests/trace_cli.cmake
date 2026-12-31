@@ -1096,6 +1096,152 @@ expect(
 expect(2 "~--changed does not fit --unchanged" ${code} --changed --unchanged)
 expect(2 "~--regions does not fit events" events "${FIXTURES}/unpack.rxt" --regions)
 
+# Differences between two executions of pair.c, which only had other arguments.
+set(pair compare "${FIXTURES}/pair-a.rxt" "${FIXTURES}/pair-b.rxt")
+expect(0 "~\na: parts=1 instructions=619 complete=yes\nb: parts=1 instructions=728 complete=yes\n"
+       ${pair})
+expect(0 "~\ncode: same=22 varies=0 more=91 less=16 only_a=2 only_b=0 other=0\n" ${pair})
+expect(0 "~\nbranches: same=3 varies=0 more=3 less=4 only_a=0 only_b=0 other=0\n" ${pair})
+expect(0 "~\nfunctions: same=0 varies=0 more=4 less=2 only_a=0 only_b=0 other=1\n" ${pair})
+expect(0
+       "~\npath: pairs=1 [^\n]* same=452 differences=7 [^\n]*divergence=pair=0 kind=added image=0 "
+       ${pair})
+# Nothing differs from itself.
+expect(
+    0
+    "~\ncode: same=131 varies=0 more=0 less=0 only_a=0 only_b=0 other=0\n.* same=619 differences=0 unmatched=0 interruptions=0 limited=no divergence=-\n$"
+    compare
+    "${FIXTURES}/pair-a.rxt"
+    "${FIXTURES}/pair-a.rxt")
+expect(0 "~\n0 +pair +/tmp/fixture/pair +digest +yes +yes +yes\n$" ${pair} --show images)
+# The odd characters of "first text" and "abc", and those of "abc", "de" and "fgh".
+expect(0 "~^[^\n]*\n0 +pair +0x11d0 +less +yes +5 +10 +16155.089 +0 +4 [^\n]* 4 +8 +10989.011 "
+       ${pair} --show functions)
+expect(0 "~\n0 +pair +0x1340 +other +yes +1 +47 " ${pair} --show functions)
+# count > 10 is only true for the first argument of the second execution.
+expect(0 "~\n0 +pair +0x1283 +more +yes +3 +0 +3 +0.000 [^\n]* 4 +1 +3 +0.250 " ${pair} --show
+       branches)
+expect(
+    0
+    "~^[^\n]*\n0 +pair +0x1287 [^\n]*\n0 +pair +0x1283 "
+    ${pair}
+    --show
+    branches
+    --ranked
+    --address
+    0x1280:0x1290)
+expect(0 "~\n0 +pair +0x124c +0 +pair +0x11d8 +yes +less +yes +8 +0.615 [^\n]* 4 +0.500 " ${pair}
+       --show calls)
+expect(
+    0
+    "2\n"
+    ${pair}
+    --show
+    calls
+    --count
+    --address
+    0x124c)
+# The first argument is longer by two characters. Then the longer one is not processed.
+expect(
+    0
+    "~^[^\n]*\n0 +added +0 +pair +0x11f9 [^\n]* 64 +65 +0x2011fb +0 +4 [^\n]* 64 +65 +0x2011f0 +8 +4\n0 +added +0 +pair +0x1283 [^\n]* 69 +70 +0x201285 +165 [^\n]* 77 +78 +0x201298 +0 "
+    ${pair}
+    --show
+    path)
+expect(
+    0
+    "~^{\"schema\":1,\"rows\":.\"?.*\"kind\":\"same\",\"image\":null,.*\"next\":1,\"count\":15,\"a\":{\"parts\":1,\"instructions\":619,\"complete\":true},"
+    ${pair}
+    --show
+    path
+    --all
+    --limit
+    1
+    --format
+    json)
+expect(
+    0
+    "~^[^\n]*\n0 +pair +0x1296 +2 +1 +only-a +yes +1 [^\n]* 0 +0.000\n$"
+    ${pair}
+    --show
+    code
+    --ranges
+    --address
+    0x1296:0x1298)
+# Both executions inspect "abc" in the same way.
+expect(
+    0
+    "~\na: parts=1 instructions=99 complete=yes\n.* same=99 differences=0 "
+    ${pair}
+    --a-call
+    17
+    --b-call
+    6)
+expect(
+    0
+    "~\na: parts=1 instructions=99 complete=yes\n.* same=99 differences=0 "
+    ${pair}
+    --a-events
+    360:459
+    --b-events
+    215:314)
+# A group that has the first execution, too.
+set(group compare "${FIXTURES}/pair-a.rxt" "${FIXTURES}/pair-a.rxt" --b "${FIXTURES}/pair-b.rxt")
+expect(0 "~\nb: parts=2 instructions=1347 .* varies=6 .*\npath: unavailable=" ${group})
+expect(0 "0\n" ${group} --show functions --count)
+expect(
+    0
+    "~\"change\":\"varies\",\"certain\":true,\"a_calls\":5,.*\"b_calls\":9,\"b_parts\":2,\"b_least\":4,\"b_most\":5,"
+    ${group}
+    --show
+    functions
+    --all
+    --format
+    jsonl)
+expect(4 "~cannot be aligned" ${group} --show path)
+# A trace does not tell whether it has everything, and which instructions follow each other.
+expect(0 "~a: parts=1 instructions=4 complete=no\n.*\ncalls: unavailable=" compare
+       "${WORK}/user.txt" "${WORK}/user.txt")
+expect(
+    0
+    "~side B does not have every instruction"
+    compare
+    "${WORK}/user.txt"
+    "${WORK}/user.txt"
+    --show
+    code)
+expect(
+    4
+    "~which instructions follow"
+    compare
+    "${WORK}/user.txt"
+    "${WORK}/user.txt"
+    --show
+    branches)
+expect(1 "~other.txt: " compare "${FIXTURES}/pair-a.rxt" "${WORK}/other.txt")
+expect(2 "~a file is missing" compare "${FIXTURES}/pair-a.rxt")
+expect(2 "~pair-b.rxt: there is no invocation 99" ${pair} --b-call 99)
+expect(2 "~pair-a.rxt: there is no such lane" ${pair} --a-lane 3)
+expect(2 "~\"other\" is no table" ${pair} --show other)
+expect(2 "~need --show" ${pair} --limit 3)
+expect(
+    2
+    "~do not fit --show path"
+    ${pair}
+    --show
+    path
+    --image
+    0)
+expect(
+    2
+    "~--a-call and --b-call do not fit"
+    ${pair}
+    --a-call
+    3
+    --a-lane
+    0)
+expect(2 "~--show does not fit events" events "${WORK}/user.txt" --show code)
+
 # Statistics
 string(
     CONCAT

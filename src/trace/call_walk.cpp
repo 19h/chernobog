@@ -579,6 +579,9 @@ void CallWalk::arrive(Context &context, const CallMark &mark)
         top->first = event;
         top->first_stack = mark.before;
         top->target = mark.address;
+        // A handler can begin before the context has run anything.
+        if (!top->space)
+            top->space = context.space;
     }
 }
 

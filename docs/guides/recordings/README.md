@@ -58,6 +58,7 @@ such part is a *window*.
 | Who called this function, and with which arguments? | [Calls](calls.md) |
 | Which strings did it decrypt, read or build? | [Strings](strings.md) |
 | Which code did it unpack, generate or patch? | [Code that changes](code.md) |
+| What was different in the other run, and where first? | [Comparing](compare.md) |
 | What happened in these lines of pseudocode? | [Notes in the pseudocode](pseudocode-notes.md) |
 
 ## Two rules
