@@ -249,7 +249,7 @@ def check_following(window, events):
     known = [event for event in events if event["code"] == "same"]
     has_decompiler = ida_hexrays.init_hexrays_plugin()
     window.follows_pseudocode.setChecked(has_decompiler)
-    compared = 0
+    found = {}
     for event in source.sample(known, 6):
         address = int(event["database_address"], 16)
         window.go_to(event["event"])
@@ -265,9 +265,64 @@ def check_following(window, events):
             if wanted:
                 what = "line %s of the pseudocode for %#x" % (wanted, address)
                 wait_until(lambda: places.cursor_line(shown) in wanted, what)
-                compared += 1
-    require(compared or not has_decompiler, "no function had pseudocode")
+                found[event["event"]] = (shown.cfunc.entry_ea, wanted)
+    require(found or not has_decompiler, "no function had pseudocode")
+    if found:
+        check_busy_decompiler(window, found)
     window.follows_pseudocode.setChecked(False)
+
+
+def check_remembered_failure(address):
+    """What a timer asks while the decompiler works does not harm the function."""
+    answers = []
+    timer = QtCore.QTimer()
+    timer.setInterval(10)
+    timer.timeout.connect(lambda: answers.append(places.show_in_pseudocode(address)))
+    for _ in range(20):
+        ida_hexrays.mark_cfunc_dirty(address)
+        timer.start()
+        ida_hexrays.decompile(address, None, ida_hexrays.DECOMP_NO_CACHE)
+        timer.stop()
+        if None in answers:
+            break
+    else:
+        print("[chernobog][trace-timeline] no timer runs while %#x is decompiled" % address)
+    failure = ida_hexrays.hexrays_failure_t()
+    require(ida_hexrays.decompile(address, failure), "decompiled afterwards: " + failure.desc())
+
+
+def check_busy_decompiler(window, found):
+    """The decompiler can refuse to work when a timer asks. The window asks again."""
+    shown = ida_hexrays.get_widget_vdui(ida_kernwin.find_widget("Pseudocode-A"))
+    check_remembered_failure(shown.cfunc.entry_ea)
+    line = places.cursor_line(shown)
+    others = [
+        (event, wanted)
+        for event, (function, wanted) in found.items()
+        if function == shown.cfunc.entry_ea and line not in wanted
+    ]
+    if not others:
+        print("[chernobog][trace-timeline] no other line for a busy decompiler")
+        return
+    event, wanted = others[0]
+    decompile = ida_hexrays.decompile
+    refused = []
+
+    def refuse_once(address, failure=None, *rest):
+        if refused or failure is None:
+            return decompile(address, failure, *rest)
+        refused.append(address)
+        failure.code = ida_hexrays.MERR_BUSY
+        return None
+
+    ida_hexrays.decompile = refuse_once
+    try:
+        window.go_to(event)
+        what = "line %s after the decompiler was busy" % wanted
+        wait_until(lambda: places.cursor_line(shown) in wanted, what)
+    finally:
+        ida_hexrays.decompile = decompile
+    require(refused, "the window has asked the decompiler")
 
 
 def check_bookmarks(window):
@@ -293,7 +348,9 @@ def check_bookmarks(window):
     require("2 bookmarks exported" in window.message.text(), window.message.text())
     with open(file, encoding="utf-8") as stream:
         require(len(json.load(stream)["bookmarks"]) == 2, "the file")
-    tree.setCurrentItem(group)
+    # The items are others after an update, but the same one is selected.
+    tree.setCurrentItem(tree.topLevelItem(0))
+    window.show_bookmarks()
     window.panel.remove_button.click()
     require(set(window.table.bookmarks) == {first + 10}, "the group is removed")
     window.panel.read_file(file)

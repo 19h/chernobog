@@ -155,17 +155,30 @@ def cursor_line(view):
 
 
 def show_in_pseudocode(address, takes_focus=False):
-    """Shows the line of the pseudocode to which an address belongs."""
-    if not ida_hexrays.init_hexrays_plugin() or not ida_funcs.get_func(address):
-        return False
-    # This tells about a failure without a dialog.
-    if not ida_hexrays.decompile(address, ida_hexrays.hexrays_failure_t()):
+    """Shows the line of the pseudocode to which an address belongs.
+
+    Returns whether that was possible, and None when the decompiler is busy: IDA runs timers while
+    it decompiles.
+    """
+    function = ida_funcs.get_func(address)
+    if not ida_hexrays.init_hexrays_plugin() or not function:
         return False
     focused = ida_kernwin.get_current_widget()
-    flags = ida_hexrays.OPF_REUSE | ida_hexrays.OPF_NO_WAIT
-    view = ida_hexrays.open_pseudocode(address, flags)
+    view = None
+    # This tells about a failure without a dialog.
+    failure = ida_hexrays.hexrays_failure_t()
+    if ida_hexrays.decompile(address, failure):
+        flags = ida_hexrays.OPF_REUSE | ida_hexrays.OPF_NO_WAIT
+        view = ida_hexrays.open_pseudocode(address, flags)
+        if not view:
+            # It can need the decompiler again, and does not tell why it failed.
+            ida_hexrays.decompile(address, failure)
     if not view:
-        return False
+        if failure.code != ida_hexrays.MERR_BUSY:
+            return False
+        # The decompiler would remember this answer, and give it to the user as well.
+        ida_hexrays.mark_cfunc_dirty(function.start_ea)
+        return None
     # A window that is open already can stay where it was.
     position = pseudocode_position(view.cfunc, address)
     if position and cursor_line(view) != position[1]:

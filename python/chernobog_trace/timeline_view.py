@@ -344,8 +344,9 @@ class TimelineWindow(TraceWindow):
         has_focus = self.table.hasFocus()
         if self.follows_disassembly.isChecked():
             show_in_disassembly(address)
-        if self.follows_pseudocode.isChecked():
-            show_in_pseudocode(address)
+        if self.follows_pseudocode.isChecked() and show_in_pseudocode(address) is None:
+            # Try again later.
+            self.pause.start()
         # IDA only knows the whole window.
         if has_focus and not self.table.hasFocus():
             self.table.setFocus()

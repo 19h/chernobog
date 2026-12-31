@@ -187,7 +187,12 @@ FunctionText CurrentDatabase::read_text(uint64_t address)
     hexrays_failure_t failure;
     const cfuncptr_t text = decompile(function, &failure);
     if (text == nullptr)
+    {
+        // A window can ask while the decompiler works. It would remember this answer.
+        if (failure.code == MERR_BUSY)
+            mark_cfunc_dirty(function->start_ea);
         throw UnavailableError(std::string("the decompiler failed: ") + failure.desc().c_str());
+    }
     text->get_pseudocode();
     return read_function(*text);
 }

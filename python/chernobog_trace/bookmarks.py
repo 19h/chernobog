@@ -57,6 +57,8 @@ class BookmarkPanel(QtWidgets.QWidget):
         for group in groups:
             parents[group] = QtWidgets.QTreeWidgetItem(self.tree, [group])
             parents[group].setData(0, ROLE, {"group": group})
+            if chosen == {"group": group}:
+                self.tree.setCurrentItem(parents[group])
         for row in rows:
             address = row["database_address"]
             place = location_text(int(address, 16)) if address else row["address"]
