@@ -34,7 +34,8 @@ replacement for the SDK classes that they touch.
 | `chernobog.vm_boundaries`, `chernobog.vm_regions`, `chernobog.vm_semantics`, `chernobog.vm_push_handlers`, `chernobog.vm_observations`, `chernobog.vm_native_observations`, `chernobog.vm_transitions` | [VM regions](../specifications/vm/README.md) |
 | `chernobog.warbird` | [WARBIRD](../specifications/vm/warbird.md) |
 | `chernobog.trace_format`, `chernobog.trace_query`, `chernobog.trace_history`, `chernobog.trace_state`, `chernobog.trace_machine`, `chernobog.trace_value`, `chernobog.trace_note`, `chernobog.trace_flow`, `chernobog.trace_call`, `chernobog.trace_call_report`, `chernobog.trace_text`, `chernobog.trace_text_report`, `chernobog.trace_allocation`, `chernobog.trace_allocation_report`, `chernobog.trace_code`, `chernobog.trace_code_report`, `chernobog.trace_comparison`, `chernobog.trace_compared_value`, `chernobog.trace_comparison_report`, `chernobog.trace_claim`, `chernobog.trace_claim_report`, `chernobog.trace_baseline`, `chernobog.trace_priority`, `chernobog.trace_mapping`, `chernobog.trace_overlay`, `chernobog.trace_import`, `chernobog.trace_cache`, `chernobog.trace_session`, `chernobog.trace_symbols` | [Recordings](../guides/recordings/README.md): library |
-| `chernobog.trace_boundary` | No code that proves something uses a recording. The headers of the reader can be used with those of IDA |
+| `chernobog.symbolic_code`, `chernobog.symbolic_helpers`, `chernobog.symbolic_rules`, `chernobog.symbolic_translation` | [Steps of functions](../specifications/symbolic/steps.md): numbers and text, helper functions, every micro operation, stored functions against recordings, also with mistakes |
+| `chernobog.trace_boundary` | No code that proves something uses a recording, and none that changes the program uses formulas. The headers of the reader can be used with those of IDA |
 | `chernobog.trace_cli` | `chernobog-trace` |
 | `chernobog.trace_timeline`, `chernobog.trace_cursor`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows`, `chernobog.trace_evidence_window` | Python part of the windows, without IDA |
 | `chernobog.trace_python` | [Python interface](../reference/python.md), without IDA |
@@ -88,6 +89,7 @@ executes it, and starts the probe.
 | `ida_rax_*`, `ida_*string*`, `ida_runtime_utf8_smoke.py`, `ida_numeric_cfstring_smoke.py` | Emulation and strings |
 | `ida_vm_*`, `ida_vmp_*`, `ida_warbird_probe.py` | VM regions |
 | `ida_trace_*` | Recordings. The windows need graphical IDA, for example below `xvfb-run` |
+| `ida_symbolic_code.py` | Steps of functions, [below](#steps-of-functions-against-recordings) |
 | `ida_idc_smoke.py` | All IDC functions |
 | `ida_decompile_probe.py`, `ida_interr_scan.py` | Decompile one function, or a whole program, and look for internal errors |
 
@@ -136,6 +138,54 @@ again and compares them with those in the repository.
 `tests/symbolic_corpus.py` builds and records
 [programs with functions of known meaning](../../tests/fixtures/symbolic/README.md), and
 lists the functions that they called.
+
+## Steps of functions against recordings
+
+`tests/symbolic_acceptance.py` translates every function of a program in IDA and executes
+the [steps](../specifications/symbolic/steps.md) of each recorded instruction with the
+recorded values. It fails when a function has no translation, when a result is another one
+than recorded, when the steps do not tell where a recorded instruction leads, or when the
+database or the pseudocode has changed:
+
+```sh
+env -i rax-user --record program.rxt --record-with vectors PROGRAM ARGUMENTS
+python3 tests/symbolic_acceptance.py --idat "$CHERNOBOG_IDAT" \
+    --plugin "$CHERNOBOG_PLUGIN" --check build/src/symbolic/chernobog_symbolic_check \
+    --output DIRECTORY PROGRAM program.rxt
+```
+
+A recording contains the environment of its program; `env -i` leaves it out.
+
+| Option | Effect |
+|---|---|
+| `--corpus` | Limits the functions to those in the `corpus.json` of `tests/symbolic_corpus.py` |
+| `--options '{"part_size": 300}'` | Reads every function in parts, as chernobog does it for [functions that Hex-Rays refuses](../specifications/symbolic/steps.md#functions-that-hex-rays-refuses) |
+| `--options '{"without_microcode": true}'` | Translates every function from its instructions alone |
+
+### Every kind of instruction
+
+`tests/symbolic_instructions.py` writes an assembler program with one function for each form
+of an x86-64 instruction, about 1,500 of them. It calls each one with numbers at the ends of
+their range and with both carries. The script `symbolic_acceptance.py` then compares its
+recording like any other:
+
+```sh
+python3 tests/symbolic_instructions.py > instructions.S
+gcc -nostdlib -static -no-pie -o instructions instructions.S
+env -i rax-user --record instructions.rxt --record-with vectors ./instructions
+```
+
+With an argument, the program also writes what each call has changed. This shows whether the
+recorder does the same as the processor of the computer:
+
+```sh
+./instructions x > processor.bin
+rax-user ./instructions x > rax.bin
+python3 tests/symbolic_instructions.py --compare processor.bin rax.bin
+```
+
+Flags that the processor leaves undefined differ, and so do `shldw` and `shrdw` by more than
+16 bits. The program needs AVX2, BMI2, ADX and SHA.
 
 ## Measurements and archives
 

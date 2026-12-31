@@ -437,8 +437,13 @@ ida_add_plugin(
     src/plugin/deobf_plugin.cpp
     src/plugin/component_registry.cpp
     src/plugin/idc_api.cpp
+    src/plugin/idc_symbolic_api.cpp
     src/plugin/idc_trace_api.cpp
     src/plugin/runtime_settings.cpp
+    src/symbolic/ida/instructions.cpp
+    src/symbolic/ida/reader.cpp
+    src/symbolic/ida/registers.cpp
+    src/symbolic/ida/x86_rules.cpp
     src/trace/ida/annotator.cpp
     src/trace/ida/conclusions.cpp
     src/trace/ida/conditions.cpp
@@ -602,8 +607,14 @@ add_subdirectory(src/trace)
 add_subdirectory(src/symbolic)
 
 target_link_libraries(
-    chernobog PRIVATE chernobog_mba_sdk libz3 chernobog::rax ${_chernobog_thread_libraries}
-                      chernobog_mba_smt_core chernobog::trace)
+    chernobog
+    PRIVATE chernobog_mba_sdk
+            libz3
+            chernobog::rax
+            ${_chernobog_thread_libraries}
+            chernobog_mba_smt_core
+            chernobog::trace
+            chernobog::symbolic)
 
 # IDA's Python companions provide the workspaces for evidence and for execution recordings.
 file(
@@ -1091,13 +1102,33 @@ if(BUILD_TESTING)
                                                       "${CHERNOBOG_EXECUTOR_PRELUDE}")
     endif()
     add_test(NAME chernobog.symbolic_executor COMMAND chernobog_symbolic_executor_tests)
-    if(APPLE)
-        set_tests_properties(chernobog.symbolic_executor
-                             PROPERTIES ENVIRONMENT "DYLD_LIBRARY_PATH=${IDA_LIB_DIR}")
-    elseif(UNIX)
-        set_tests_properties(chernobog.symbolic_executor
-                             PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${IDA_LIB_DIR}")
+
+    # The rules of src/symbolic/ida for micro instructions and x86 instructions. The test has its
+    # own small part of Hex-Rays, too.
+    add_executable(
+        chernobog_symbolic_rule_tests
+        tests/symbolic_rule_tests.cpp src/symbolic/ida/instructions.cpp
+        src/symbolic/ida/registers.cpp src/symbolic/ida/x86_rules.cpp)
+    target_include_directories(chernobog_symbolic_rule_tests
+                               PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(chernobog_symbolic_rule_tests PRIVATE chernobog::symbolic idasdk::plugin)
+    target_compile_features(chernobog_symbolic_rule_tests PRIVATE cxx_std_17)
+    if(MSVC)
+        target_compile_options(chernobog_symbolic_rule_tests
+                               PRIVATE /W4 "/FI${CHERNOBOG_EXECUTOR_PRELUDE}")
+    else()
+        target_compile_options(
+            chernobog_symbolic_rule_tests PRIVATE -Wall -Wextra -Wpedantic -include
+                                                  "${CHERNOBOG_EXECUTOR_PRELUDE}")
     endif()
+    add_test(NAME chernobog.symbolic_rules COMMAND chernobog_symbolic_rule_tests)
+    foreach(_test chernobog.symbolic_executor chernobog.symbolic_rules)
+        if(APPLE)
+            set_tests_properties(${_test} PROPERTIES ENVIRONMENT "DYLD_LIBRARY_PATH=${IDA_LIB_DIR}")
+        elseif(UNIX)
+            set_tests_properties(${_test} PROPERTIES ENVIRONMENT "LD_LIBRARY_PATH=${IDA_LIB_DIR}")
+        endif()
+    endforeach()
 
     add_executable(chernobog_mba_diagnostics_tests tests/mba_diagnostics_tests.cpp
                                                    src/deobf/analysis/mba_diagnostics.cpp)

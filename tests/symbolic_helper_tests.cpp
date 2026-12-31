@@ -296,6 +296,10 @@ void test_numbers()
             return result;
         };
     };
+    test_pure("__lzcnt16", {2}, 2, count('l'));
+    test_pure("__lzcnt", {4}, 4, count('l'));
+    test_pure("__lzcnt32", {4}, 4, count('l'));
+    test_pure("__lzcnt64", {8}, 8, count('l'));
     test_pure("__popcnt16", {2}, 2, count('p'));
     test_pure("__popcnt", {4}, 4, count('p'));
     test_pure("__popcnt64", {8}, 8, count('p'));

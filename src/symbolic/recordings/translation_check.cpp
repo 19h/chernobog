@@ -497,11 +497,17 @@ class Comparison
             break;
         }
         for (const auto &[address, byte] : world.stored)
-            if (!world.writes.count(address))
-            {
-                add("memory", "nothing", "write at " + to_text(address));
-                break;
-            }
+        {
+            if (world.writes.count(address))
+                continue;
+            // CMPXCHG writes the old value when it does not exchange. A recording can leave that
+            // out, because memory does not change.
+            if (const auto before = world.reads.find(address);
+                byte && before != world.reads.end() && before->second == byte)
+                continue;
+            add("memory", "nothing", "write at " + to_text(address));
+            break;
+        }
     }
 
     template <typename Add>

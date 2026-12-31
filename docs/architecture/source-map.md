@@ -14,6 +14,7 @@ Where to find the code of a feature, and which parts may use IDA.
 | `src/hybrid/` | Program snapshot, rax runs, evidence, sessions | `session`, `program_model`, `static_analysis` and others. The runs themselves do not |
 | `src/vm/` | VM regions, summaries, captures, transitions; WARBIRD in `src/vm/warbird/` | Only the units with `ida` in their name, and some glue |
 | `src/trace/` | Recordings: format, queries, reports, command line | Only `src/trace/ida/` |
+| `src/symbolic/` | [Steps of functions](../specifications/symbolic/steps.md), and their comparison with recordings | Only `src/symbolic/ida/` |
 | `src/common/` | Header-only parts: abstract x86, AArch64 encodings, finite domains, memory access | Partly |
 | `python/` | Windows and [scripts](../reference/scripts.md) | IDAPython |
 | `tests/` | Test programs, IDA probes, fixtures | [Testing](../development/testing.md) |
@@ -27,7 +28,7 @@ Where to find the code of a feature, and which parts may use IDA.
 | Passes at later maturities | `chernobog_optblock_t::func` in `src/deobf/deobf_main.cpp` |
 | Detection flags | `detect_obfuscations` in `src/deobf/deobf_main.cpp` |
 | Menu actions | The action table in `src/deobf/deobf_main.cpp`, `src/hybrid/session.cpp`, `python/chernobog_trace/actions.py` |
-| IDC functions | `idc_entries` in `src/plugin/idc_api.cpp`, `trace_entries` in `src/plugin/idc_trace_api.cpp` |
+| IDC functions | `idc_entries` in `src/plugin/idc_api.cpp`, `trace_entries` in `src/plugin/idc_trace_api.cpp`, `symbolic_entries` in `src/plugin/idc_symbolic_api.cpp` |
 | Options and aliases | `src/plugin/idc_api.cpp`, `src/ida_analysis/analysis_config.cpp`, `src/hybrid/hybrid_config.cpp` |
 | Evidence that is published | `src/hybrid/evidence.hpp` |
 
@@ -48,6 +49,8 @@ Where to find the code of a feature, and which parts may use IDA.
 - Units that do not use the SDK have tests that run without IDA. Keep a decision in such a
   unit, and the reading of microcode in another one.
 - The worker thread of rax gets a copy of everything it needs. It never calls IDA.
+- Nothing that changes the program uses `src/symbolic/`. In it, only `recordings/` uses
+  `src/trace/`.
 - A handler checks its conditions again directly before it changes something.
 - Everything that belongs to a database is stored by its context number, because several
   databases can be open.

@@ -30,4 +30,8 @@ struct idc_entry_t
 // Execution recordings.
 extern const idc_entry_t trace_entries[];
 extern const size_t trace_entry_count;
+
+// What functions do for every input.
+extern const idc_entry_t symbolic_entries[];
+extern const size_t symbolic_entry_count;
 } // namespace chernobog::idc

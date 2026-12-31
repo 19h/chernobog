@@ -6,6 +6,9 @@ looks at first. It must not be a reason for a change of the program. So the code
 something does not include anything of src/trace, also not through other files, and the handlers
 that change the microcode can only write down conclusions and ask for an order.
 
+Formulas of functions (src/symbolic) are for reading, too. Nothing that changes the program uses
+them. They come from the code, and only src/symbolic/recordings compares them with recordings.
+
 The headers of the reader of recordings can be used together with those of IDA on every system.
 """
 
@@ -16,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ROOT / "src"
 TRACE = SOURCES / "trace"
+SYMBOLIC = SOURCES / "symbolic"
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 # Everything here decides, or collects what decisions are based on.
 PROVERS = ("common", "deobf/analysis", "hybrid", "ida_analysis", "vm")
@@ -44,13 +48,13 @@ def includes(path):
     return [found for name in INCLUDE.findall(text) if (found := find_file(path, name))]
 
 
-def find_way(path):
-    """The files through which one includes something of src/trace, or nothing."""
+def find_way(path, directory):
+    """The files through which one includes something of a directory, or nothing."""
     ways, seen = [[path]], {path}
     while ways:
         way = ways.pop()
         for found in includes(way[-1]):
-            if TRACE in found.parents:
+            if directory in found.parents:
                 return way + [found]
             if found not in seen:
                 seen.add(found)
@@ -73,12 +77,32 @@ def main():
             failures.append("%s is not checked" % name)
     if not any(SOURCES / "hybrid" in path.parents for path in provers):
         failures.append("the emulation is not checked")
+
+    def describe(way):
+        return " > ".join(str(part.relative_to(SOURCES)) for part in way)
+
     for path in provers:
-        if way := find_way(path):
-            names = " > ".join(str(part.relative_to(SOURCES)) for part in way)
-            failures.append("a proof can depend on recordings: " + names)
+        if way := find_way(path, TRACE):
+            failures.append("a proof can depend on recordings: " + describe(way))
 
     handlers = code_files(SOURCES / "deobf")
+    for path in sorted(set(provers) | set(handlers)):
+        if way := find_way(path, SYMBOLIC):
+            failures.append("a change can depend on formulas: " + describe(way))
+    formulas = code_files(SYMBOLIC)
+    if not any(SYMBOLIC / "ida" in path.parents for path in formulas):
+        failures.append("the formulas are not checked")
+    for path in formulas:
+        if SYMBOLIC / "recordings" in path.parents:
+            continue
+        if way := find_way(path, TRACE):
+            failures.append("a formula can depend on recordings: " + describe(way))
+    for path in code_files(TRACE):
+        if way := find_way(path, SYMBOLIC):
+            failures.append("the reader of recordings depends on formulas: " + describe(way))
+        if re.search(r"#\s*include\s*[<\"]z3", path.read_text(encoding="utf-8")):
+            failures.append("%s uses Z3" % path.relative_to(SOURCES))
+
     for path in handlers:
         name = path.relative_to(SOURCES).as_posix()
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -100,7 +124,10 @@ def main():
     for failure in failures:
         print("FAIL: " + failure, file=sys.stderr)
     if not failures:
-        print("%d files that prove something use no recordings" % len(provers))
+        print(
+            "%d files that prove something use no recordings, and %d files with formulas are apart"
+            % (len(provers), len(formulas))
+        )
     return 1 if failures else 0
 
 

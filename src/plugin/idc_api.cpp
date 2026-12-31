@@ -2316,6 +2316,8 @@ template <typename Visit> void for_each_entry(Visit visit)
         visit(entry);
     for (size_t at = 0; at < trace_entry_count; ++at)
         visit(trace_entries[at]);
+    for (size_t at = 0; at < symbolic_entry_count; ++at)
+        visit(symbolic_entries[at]);
 }
 
 error_t idaapi idc_help(idc_value_t *, idc_value_t *r)
@@ -2441,7 +2443,7 @@ bool install(Host *host)
     register_functions();
     // A partial table would leave scripts calling undefined functions, so
     // report failure and keep whatever did register for diagnosis.
-    if (registered_functions != qnumber(idc_entries) + trace_entry_count)
+    if (registered_functions != qnumber(idc_entries) + trace_entry_count + symbolic_entry_count)
         return false;
     const auto previous = hosts().find(host->database_context());
     if (previous == hosts().end() || previous->second != host)

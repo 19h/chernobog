@@ -77,6 +77,9 @@ class Helper
         if (name == "__popcnt" || name == "__popcnt16" || name == "__popcnt64" ||
             name == "__builtin_popcount" || name == "__builtin_popcountll")
             return b_.calculate(Op::ones, value(0));
+        for (const char *known : {"__lzcnt", "__lzcnt16", "__lzcnt32", "__lzcnt64"})
+            if (name == known)
+                return b_.calculate(Op::leading_zeros, value(0));
         for (const auto &[part, op] :
              {std::pair("tzcnt_u", Op::trailing_zeros), std::pair("lzcnt_u", Op::leading_zeros)})
             for (const char *start : {"_", "__"})

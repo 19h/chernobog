@@ -1,0 +1,150 @@
+[← Specifications](../README.md) · [IDC function](../../reference/idc/symbolic.md) · [Records](../../records/symbolic/README.md)
+
+# Steps of a function
+
+What every machine instruction of a function does, as steps with one exact meaning each.
+The steps are the base for formulas of whole functions. They can be stored as text, executed
+with numbers, and compared with recordings, all without IDA.
+
+The translation only reads. The database, the microcode and the pseudocode stay as they
+are.
+
+## Form
+
+This is `lea eax, [rdi+rsi]` in the function `add` of `tests/fixtures/trace/pair.c`:
+
+```text
+at 2011d0 3
+%0 read 64 64
+%1 write %0 160
+%2 read 64 56
+%3 add 64 %2 %0
+%4 write %3 160
+%5 extract 32 %3 0
+%6 write %5 8
+%7 zero-extend 64 %5
+%8 write %7 8
+```
+
+`at` has the address and the size of the instruction. The other lines are its steps. The
+first number of a step that has a result is the number of its bits. `%0` is the result of
+step 0. A register is a place in one file of bytes: here RSI is at byte 64, RDI at 56, and
+RAX at 8. The head of the text lists them.
+
+| Steps | Meaning |
+|---|---|
+| `number`, `address` | A number, and an address of the database. The program can be somewhere else while it runs |
+| `read`, `write` | Of a register |
+| `load`, `store` | Of memory, with the lowest byte first |
+| `add`, `and`, `shift-left`, `equal`, `choose` and other calculations | Numbers of 1 to 512 bits. A shift is not cut off: a distance of all bits or more leaves nothing but the sign |
+| `undefined` | Any number, because the processor does not say which |
+| `named` | A calculation of which only the name is known. Equal operands give the same result |
+| `outside` | The same, but each execution can give another result, such as that of `cpuid` |
+| `call` | A function, the system, or an instruction with an effect that has no model. It names the target, the arguments, the results, and the registers and memory that can change |
+
+A block ends with `go`, `branch`, `table`, `computed` or `stop`. `computed` is a jump to a
+calculated address, and the return of a function. Its targets are those that IDA knows.
+
+## Translation
+
+The source is Hex-Rays microcode at `MMAT_GENERATED`, which has the most detail. The passes of
+chernobog do not run for it.
+
+- Each of the 73 micro operations and each kind of operand has a rule. Floating point, and
+  helper functions without a model, become `named` or `call`.
+- Helper functions such as `__ROL4__`, `_mm_add_epi8` or `_InterlockedExchangeAdd` get
+  their exact meaning when there is a model.
+- Hex-Rays leaves out instructions that people do not want to see: those that make and
+  remove the frame, restore registers before a jump, save registers for variable arguments,
+  check the stack protector, or load a table for a jump. On x86, chernobog translates them
+  from the instruction itself. An instruction without a rule becomes a `call` that names it.
+- Hex-Rays can have an XMM register and the YMM register around it at two places. They are one
+  place here.
+- 32-bit writes clear the upper half of a register in 64-bit code. VEX instructions clear the
+  rest of a vector register. The microcode does not always say so.
+- A shift by CL uses 5 or 6 bits of it, and changes no flag when they are zero.
+- Instructions for strings, such as `movs`, go up or down as the direction flag says. The
+  microcode has one of the two.
+- What a call uses and changes comes from the type of the function in the database. Without a
+  type, it can use every register for arguments, and its result is unknown.
+
+A number of an instruction becomes an `address` when the instruction refers to memory
+relative to itself, when the loader can change it, or when the program has a fixed address
+and the number is mapped.
+
+### Where the microcode is not exact
+
+For some x86 instructions, the first microcode does not have the exact result of the
+processor. Chernobog translates these from the instruction itself. This is what the microcode
+of IDA 9.3 shows for them at `MMAT_GENERATED`:
+
+| Instructions | In the microcode |
+|---|---|
+| `adc`, `sbb` | The second operand and the old carry are added first. The carry of that sum is lost, for example for `sbb rdx, -1` |
+| `lock and`, `lock xadd` and others with `lock` | No flags, or those of another value |
+| `cmovcc`, `bts`, `btr`, `btc`, `bsf`, `bsr` with 32 bits | It does not tell what becomes of the upper half when nothing is moved or found, or not at all |
+| `cdq` | EAX is written, too, which would clear the upper half of RAX |
+| `bt`, `bts`, `btr`, `btc` with memory and a register | A load from the address alone, although the bit can be somewhere else |
+| `sar` by CL with 8 and 16 bits | The carry of a shift without sign, when the distance is larger than the operand |
+| `shld` and `shrd` by CL, `sarx`, `shlx`, `shrx` | The distance is not cut to 5 or 6 bits |
+| `mulx` | RCX changes before it is read |
+| `andn` | A parity, which the processor leaves undefined |
+| `ptest`, `pcmpistri` and the three like it | Not all of the flags |
+| `scas` | The flags of the comparison the other way round |
+| `pop` to memory, and `popf`, after a `push` | One move that leaves out the stack pointer |
+| A jump to the next instruction | No jump |
+| `cmpxchg`, `rcl`, `rcr`, `adcx`, `adox`, `pdep`, `pext`, `xlat`, `blsi`, `blsr`, `blsmsk`, `bzhi` | An operation that only says that something changes |
+
+The result of `crc32`, `pdep` and `pext` is `named`. So are the results and flags of
+`pcmpistri` and the others for strings in vectors.
+
+### Functions that Hex-Rays refuses
+
+Hex-Rays does not generate microcode for a function with more than `MAX_FUNCSIZE` of code,
+which is 64 KB unless the user changes it, or with a frame that is too large. Chernobog then
+does this:
+
+1. It reads the function in parts of at most 48 KB. A part begins where the database has a
+   name already, because Hex-Rays gives one to the place where it starts.
+2. A part that is refused becomes two smaller ones, down to one or a few blocks.
+3. The rest is translated from the instructions alone. That works on x86, for moves,
+   additions, comparisons, jumps, calls and the others with a rule. An instruction without
+   one becomes a `call` that names it, and the registers that it changes are unknown
+   afterwards.
+
+Other reasons, for example a processor without a decompiler, are an error.
+
+## Proof and assumptions
+
+**Tested:** every operation, kind of operand and x86 rule against plain calculations with
+random numbers. The steps of real programs against
+[recordings](../../guides/recordings/README.md), one executed instruction after the other:
+the registers and memory that the steps calculate must be the recorded ones. The recorder
+decodes the instructions with other code than Hex-Rays. A
+[generated program](../../development/testing.md#every-kind-of-instruction) executes about
+1,500 forms of instructions that real programs seldom use, and its recording was compared with
+the processor. [The numbers](../../records/symbolic/TRANSLATION.md) are a record.
+
+**Assumed:** x86 segments other than FS and GS begin at address zero. The code does not
+change while it runs.
+
+## Limits
+
+- x86-64, i386, AArch64, ARM and RV64, with the lowest byte first. Only x86-64 has been
+  compared with recordings.
+- Mask registers, and the control words of x87 and SSE, have no place in the steps. An
+  instruction that uses one gets a `named` result.
+- MMX and x87 registers are apart, as in Hex-Rays, although they share their bytes in the
+  processor.
+- When IDA ends a function too early, the steps end there with a jump.
+
+## Source and tests
+
+| | |
+|---|---|
+| Steps, their text and their execution | `src/symbolic/code/` |
+| Translation | `src/symbolic/ida/` |
+| Comparison with recordings | `src/symbolic/recordings/translation_check.cpp` |
+| Tests | `chernobog.symbolic_code`, `chernobog.symbolic_helpers`, `chernobog.symbolic_rules`, `chernobog.symbolic_translation` |
+| Probe | `tests/ida_symbolic_code.py`, then `chernobog_symbolic_check` ([how](../../development/testing.md#steps-of-functions-against-recordings)) |
+| Records | [Formulas of functions](../../records/symbolic/README.md) |
