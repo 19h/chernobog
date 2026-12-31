@@ -365,35 +365,53 @@ void test_rules(bool is_verbose, size_t rounds, size_t most)
 {
     constexpr uint32_t widths[] = {8, 16, 32, 64};
     constexpr size_t parts = 4;
+    const std::set<std::string> rules = list_all_rules();
+    // A parity has always 8 bits, once it is cut.
+    const auto can_exist = [](const std::string &rule, uint32_t bits)
+    {
+        return (rule != "parity: parity of a byte" || bits != 8) &&
+               (rule != "parity: choice of numbers" || bits == 8);
+    };
     Counts counts;
     std::mutex mutex;
-    std::vector<std::thread> threads;
-    for (uint32_t bits : widths)
-        for (size_t part = 0; part < parts; ++part)
-            threads.emplace_back(
-                [&, bits, part]
-                {
-                    Counts own;
-                    for (size_t round = 0; round < rounds; ++round)
-                        RuleTest(bits, mix(bits * 1000 + part * 100 + round)).run(150, own, most);
-                    const std::lock_guard<std::mutex> lock(mutex);
-                    for (const auto &[key, count] : own)
-                    {
-                        Count &all = counts[key];
-                        all.proved += count.proved;
-                        all.unknown += count.unknown;
-                        all.tried += count.tried;
-                    }
-                });
-    for (std::thread &thread : threads)
-        thread.join();
-    size_t proved = 0, unknown = 0;
-    for (const std::string &rule : list_all_rules())
+    // The terms depend on the order in which a compiler evaluates arguments. Rules that they did
+    // not reach get more of them.
+    constexpr size_t most_batches = 20;
+    for (size_t batch = 0; batch < most_batches; ++batch)
+    {
+        std::vector<std::thread> threads;
         for (uint32_t bits : widths)
         {
-            // A parity has always 8 bits, once it is cut.
-            if ((rule == "parity: parity of a byte" && bits == 8) ||
-                (rule == "parity: choice of numbers" && bits != 8))
+            const auto is_missing = [&](const std::string &rule)
+            { return can_exist(rule, bits) && counts[{rule, bits}].proved == 0; };
+            if (std::none_of(rules.begin(), rules.end(), is_missing))
+                continue;
+            for (size_t part = 0; part < parts; ++part)
+                threads.emplace_back(
+                    [&, bits, part]
+                    {
+                        Counts own;
+                        for (size_t round = batch * rounds; round < (batch + 1) * rounds; ++round)
+                            RuleTest(bits, mix(bits * 100000 + part * 10000 + round))
+                                .run(150, own, most);
+                        const std::lock_guard<std::mutex> lock(mutex);
+                        for (const auto &[key, count] : own)
+                        {
+                            Count &all = counts[key];
+                            all.proved += count.proved;
+                            all.unknown += count.unknown;
+                            all.tried += count.tried;
+                        }
+                    });
+        }
+        for (std::thread &thread : threads)
+            thread.join();
+    }
+    size_t proved = 0, unknown = 0;
+    for (const std::string &rule : rules)
+        for (uint32_t bits : widths)
+        {
+            if (!can_exist(rule, bits))
                 continue;
             const Count count = counts[{rule, bits}];
             proved += count.proved;
@@ -749,7 +767,7 @@ void test_ranges()
     is(p, 0, ~uint64_t(0));
     // Everything about ranges, with few enough bits to try all numbers.
     constexpr uint32_t bits = 4;
-    const auto make = [](uint32_t number)
+    const auto make = [&](uint32_t number)
     { return number >> 4 == 15 ? Range::all(bits) : Range{bits, number & 15, number >> 4}; };
     for (uint32_t one = 0; one < 256; ++one)
     {
