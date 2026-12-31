@@ -638,7 +638,8 @@ int run_compare(const Arguments &arguments)
     }
     if (arguments.show.empty())
     {
-        print(render(describe_comparison(comparison, &progress), arguments.format));
+        // Without a database, nobody knows the arguments of a function.
+        print(render(describe_comparison(comparison, {}, &progress), arguments.format));
         return success;
     }
     const ComparisonRows rows = describe_differences(comparison, arguments);

@@ -400,7 +400,8 @@ std::map<Key, Expected> collect(const Recorded &recorded, const Part &part, uint
             ++outside;
             continue;
         }
-        const uint64_t number = seen.what == Seen::What::result ? 4 : seen.number;
+        const uint64_t number =
+            seen.what == Seen::What::result ? ComparedArgument::result : seen.number;
         Expected &expected = result[{is_memory, *seen.address, number}];
         expected.reads += seen.what == Seen::What::read;
         expected.writes += seen.what == Seen::What::write;
@@ -629,7 +630,8 @@ void test_random(uint64_t seed)
     };
 
     size_t count = 0;
-    for (const ComparedArgument &argument : comparison.arguments())
+    const auto arguments = comparison.arguments({});
+    for (const ComparedArgument &argument : *arguments)
     {
         const Key key{false, argument.function, argument.number};
         const std::string place = title + "argument " + std::to_string(argument.number) + " of " +
@@ -701,16 +703,18 @@ void test_stack_arguments()
         file.run(base + 6, 32, {0x90});
         return file.finish();
     };
-    const auto compare = [&](uint32_t chunk_instructions)
+    const auto compare = [&](uint32_t chunk_instructions, const Prototypes &prototypes = {})
     {
         const auto first = record(5, chunk_instructions), second = record(6, chunk_instructions);
         const Comparison comparison({{first.get(), nullptr}, {second.get(), nullptr}},
                                     {{{ComparedPart{0, {}}}, {ComparedPart{1, {}}}}}, false);
         std::string result;
-        for (const ComparedArgument &argument : comparison.arguments())
+        const auto arguments = comparison.arguments(prototypes);
+        for (const ComparedArgument &argument : *arguments)
         {
-            result += std::to_string(argument.number) + ' ' +
-                      (argument.place ? argument.place : "stack") + ' ' +
+            const bool is_result = argument.number == ComparedArgument::result;
+            result += (is_result ? "result" : std::to_string(argument.number)) + ' ' +
+                      (argument.place.empty() ? "stack" : argument.place) + ' ' +
                       name_of(find_change(argument.values));
             for (const ComparedValues::Side &side : argument.values.sides)
                 result += side.last ? (side.last->kind == CommonValue::Kind::place ? " +" : " ") +
@@ -720,11 +724,36 @@ void test_stack_arguments()
         }
         return result;
     };
-    check(compare(1000) == "0 stack same +8208 +8208\n1 stack other 5 6\n4 eax other 5 6\n",
+    check(compare(1000) == "0 stack same +8208 +8208\n1 stack other 5 6\nresult eax other 5 6\n",
           "wrong arguments on the stack: " + compare(1000));
     // A chunk with only the last instruction before the call has only the first argument.
-    check(compare(3) == "0 stack same +8208 +8208\n4 eax other 5 6\n",
+    check(compare(3) == "0 stack same +8208 +8208\nresult eax other 5 6\n",
           "wrong arguments that were written in another chunk: " + compare(3));
+
+    // What a prototype tells counts more: one byte at the fourth place, a register that has
+    // the second value only after the call, and two words that are no number. It gives nothing
+    // back.
+    const auto parameter =
+        [](const char *place, const std::optional<uint64_t> &stack, uint32_t size)
+    {
+        Parameter result;
+        result.place = place;
+        result.stack = stack;
+        result.size = size;
+        return result;
+    };
+    Prototypes prototypes;
+    Prototype &function = prototypes[{0, 0x400}];
+    function.arguments = {parameter("", 12, 1), parameter("sp", std::nullopt, 2),
+                          parameter("", 4, 16), parameter("", std::nullopt, 4),
+                          parameter("", 4, 2)};
+    check(compare(1000, prototypes) ==
+              "0 stack same 85 85\n1 sp same 53244 53244\n4 stack other 5 6\n",
+          "wrong arguments of a prototype: " + compare(1000, prototypes));
+    function.result = parameter("al", std::nullopt, 1);
+    function.arguments.clear();
+    check(compare(1000, prototypes) == "result al other 5 6\n",
+          "wrong result of a prototype: " + compare(1000, prototypes));
 }
 
 // ---- Texts ----

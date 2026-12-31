@@ -20,6 +20,7 @@ CALLS_ACTION = "chernobog:calls"
 STRINGS_ACTION = "chernobog:strings"
 CODE_ACTION = "chernobog:code"
 COVERAGE_ACTION = "chernobog:coverage"
+COMPARE_ACTION = "chernobog:compare"
 COLORS_ACTION = "chernobog:coverage_colors"
 # Windows, and what is done for all of them, with their titles and hints.
 WINDOWS = (
@@ -78,6 +79,12 @@ WINDOWS = (
         "Which code ran, and colors for it in the windows of IDA",
     ),
     (
+        COMPARE_ACTION,
+        "open_comparison",
+        "Compare Recordings",
+        "What differs between two recordings, or two groups of them",
+    ),
+    (
         COLORS_ACTION,
         "switch_colors",
         "Show or hide coverage colors",
@@ -92,6 +99,7 @@ MEMORY_HERE_ACTION = "chernobog:memory_here"
 CALLERS_HERE_ACTION = "chernobog:callers_here"
 STRINGS_HERE_ACTION = "chernobog:strings_here"
 CODE_HERE_ACTION = "chernobog:code_here"
+COMPARE_HERE_ACTION = "chernobog:compare_here"
 FIRST_ACTION = "chernobog:first_here"
 LAST_ACTION = "chernobog:last_here"
 BOOKMARK_ACTION = "chernobog:bookmark"
@@ -145,6 +153,12 @@ HERE = (
         "show_code",
         "Show recorded code versions",
         "Which instructions ran at this address, and what wrote them",
+    ),
+    (
+        COMPARE_HERE_ACTION,
+        "show_differences",
+        "Compare recordings",
+        "What differs between two recordings in this function",
     ),
     (FIRST_ACTION, "go_to_first", "Go to the first execution", "The first event at this address"),
     (LAST_ACTION, "go_to_last", "Go to the last execution", "The last event at this address"),
@@ -231,6 +245,7 @@ class TraceModule(ida_idaapi.plugmod_t):
         self.code = None
         self.graph = None
         self.coverage = None
+        self.comparison = None
         self.notes = None
         self.actions = []
         self.note_actions = []
@@ -268,10 +283,7 @@ class TraceModule(ida_idaapi.plugmod_t):
         from chernobog_trace import manager
 
         if self.manager is None or self.manager.is_closed:
-            show_timeline = weakref.WeakMethod(self.open_timeline)
-            self.manager = manager.TraceManager(
-                self.find_hub(), lambda number: show_timeline()(number)
-            )
+            self.manager = manager.TraceManager(self.find_hub(), weakref.proxy(self))
         self.manager.Show(manager.TITLE, options=ida_kernwin.PluginForm.WOPN_PERSIST)
         return self.manager
 
@@ -307,6 +319,41 @@ class TraceModule(ida_idaapi.plugmod_t):
     def show_place(self, number, name, options):
         """Shows only the executions of a place in a recording."""
         self.open_timeline().show(number, place=(name, options))
+
+    def show_event(self, number, event):
+        """Shows an event of any recording in all windows, the timeline among them."""
+        is_open = self.timeline is not None and not self.timeline.is_closed
+        window = self.open_timeline()
+        if is_open:
+            self.hub.choose_event(number, event)
+        else:
+            window.show(number, event)
+
+    def open_comparison(self):
+        from chernobog_trace import comparison_view, coverage_view
+
+        if self.comparison is None or self.comparison.is_closed:
+            self.comparison = comparison_view.CompareWindow(self.find_hub(), weakref.proxy(self))
+        self.comparison.open_near_code(comparison_view.TITLE, [coverage_view.TITLE])
+        return self.comparison
+
+    def compare(self, number):
+        """Compares the active recording with another one."""
+        window = self.open_comparison()
+        active = self.hub.active()
+        if number not in (None, active):
+            window.choose((active, number))
+
+    def compare_call(self, side, number, invocation):
+        """Makes an invocation of a recording side "a" or "b" of the comparison."""
+        self.open_comparison().choose_call(side, number, invocation)
+
+    def show_differences(self, address):
+        """Shows what differs in the function with this address."""
+        from chernobog_trace.places import function_start, name_text
+
+        start = function_start(address)
+        self.open_comparison().show_place(name_text(start) or "%#x" % start)
 
     def open_state(self, window):
         """Shows a window about the current event beside the code."""
@@ -455,8 +502,9 @@ class TraceModule(ida_idaapi.plugmod_t):
 
     def __del__(self):
         self.menus.unhook()
-        windows = (self.coverage, self.timeline, self.registers, self.memory, self.values)
-        for window in (*windows, self.calls, self.strings, self.code, self.manager):
+        windows = (self.coverage, self.comparison, self.timeline, self.registers, self.memory)
+        others = (self.values, self.calls, self.strings, self.code, self.manager)
+        for window in (*windows, *others):
             if window is not None and not window.is_closed:
                 window.Close(ida_kernwin.PluginForm.WCLS_SAVE)
         if self.graph is not None:

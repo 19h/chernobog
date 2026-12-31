@@ -41,6 +41,8 @@ CommonImages::CommonImages(const std::vector<ComparedRecording> &recordings, boo
         if (!program_)
         {
             program_ = 0;
+            // All mappings of a session are for the same database.
+            database_base_ = mapping->database().base;
             images_.emplace_back().is_program = true;
             modules_.emplace_back();
         }

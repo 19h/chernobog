@@ -21,15 +21,23 @@ def database_address(event, member="database_address"):
 # ---- Texts ----
 
 
-def location_text(address):
-    """The name of a place in the database, such as "main+0x10"."""
+def name_text(address):
+    """A place in the database by the name of its function or data, or an empty text."""
     function = ida_funcs.get_func(address)
-    start = function.start_ea if function else address
+    start = function.start_ea if function else ida_bytes.get_item_head(address)
     name = ida_name.get_short_name(start)
-    if name:
-        return name if start == address else "%s+%#x" % (name, address - start)
-    segment = ida_segment.getseg(address)
-    return ida_segment.get_segm_name(segment) if segment else ""
+    if not name:
+        return ""
+    return name if start == address else "%s+%#x" % (name, address - start)
+
+
+def location_text(address):
+    """A place in the database, such as "main+0x10" or ".bss:0x4010"."""
+    name = name_text(address)
+    segment = None if name else ida_segment.getseg(address)
+    if not segment:
+        return name
+    return "%s:%#x" % (ida_segment.get_segm_name(segment), address)
 
 
 def bytes_text(data):
@@ -91,6 +99,12 @@ def read_addresses(text):
     is_known = ida_bytes.is_mapped(addresses[0])
     name = "address" if is_known else "recorded_address"
     return {name: ":".join("%#x" % address for address in addresses)}
+
+
+def function_start(address):
+    """The start of the function that contains an address, or the address itself."""
+    function = ida_funcs.get_func(address)
+    return function.start_ea if function else address
 
 
 def function_range(address):

@@ -23,7 +23,8 @@ line below the tables says [why](#how-far-to-trust-it).
 
 *Use only this* limits all windows, and all questions about this recording, to the events of
 the selected invocation. The colors of the coverage, the notes in the pseudocode and the
-lists of values then belong to this one call. *Use everything* removes the limit.
+lists of values then belong to this one call. *Use everything* removes the limit. *Compare
+it as A* and *B* [compare](compare.md) two invocations, also of different recordings.
 
 ## Questions
 

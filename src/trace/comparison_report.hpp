@@ -3,7 +3,8 @@
 #include "report.hpp"
 
 // Differences as results of queries, see report.hpp. Members that begin with "a_" or "b_"
-// belong to one of the sides.
+// belong to one of the sides. When the recordings have mappings, "database_address" and
+// "database_target" tell where the database has a place.
 namespace chernobog::trace
 {
 // Which rows are wanted.
@@ -24,6 +25,8 @@ struct ComparisonOrder
     size_t limit = 0;
     // How many values a row lists. There are never more than twice `ValueSet::most`.
     size_t values = 2 * ValueSet::most;
+    // Of functions, for their arguments.
+    Prototypes prototypes;
 };
 constexpr size_t default_differences = 100;
 
@@ -67,7 +70,8 @@ ComparisonRows describe_path(const Comparison &comparison, const ComparisonOrder
                              Progress *progress = nullptr);
 // How many rows of each kind there are, and the first divergence. A part for which the
 // recordings lack something has only "unavailable" with the reason.
-Value describe_comparison(const Comparison &comparison, Progress *progress = nullptr);
+Value describe_comparison(const Comparison &comparison, const Prototypes &prototypes,
+                          Progress *progress = nullptr);
 // Adds "a" and "b" with the parts and the instructions of each side, and whether it has
 // everything that ran.
 void set_sides(Value &result, const Comparison &comparison, Progress *progress = nullptr);

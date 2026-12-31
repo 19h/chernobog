@@ -114,6 +114,30 @@ See [timeline](../../guides/recordings/timeline.md),
 `address` and `program` do not fit together with `recorded_address`, `module` and
 `space`. Different filters must all apply.
 
+## Compare recordings
+
+`chernobog_trace_compare(recording, options)` compares side A, which is `recording`, with
+side B. The [guide](../../guides/recordings/compare.md) explains the tables.
+
+| Option | Meaning |
+|---|---|
+| `against` | Side B: a number, a name or a tag, or a list of them. A tag stands for all recordings that have it. Always needed |
+| `with` | More recordings for side A |
+| `show` | `summary` if it is missing, or `images`, `code`, `branches`, `calls`, `functions`, `values`, `memory`, `strings`, `consensus`, `path` |
+| `all`, `ranked`, `ranges` | Also what does not differ; the greatest differences first; neighbours in one row, for `code` |
+| `address` | Only at these addresses of the database |
+| `image` with `offset` | Only in this image, and at these offsets of it |
+| `a_events`, `a_window`, `a_lane`, `a_context` | Only this part of side A. The same with `b_` |
+| `a_call`, `b_call` | Only this invocation, with what it called |
+| `by_name` | Images with equal file names are the same |
+| `everything` | Ignore the limits of `chernobog_trace_select` |
+| `from`, `limit` | As for other rows |
+
+The answer has `a_recordings` and `b_recordings`, and the size of both sides in `a` and
+`b`. `count` is the number of all rows. `database_address` tells where the database has
+the code of a row. With the types of the database, `values` has the real arguments of a
+function, with `parameter` and `type`, and a readable `text` for each value.
+
 ## Pseudocode and windows
 
 | Function | Options |

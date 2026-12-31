@@ -15,10 +15,26 @@ Value describe_share(uint64_t part, uint64_t whole, uint64_t factor)
     return Value::thousandths(share.quotient + (share.remainder >= whole - whole / 2));
 }
 
+std::vector<std::string> RowWriter::add_database(std::vector<std::string> names) const
+{
+    if (!has_database())
+        return names;
+    std::vector<std::string> all;
+    for (std::string &name : names)
+    {
+        const bool is_place = name == "offset", is_target = name == "target_offset";
+        all.push_back(std::move(name));
+        if (is_place || is_target)
+            all.push_back(is_place ? "database_address" : "database_target");
+    }
+    return all;
+}
+
 std::vector<std::string> RowWriter::columns(std::vector<std::string> before,
                                             const std::string &what,
                                             const std::vector<std::string> &more) const
 {
+    before = add_database(std::move(before));
     before.insert(before.end(), {"change", "certain"});
     for (size_t side = 0; side < 2; ++side)
     {
@@ -35,12 +51,23 @@ std::vector<std::string> RowWriter::columns(std::vector<std::string> before,
     return before;
 }
 
-void RowWriter::set_place(Value &row, const std::string &prefix, const CommonAddress &address) const
+Value RowWriter::describe_database(const CommonAddress &address) const
 {
-    const bool is_inside = address.image != CommonPlace::outside;
-    row.set(prefix + "image", is_inside ? Value::number(address.image) : Value());
-    row.set(prefix + "name", is_inside ? describe_name(address.image) : Value());
-    row.set(prefix + "offset", Value::address(address.address));
+    const std::optional<uint64_t> place =
+        comparison_.places().images().database_address(address.image, address.address);
+    return place ? Value::address(*place) : Value();
+}
+
+void RowWriter::set_place(Value &row, const std::string &prefix,
+                          const std::optional<CommonAddress> &address) const
+{
+    const bool is_inside = address && address->image != CommonPlace::outside;
+    row.set(prefix + "image", is_inside ? Value::number(address->image) : Value());
+    row.set(prefix + "name", is_inside ? describe_name(address->image) : Value());
+    row.set(prefix + "offset", address ? Value::address(address->address) : Value());
+    if (has_database())
+        row.set(prefix.empty() ? "database_address" : "database_target",
+                address ? describe_database(*address) : Value());
 }
 
 Value RowWriter::describe_name(uint32_t image) const
@@ -140,7 +167,8 @@ class PathWriter
 {
   public:
     PathWriter(const Comparison &comparison, Progress *progress)
-        : comparison_(comparison), alignment_(comparison.alignment(progress))
+        : comparison_(comparison), alignment_(comparison.alignment(progress)),
+          rows_(comparison, progress)
     {
         bool has_calls = true;
         for (size_t side = 0; side < 2; ++side)
@@ -149,9 +177,10 @@ class PathWriter
             calls_[side] = &store(side).invocations(progress);
     }
 
-    static std::vector<std::string> columns()
+    std::vector<std::string> columns() const
     {
-        std::vector<std::string> names = {"pair", "kind", "image", "name", "offset"};
+        std::vector<std::string> names =
+            rows_.add_database({"pair", "kind", "image", "name", "offset"});
         for (const char *const prefix : side_prefixes)
             for (const char *const name :
                  {"lane", "context", "last", "event", "address", "count", "call"})
@@ -166,7 +195,7 @@ class PathWriter
         {
             row.set("pair", Value());
             row.set("kind", Value::text("unpaired"));
-            set_last(row, {});
+            rows_.set_place(row, "", std::nullopt);
             for (size_t side = 0; side < 2; ++side)
             {
                 const Strand *const strand =
@@ -193,7 +222,7 @@ class PathWriter
                 *StrandReader(places, pair.strands[0]).read(last->parts[0].end - 1).places);
             place = CommonAddress{found.image, found.address};
         }
-        set_last(row, place);
+        rows_.set_place(row, "", place);
         for (size_t side = 0; side < 2; ++side)
             set_side(row, side, &pair.strands[side],
                      last ? std::optional(last->parts[side].end - 1) : std::nullopt,
@@ -205,15 +234,6 @@ class PathWriter
     const Store &store(size_t side) const
     {
         return comparison_.store(comparison_.sides()[side].front());
-    }
-
-    void set_last(Value &row, const std::optional<CommonAddress> &place) const
-    {
-        if (place)
-            RowWriter(comparison_, nullptr).set_place(row, "", *place);
-        else
-            for (const char *const name : {"image", "name", "offset"})
-                row.set(name, Value());
     }
 
     void set_side(Value &row, size_t side, const Strand *strand,
@@ -239,6 +259,7 @@ class PathWriter
 
     const Comparison &comparison_;
     const Alignment &alignment_;
+    const RowWriter rows_;
     std::array<const Invocations *, 2> calls_ = {};
 };
 
@@ -492,7 +513,7 @@ ComparisonRows describe_path(const Comparison &comparison, const ComparisonOrder
             rows.push_back({std::nullopt, 0, side, at, alignment.unpaired[side][at].size()});
     const PathWriter writer(comparison, progress);
     return RowChooser(order).describe(
-        std::move(rows), PathWriter::columns(), [](const PathRow &row) { return row.size; },
+        std::move(rows), writer.columns(), [](const PathRow &row) { return row.size; },
         [&](const PathRow &row) { return writer.describe(row); }, progress);
 }
 
@@ -508,7 +529,8 @@ void set_sides(Value &result, const Comparison &comparison, Progress *progress)
     }
 }
 
-Value describe_comparison(const Comparison &comparison, Progress *progress)
+Value describe_comparison(const Comparison &comparison, const Prototypes &prototypes,
+                          Progress *progress)
 {
     Value result = Value::object();
     result.set("schema", Value::number(report_schema));
@@ -545,10 +567,10 @@ Value describe_comparison(const Comparison &comparison, Progress *progress)
             return count_changes(comparison.functions(progress),
                                  [](const ComparedFunction &entry) { return find_change(entry); });
         });
-    set("values", [&] { return count_values(comparison, progress); });
+    set("values", [&] { return count_values(comparison, prototypes, progress); });
     set("memory", [&] { return count_memory(comparison, progress); });
     set("strings", [&] { return count_strings(comparison, progress); });
-    set("consensus", [&] { return count_consensus(comparison, progress); });
+    set("consensus", [&] { return count_consensus(comparison, prototypes, progress); });
     set("path", [&] { return count_path(comparison, progress); });
     return result;
 }

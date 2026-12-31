@@ -117,6 +117,7 @@ add_library(
     compared_values.cpp
     comparison.cpp
     comparison_report.cpp
+    comparison_request.cpp
     comparison_value_report.cpp
     consensus.cpp
     context_ranges.cpp
@@ -274,6 +275,12 @@ if(BUILD_TESTING)
                    "${_trace_root}/tests/trace_compared_value_tests.cpp")
     target_link_libraries(chernobog_trace_compared_value_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_compared_value COMMAND chernobog_trace_compared_value_tests)
+    add_executable(chernobog_trace_comparison_report_tests
+                   "${_trace_root}/tests/trace_comparison_report_tests.cpp")
+    target_link_libraries(chernobog_trace_comparison_report_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_comparison_report
+             COMMAND chernobog_trace_comparison_report_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-comparison-report-test")
     add_executable(chernobog_trace_code_tests "${_trace_root}/tests/trace_code_tests.cpp")
     target_link_libraries(chernobog_trace_code_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_code COMMAND chernobog_trace_code_tests)

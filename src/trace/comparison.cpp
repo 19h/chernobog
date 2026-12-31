@@ -159,15 +159,18 @@ const CallComparison &Comparison::calls(Progress *progress) const
     return calls_.get([&] { return compare_calls(progress); });
 }
 
-const std::vector<ComparedArgument> &Comparison::arguments(Progress *progress) const
+std::shared_ptr<const std::vector<ComparedArgument>>
+Comparison::arguments(const Prototypes &prototypes, Progress *progress) const
 {
-    return arguments_.get(
-        [&]
-        {
-            return compare_arguments(
-                places_, sides_, [this](const ComparedPart &part, const Invocation &invocation)
-                { return find_function(part, invocation); }, progress);
-        });
+    const std::lock_guard lock(arguments_.mutex);
+    if (!arguments_.result || !has_same_places(arguments_.prototypes, prototypes))
+    {
+        arguments_.result = std::make_shared<const std::vector<ComparedArgument>>(compare_arguments(
+            places_, sides_, [this](const ComparedPart &part, const Invocation &invocation)
+            { return find_function(part, invocation); }, prototypes, progress));
+        arguments_.prototypes = prototypes;
+    }
+    return arguments_.result;
 }
 
 const MemoryComparison &Comparison::memory(Progress *progress) const

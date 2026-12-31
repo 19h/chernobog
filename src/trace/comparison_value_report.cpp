@@ -30,6 +30,7 @@ class ValueWriter
     static std::vector<std::string> columns(const RowWriter &rows, std::vector<std::string> before,
                                             const std::vector<std::string> &counts)
     {
+        before = rows.add_database(std::move(before));
         before.insert(before.end(), {"change", "certain"});
         for (size_t side = 0; side < 2; ++side)
         {
@@ -107,6 +108,9 @@ class ValueWriter
             {
                 entry.set("image", Value::number(value.value.image));
                 entry.set("offset", Value::address(value.value.number));
+                if (rows_.has_database())
+                    entry.set("database_address",
+                              rows_.describe_database({value.value.image, value.value.number}));
             }
             for (size_t side = 0; side < 2; ++side)
             {
@@ -128,6 +132,12 @@ class ValueWriter
     const size_t most_;
 };
 
+// The place of an argument.
+Value describe_register(const std::string &name)
+{
+    return Value::text(name.empty() ? "stack" : name);
+}
+
 void check_no_place(const ComparisonOrder &order)
 {
     if (order.image || !order.addresses.empty())
@@ -142,7 +152,8 @@ ComparisonRows describe_arguments(const Comparison &comparison, const Comparison
     const RowWriter writer(comparison, progress);
     const ValueWriter values(writer, order.values);
     std::vector<const ComparedArgument *> rows;
-    for (const ComparedArgument &argument : comparison.arguments(progress))
+    const auto arguments = comparison.arguments(order.prototypes, progress);
+    for (const ComparedArgument &argument : *arguments)
         // `describe_functions` tells which functions only one side called.
         if ((order.has_same || argument.values.is_known()) &&
             chooser.has(find_change(argument.values)) && chooser.has(argument.function))
@@ -159,7 +170,7 @@ ComparisonRows describe_arguments(const Comparison &comparison, const Comparison
             writer.set_place(row, "", argument->function);
             row.set("what", Value::text(is_result ? "result" : "argument"));
             row.set("number", is_result ? Value() : Value::number(argument->number + 1u));
-            row.set("place", Value::text(argument->place ? argument->place : "stack"));
+            row.set("place", describe_register(argument->place));
             values.set(
                 row, argument->values, [&](const std::string &prefix, size_t side)
                 { row.set(prefix + "known", Value::number(argument->values.sides[side].known)); });
@@ -238,7 +249,7 @@ ComparisonRows describe_consensus(const Comparison &comparison, const Comparison
     const RowChooser chooser(order);
     const RowWriter writer(comparison, progress);
     const ValueWriter values(writer, order.values);
-    const std::vector<SharedFact> facts = find_shared_facts(comparison, progress);
+    const std::vector<SharedFact> facts = find_shared_facts(comparison, order.prototypes, progress);
     std::vector<const SharedFact *> rows;
     for (const SharedFact &fact : facts)
         if ((order.has_same || find_standing(fact.agreement) == Standing::variable) &&
@@ -247,8 +258,8 @@ ComparisonRows describe_consensus(const Comparison &comparison, const Comparison
     const size_t parts = comparison.sides()[0].size() + comparison.sides()[1].size();
     return chooser.describe(
         std::move(rows),
-        {"image", "name", "offset", "what", "number", "place", "standing", "applicable", "missing",
-         "agreeing", "disagreeing", "values"},
+        writer.add_database({"image", "name", "offset", "what", "number", "place", "standing",
+                             "applicable", "missing", "agreeing", "disagreeing", "values"}),
         [](const SharedFact *fact)
         {
             return find_share(fact->agreement.applicable - fact->agreement.agreeing,
@@ -262,9 +273,7 @@ ComparisonRows describe_consensus(const Comparison &comparison, const Comparison
             row.set("what", Value::text(name_of(fact->what)));
             const bool is_argument = fact->what == SharedFact::What::argument;
             row.set("number", is_argument ? Value::number(fact->number + 1u) : Value());
-            row.set("place", fact->place   ? Value::text(fact->place)
-                             : is_argument ? Value::text("stack")
-                                           : Value());
+            row.set("place", fact->place ? describe_register(*fact->place) : Value());
             row.set("standing", Value::text(name_of(find_standing(agreement))));
             row.set("applicable", Value::number(agreement.applicable));
             row.set("missing", Value::number(parts - agreement.applicable));
@@ -282,10 +291,11 @@ ComparisonRows describe_consensus(const Comparison &comparison, const Comparison
         progress);
 }
 
-Value count_values(const Comparison &comparison, Progress *progress)
+Value count_values(const Comparison &comparison, const Prototypes &prototypes, Progress *progress)
 {
     std::vector<const ComparedArgument *> known;
-    for (const ComparedArgument &argument : comparison.arguments(progress))
+    const auto arguments = comparison.arguments(prototypes, progress);
+    for (const ComparedArgument &argument : *arguments)
         if (argument.values.is_known())
             known.push_back(&argument);
     return count_changes(
@@ -312,10 +322,11 @@ Value count_strings(const Comparison &comparison, Progress *progress)
     return result;
 }
 
-Value count_consensus(const Comparison &comparison, Progress *progress)
+Value count_consensus(const Comparison &comparison, const Prototypes &prototypes,
+                      Progress *progress)
 {
     std::array<uint64_t, size_t(Standing::variable) + 1> counts = {};
-    for (const SharedFact &fact : find_shared_facts(comparison, progress))
+    for (const SharedFact &fact : find_shared_facts(comparison, prototypes, progress))
         ++counts[size_t(find_standing(fact.agreement))];
     Value result = Value::object();
     for (size_t standing = 0; standing < counts.size(); ++standing)

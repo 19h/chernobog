@@ -22,7 +22,8 @@ Standing find_standing(const Agreement &agreement)
     return agreement.agreeing == agreement.applicable ? Standing::consensus : Standing::variable;
 }
 
-std::vector<SharedFact> find_shared_facts(const Comparison &comparison, Progress *progress)
+std::vector<SharedFact> find_shared_facts(const Comparison &comparison,
+                                          const Prototypes &prototypes, Progress *progress)
 {
     using What = SharedFact::What;
     std::vector<SharedFact> facts;
@@ -45,22 +46,24 @@ std::vector<SharedFact> find_shared_facts(const Comparison &comparison, Progress
         {
             for (const ComparedCode &code : comparison.code(progress))
                 if (Agreement agreement = code.agreement(); agreement.applicable)
-                    facts.push_back({What::branch, code.address, 0, nullptr, std::move(agreement)});
+                    facts.push_back(
+                        {What::branch, code.address, 0, std::nullopt, std::move(agreement)});
         });
     attempt(
         [&]
         {
             for (const auto &[site, agreement] : comparison.calls(progress).targets)
-                facts.push_back({What::target, site, 0, nullptr, agreement});
+                facts.push_back({What::target, site, 0, std::nullopt, agreement});
         });
     attempt(
         [&]
         {
-            for (const ComparedArgument &argument : comparison.arguments(progress))
+            const auto arguments = comparison.arguments(prototypes, progress);
+            for (const ComparedArgument &argument : *arguments)
             {
                 const bool is_result = argument.number == ComparedArgument::result;
                 facts.push_back({is_result ? What::result : What::argument, argument.function,
-                                 is_result ? uint8_t(0) : argument.number, argument.place,
+                                 is_result ? 0 : argument.number, argument.place,
                                  argument.values.agreement});
             }
         });

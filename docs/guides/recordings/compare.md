@@ -9,6 +9,30 @@ parted for the first time.
 Side A is the first recording and side B the second one. Each side can also be a group of
 recordings, or only a part of a recording: a window, a thread, some events or one call.
 
+## The window
+
+Attach both recordings, then open *Chernobog > Compare Recordings*, or press *Compare* in
+the list of recordings to compare the selected one with the active one.
+
+| Part | Does |
+|---|---|
+| A, B | A recording, or all recordings with the same tag, and which part of it. ⇄ exchanges both |
+| Overview | How much differs, and where both part for the first time. A double click on a row opens its table |
+| The other tabs | The [tables](#questions) below. *Values* and *Memory* have each value with its counts below a row |
+| Only this function | Limits a table to a function, an address or a range |
+| Double click | Goes to the code |
+| Context menu | Goes to the first event in A or in B, in all windows. For a place of the path, compares only the two invocations around it |
+
+Tags are changed in the tab *Properties* of the list of recordings. They are how you make a
+[group](#groups): give the same tag to all good runs, for example.
+
+*Compare recordings* in the *Chernobog* menu of the disassembly and the pseudocode shows
+what differs in the function at the cursor. In the window with the [calls](calls.md),
+*Compare it as A* and *B* choose two invocations.
+
+With a type, a function has its real arguments and their names in *Values*. A question mark
+behind a change says that the recordings do not prove it.
+
 ## Questions
 
 ```sh
@@ -32,6 +56,10 @@ pair  0x1283  more    0        3         0.000    1        3         0.250
 
 This program has the condition `count > 10` at `0x1283`. It was never true on side A, and
 once on side B.
+
+In IDA, `trace("compare", 1, against=2, show="branches")` answers the same for the
+recordings 1 and 2, with the addresses of the database. All options are in the
+[reference](../../reference/idc/recordings.md#compare-recordings).
 
 | `--show` | Rows |
 |---|---|
@@ -94,6 +122,9 @@ A recording does not tell how many arguments a function has. The table has the f
 places of the calling convention, and a function with fewer arguments leaves whatever was in
 the others before. Results are those of the usual register, also for functions without one.
 Programs for 32-bit x86 have their arguments on the stack.
+
+IDA knows more: for a function with a type, the table has just the arguments and the result
+of this type, apart from those with more than eight bytes.
 
 `memory` has one row for each address and size that instructions used, in parts of up to
 eight bytes. What the system or a device stored is there when an instruction reads it.

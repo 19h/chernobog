@@ -251,6 +251,13 @@ std::vector<std::string> Options::texts(const std::string &name)
     return texts;
 }
 
+std::vector<Value> Options::items(const std::string &name)
+{
+    std::vector<Value> items;
+    for_each_item(name, [&](const Value &item) { items.push_back(item); });
+    return items;
+}
+
 std::optional<Options> Options::object(const std::string &name)
 {
     const Value *value = find(name);

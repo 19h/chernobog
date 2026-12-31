@@ -3,6 +3,7 @@
 #include "bookmark_request.hpp"
 #include "call_request.hpp"
 #include "code_request.hpp"
+#include "comparison_request.hpp"
 #include "coverage_request.hpp"
 #include "note_request.hpp"
 #include "overlay_request.hpp"
@@ -522,6 +523,7 @@ const std::map<std::string, Handler> handlers = {
     {"strings", ask_strings},
     {"allocations", ask_allocations},
     {"code", ask_code},
+    {"compare", ask_compare},
 };
 
 } // namespace
@@ -558,6 +560,7 @@ std::string answer(Session &session, DatabaseReader &database, const Question &q
     }
     // The question, or a job that has ended, can have changed what was observed.
     update_overlay(context);
+    session.comparisons().clean(session);
     return text;
 }
 } // namespace chernobog::trace

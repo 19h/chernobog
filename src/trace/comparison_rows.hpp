@@ -89,11 +89,19 @@ class RowWriter
     {
     }
 
+    // Adds the names that `set_place` uses for the database, behind each "offset".
+    std::vector<std::string> add_database(std::vector<std::string> names) const;
     // Names of the members that `set_counts` adds, and `more` for each side behind them.
     std::vector<std::string> columns(std::vector<std::string> before, const std::string &what,
                                      const std::vector<std::string> &more) const;
-    // Adds "image", "name" and "offset".
-    void set_place(Value &row, const std::string &prefix, const CommonAddress &address) const;
+    // Adds "image", "name" and "offset", which are missing without a place. With mappings,
+    // it adds where the database has it.
+    void set_place(Value &row, const std::string &prefix,
+                   const std::optional<CommonAddress> &address) const;
+    // Whether the recordings have mappings.
+    bool has_database() const { return comparison_.places().images().program().has_value(); }
+    // An address of the database, or nothing.
+    Value describe_database(const CommonAddress &address) const;
     // The file name of an image, or nothing.
     Value describe_name(uint32_t image) const;
     // Adds "change" and "certain".
@@ -173,8 +181,9 @@ Value count_changes(const Rows &rows, Find find, bool has_shares = false)
     return result;
 }
 // What the summary has about the tables of comparison_value_report.cpp.
-Value count_values(const Comparison &comparison, Progress *progress);
+Value count_values(const Comparison &comparison, const Prototypes &prototypes, Progress *progress);
 Value count_memory(const Comparison &comparison, Progress *progress);
 Value count_strings(const Comparison &comparison, Progress *progress);
-Value count_consensus(const Comparison &comparison, Progress *progress);
+Value count_consensus(const Comparison &comparison, const Prototypes &prototypes,
+                      Progress *progress);
 } // namespace chernobog::trace

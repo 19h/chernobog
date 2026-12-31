@@ -34,6 +34,8 @@ class Options
     std::vector<uint64_t> numbers(const std::string &name);
     std::vector<uint32_t> positions(const std::string &name);
     std::vector<std::string> texts(const std::string &name);
+    // Of any kind.
+    std::vector<Value> items(const std::string &name);
     std::vector<AddressRange> addresses(const std::string &name);
     // As for `parse_events`.
     std::optional<std::pair<uint64_t, uint64_t>> events(const std::string &name);

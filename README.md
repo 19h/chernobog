@@ -78,7 +78,7 @@ Without automatic mode, a function that you did not request keeps its normal pse
 | Strings that exist only at run time | Shows them at their use: [emulation](docs/specifications/emulation/README.md) | With emulation |
 | `PACIA`, `BLRAA` | Shows them by name, resolves proved targets: [pointer authentication](docs/specifications/arm64/pointer-authentication.md) | Always |
 | Handlers of a virtual machine | Describes and traces them, no pseudocode: [VM regions](docs/specifications/vm/README.md) | IDC functions |
-| An [execution recording](docs/guides/recordings/README.md) of rax | Coverage, timeline, registers, memory, values, calls, strings and changed code, at the addresses of the database | Windows, scripts, `chernobog-trace` |
+| An [execution recording](docs/guides/recordings/README.md) of rax | Coverage, timeline, registers, memory, values, calls, strings, changed code and what differs between runs, at the addresses of the database | Windows, scripts, `chernobog-trace` |
 
 ## What it changes
 

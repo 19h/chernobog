@@ -33,12 +33,14 @@ def status_text(row):
 
 
 class TraceManager(TraceWindow):
-    """The list of recordings, with everything about the selected one below it."""
+    """The list of recordings, with everything about the selected one below it.
 
-    def __init__(self, hub, show_timeline):
+    `windows` opens other ones: it has `open_timeline` and `compare`.
+    """
+
+    def __init__(self, hub, windows):
         super().__init__(hub)
-        # Called with the number of a recording.
-        self.show_timeline = show_timeline
+        self.windows = windows
         # The recording that is selected, and its number.
         self.selected = None
         self.recording = None
@@ -62,6 +64,9 @@ class TraceManager(TraceWindow):
         self.timeline_button = make_button(
             "Timeline", self.open_timeline, "Show what ran in its order"
         )
+        self.compare_button = make_button(
+            "Compare", self.open_comparison, "Show what differs between recordings"
+        )
         self.reload_button = make_button("Reload", self.reload, "Read the file again")
         self.cancel_button = make_button("Cancel", self.cancel, "Stop loading")
         self.detach_button = make_button(
@@ -73,6 +78,7 @@ class TraceManager(TraceWindow):
             self.is_temporary,
             None,
             self.timeline_button,
+            self.compare_button,
             self.activate_button,
             self.reload_button,
             self.cancel_button,
@@ -177,7 +183,9 @@ class TraceManager(TraceWindow):
         self.show_tab()
         is_loading = bool(row and row["status"] == "loading")
         self.activate_button.setEnabled(bool(row) and not row["active"])
-        self.timeline_button.setEnabled(bool(row) and row["status"] in ("ready", "partial"))
+        is_usable = self.hub.is_usable(self.selected)
+        self.timeline_button.setEnabled(is_usable)
+        self.compare_button.setEnabled(is_usable)
         self.reload_button.setEnabled(bool(row) and not is_loading)
         self.cancel_button.setEnabled(is_loading)
         self.detach_button.setEnabled(bool(row))
@@ -225,7 +233,10 @@ class TraceManager(TraceWindow):
         self.change("select")
 
     def open_timeline(self):
-        self.show_timeline(self.selected)
+        self.windows.open_timeline(self.selected)
+
+    def open_comparison(self):
+        self.windows.compare(self.selected)
 
     def cancel(self):
         self.change("cancel")

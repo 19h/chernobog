@@ -15,6 +15,11 @@ struct ComparedPart
     // Its number in `CommonPlaces::recordings`.
     size_t recording = 0;
     Filter filter;
+
+    bool operator==(const ComparedPart &other) const
+    {
+        return recording == other.recording && filter == other.filter;
+    }
 };
 
 // An instruction where several recordings can have it. Equal addresses are different

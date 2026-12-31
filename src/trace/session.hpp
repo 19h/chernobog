@@ -9,6 +9,7 @@
 
 namespace chernobog::trace
 {
+class Comparisons;
 struct NoteSettings;
 struct Overlay;
 
@@ -34,7 +35,8 @@ struct Scope
 Value describe_choice(const MappingChoice &choice);
 Value describe_scope(const Scope &scope);
 MappingChoice read_choice(Options &options);
-Scope read_scope(Options &options);
+// All of its options begin with `prefix`.
+Scope read_scope(Options &options, const std::string &prefix = {});
 
 // A recording that can be used with a database. It does not change, so that
 // every thread can use it.
@@ -212,6 +214,8 @@ class Session
     // Which notes the text of functions has.
     NoteSettings &notes() { return *notes_; }
     const NoteSettings &notes() const { return *notes_; }
+    // The last ones that somebody has asked for.
+    Comparisons &comparisons() { return *comparisons_; }
     // Why the workspace does not keep this session, or empty.
     const std::string &problem() const { return problem_; }
 
@@ -241,6 +245,7 @@ class Session
     uint64_t selection_ = 0, touches_ = 0;
     std::unique_ptr<Overlay> overlay_;
     std::unique_ptr<NoteSettings> notes_;
+    std::unique_ptr<Comparisons> comparisons_;
     std::string problem_;
 };
 } // namespace chernobog::trace

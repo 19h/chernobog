@@ -17,6 +17,7 @@ from .calls import (
     scope_of,
     summary_text,
 )
+from .comparison import SIDES
 from .memory import Memory
 from .places import database_address, location_text, show_in_disassembly
 from .question import TraceError, ask
@@ -427,6 +428,13 @@ class CallsWindow(StateWindow):
         add_action(menu, "Show what it called", lambda: self.show_tree(number))
         add_action(menu, "Use only this in all windows", self.restrict, is_enabled=bool(scope))
         add_action(menu, "Use everything", self.widen, is_enabled=bool(self.scope))
+        for side in SIDES:
+            add_action(
+                menu,
+                "Compare it as %s" % side.upper(),
+                lambda side=side: self.windows.compare_call(side, self.number, number),
+                is_enabled=bool(scope),
+            )
         menu.addSeparator()
         add_code("Show the function in the disassembly", "database_address")
         add_code("Show the call in the disassembly", "database_site")

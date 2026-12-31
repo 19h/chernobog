@@ -1,6 +1,7 @@
 #pragma once
 #include "common_places.hpp"
 #include "invocations.hpp"
+#include "program_code.hpp"
 #include "used_pages.hpp"
 #include "value_sets.hpp"
 #include <functional>
@@ -14,12 +15,17 @@ struct ComparedArgument
 {
     CommonAddress function;
     // Starting at zero, or `result`.
-    static constexpr uint8_t result = 4;
-    uint8_t number = 0;
-    // The register that has it. Null for one on the stack.
-    const char *place = nullptr;
+    static constexpr uint32_t result = ~uint32_t(0);
+    uint32_t number = 0;
+    // The register that has it, as `find_register` reads it. Empty for one on the stack.
+    std::string place;
     ComparedValues values;
 };
+// What a database knows about functions.
+using Prototypes = std::map<CommonAddress, Prototype>;
+// Whether all functions have their arguments and results at the same places. Their names
+// and types can differ.
+bool has_same_places(const Prototypes &one, const Prototypes &other);
 
 // Memory of an image that was used with one size. Larger uses are seen as several ones
 // of eight bytes.
@@ -65,12 +71,15 @@ using ComparedSides = std::array<std::vector<ComparedPart>, 2>;
 // Finds the function that an invocation came to.
 using FindFunction = std::function<CommonAddress(const ComparedPart &, const Invocation &)>;
 
-// The registers and stack slots in which functions of the system have their first
-// arguments, whether a function uses them or not. In the order of the functions. Throws
-// UnavailableError when a recording has no registers, and Cancelled.
+// The arguments and results that the prototype of a function tells, apart from those with
+// more than eight bytes. Without a prototype, they are the registers and stack slots in which
+// functions of the system have the first four, whether this one uses them or not. In the
+// order of the functions. Throws UnavailableError when a recording has no registers, and
+// Cancelled.
 std::vector<ComparedArgument> compare_arguments(const CommonPlaces &places,
                                                 const ComparedSides &sides,
                                                 const FindFunction &find_function,
+                                                const Prototypes &prototypes,
                                                 Progress *progress = nullptr);
 // What the wanted instructions read and wrote. Throws UnavailableError when a recording has
 // no memory accesses, and Cancelled.

@@ -9,7 +9,7 @@ import ida_hexrays
 import ida_idaapi
 import ida_kernwin
 
-from .places import location_text
+from .places import function_start, location_text
 from .question import TraceError, ask
 from .state_window import current_state
 from .texts import sentence
@@ -159,8 +159,7 @@ class CodeActions:
 
     def show_callers(self, spot):
         self.require("transitions")
-        function = ida_funcs.get_func(spot.address)
-        self.windows.show_callers(function.start_ea if function else spot.address)
+        self.windows.show_callers(function_start(spot.address))
 
     def show_strings(self, spot):
         """The texts that data had, or those that a function used."""
@@ -185,6 +184,10 @@ class CodeActions:
         place = "%#x:%#x" % (spot.address, spot.address + size)
         title = location_text(spot.address) or "%#x" % spot.address
         self.windows.show_code("the code at %s" % title, {"address": place})
+
+    def show_differences(self, spot):
+        self.require()
+        self.windows.show_differences(spot.address)
 
     def go_to_first(self, spot):
         self.go_to_end(spot, {"from": 0})

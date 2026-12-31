@@ -41,6 +41,14 @@ class CommonImages
     uint32_t find(size_t recording, uint32_t image) const { return numbers_[recording][image]; }
     // Position of the program of the database.
     const std::optional<uint32_t> &program() const { return program_; }
+    // Where the database has an address of an image. `offset` is relative to its base.
+    // Nothing for other images than the program.
+    std::optional<uint64_t> database_address(uint32_t image, uint64_t offset) const
+    {
+        return program_ == image ? std::optional(database_base_ + offset) : std::nullopt;
+    }
+    // Where the database has the start of the program.
+    uint64_t database_base() const { return database_base_; }
 
   private:
     // The image of which a module is a copy, and why.
@@ -51,6 +59,7 @@ class CommonImages
     std::vector<std::vector<rxt::Module>> modules_;
     std::vector<std::vector<uint32_t>> numbers_;
     std::optional<uint32_t> program_;
+    uint64_t database_base_ = 0;
 };
 // Why two modules are taken for the same file.
 Match match_modules(const rxt::Module &one, const rxt::Module &other);

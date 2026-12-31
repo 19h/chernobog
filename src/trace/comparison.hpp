@@ -120,8 +120,10 @@ class Comparison
     const CallComparison &calls(Progress *progress = nullptr) const;
     // In the order of their addresses.
     const std::vector<ComparedFunction> &functions(Progress *progress = nullptr) const;
+    // See `compare_arguments`. What was found for the last prototypes is kept.
+    std::shared_ptr<const std::vector<ComparedArgument>>
+    arguments(const Prototypes &prototypes, Progress *progress = nullptr) const;
     // See the functions with these names.
-    const std::vector<ComparedArgument> &arguments(Progress *progress = nullptr) const;
     const MemoryComparison &memory(Progress *progress = nullptr) const;
     const TextComparison &texts(Progress *progress = nullptr) const;
     // Whether each side has only one part, so that their instructions can be aligned.
@@ -144,6 +146,13 @@ class Comparison
         }
     };
 
+    struct KnownArguments
+    {
+        std::mutex mutex;
+        Prototypes prototypes;
+        std::shared_ptr<const std::vector<ComparedArgument>> result;
+    };
+
     CommonAddress find(const ComparedPart &part, uint64_t event,
                        const std::optional<uint32_t> &space, uint64_t address) const;
     // The function that a call came to, also through the stub of an import.
@@ -162,7 +171,7 @@ class Comparison
     mutable Once<std::vector<ComparedCode>> code_;
     mutable Once<CallComparison> calls_;
     mutable Once<std::vector<ComparedFunction>> functions_;
-    mutable Once<std::vector<ComparedArgument>> arguments_;
+    mutable KnownArguments arguments_;
     mutable Once<MemoryComparison> memory_;
     mutable Once<TextComparison> texts_;
     mutable Once<Alignment> alignment_;

@@ -1,4 +1,5 @@
 #include "session.hpp"
+#include "comparison_request.hpp"
 #include "note_request.hpp"
 #include "overlay.hpp"
 #include <algorithm>
@@ -214,18 +215,18 @@ MappingChoice read_choice(Options &options)
     return choice;
 }
 
-Scope read_scope(Options &options)
+Scope read_scope(Options &options, const std::string &prefix)
 {
     Scope scope;
-    scope.window = options.number("window");
-    scope.context = options.number("context");
-    if (const std::optional<uint64_t> lane = options.number("lane"))
+    scope.window = options.number(prefix + "window");
+    scope.context = options.number(prefix + "context");
+    if (const std::optional<uint64_t> lane = options.number(prefix + "lane"))
     {
         if (*lane > 0xffffffff)
             throw std::invalid_argument("there is no such lane");
         scope.lane = uint32_t(*lane);
     }
-    if (const auto events = options.events("events"))
+    if (const auto events = options.events(prefix + "events"))
         std::tie(scope.begin, scope.end) = *events;
     return scope;
 }
@@ -264,7 +265,8 @@ const char *name_of(Attachment::State state)
 
 Session::Session(std::string database, DatabaseImage program, Places places)
     : database_(std::move(database)), program_(std::move(program)), places_(std::move(places)),
-      overlay_(std::make_unique<Overlay>()), notes_(std::make_unique<NoteSettings>())
+      overlay_(std::make_unique<Overlay>()), notes_(std::make_unique<NoteSettings>()),
+      comparisons_(std::make_unique<Comparisons>())
 {
     if (places_.workspace)
         workspace_.emplace(*places_.workspace);

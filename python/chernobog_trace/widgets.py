@@ -134,13 +134,19 @@ def copy_text(text):
 
 
 class DatabaseHooks(ida_idp.IDB_Hooks):
-    """Tells when the code of the database was changed."""
+    """Tells when the database was changed in a way that windows show: code, names and types."""
 
     def __init__(self, callback):
         super().__init__()
         self.callback = callback
 
     def byte_patched(self, _address, _old_value):
+        self.callback()
+
+    def renamed(self, *_arguments):
+        self.callback()
+
+    def ti_changed(self, *_arguments):
         self.callback()
 
 
@@ -167,7 +173,7 @@ class Hub(QtCore.QObject):
         self.widgets = []
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self.poll)
-        # Many bytes can be patched at once.
+        # Much can change at once.
         self.pause = QtCore.QTimer(self)
         self.pause.setSingleShot(True)
         self.pause.setInterval(300)

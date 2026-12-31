@@ -10,11 +10,31 @@ namespace chernobog::trace
 {
 namespace
 {
-// The arguments of a function and its result.
+// Where a function has its arguments and its result.
+struct Signature
+{
+    struct Place
+    {
+        // As `ComparedArgument::number`.
+        uint32_t number = 0;
+        // The register, or empty.
+        std::string name;
+        // Missing when the recording does not have the register.
+        std::optional<RegisterPart> part;
+        // Bytes above the stack pointer from before the call.
+        std::optional<uint64_t> stack;
+        uint32_t size = 0;
+    };
+    std::vector<Place> places;
+    // Whether one of them is on the stack.
+    bool has_stack = false;
+};
+// The values that a function had in a part.
 struct ArgumentSets
 {
-    std::array<ValueSet, ComparedArgument::result + 1> values;
-    const Convention *convention = nullptr;
+    std::shared_ptr<const Signature> signature;
+    // For each place of the signature.
+    std::vector<ValueSet> values;
 };
 
 // The sets that belong to a key, for every part of each side.
@@ -36,9 +56,11 @@ class ArgumentCounter
 {
   public:
     ArgumentCounter(const CommonPlaces &places, const ComparedPart &part,
-                    const FindFunction &find_function, Progress *progress)
+                    const FindFunction &find_function, const Prototypes &prototypes,
+                    Progress *progress)
         : places_(places), part_(part), store_(places.store(part.recording)),
-          find_function_(find_function), progress_(progress), used_(store_),
+          architecture_(store_.recording().config().architecture), find_function_(find_function),
+          prototypes_(prototypes), progress_(progress), used_(store_),
           wants_(store_.segments().size())
     {
         for (const CommonImages::Image &image : places.images().list())
@@ -55,9 +77,13 @@ class ArgumentCounter
             filter, [&](const std::vector<const Invocation *> &calls) { collect(calls); },
             progress_);
         sets_.resize(numbers_.size());
-        is_windows_.resize(numbers_.size());
+        functions_.resize(numbers_.size());
         for (const auto &[function, number] : numbers_)
-            is_windows_[number] = is_windows(function);
+        {
+            const auto known = prototypes_.find(function);
+            functions_[number] = {is_windows(function),
+                                  known == prototypes_.end() ? nullptr : &known->second};
+        }
         if (progress_)
             progress_->start(wants_.size());
         for_each_parallel(wants_.size(),
@@ -95,11 +121,11 @@ class ArgumentCounter
         bool is_after() const { return moment == Moment::end; }
         bool is_result() const { return moment == Moment::end || moment == Moment::returned; }
     };
-    // Where a convention has everything, as far as the recording does.
-    struct Places
+    struct Function
     {
-        std::array<std::optional<RegisterPart>, ComparedArgument::result + 1> registers;
-        std::optional<RegisterPart> stack;
+        bool is_windows = false;
+        // Null when nobody knows it.
+        const Prototype *prototype = nullptr;
     };
 
     void collect(const std::vector<const Invocation *> &calls)
@@ -151,28 +177,57 @@ class ArgumentCounter
                    : places_.images().list()[function.image].module.format == rxt::ImageFormat::pe;
     }
 
-    Places find_places(const Convention &convention) const
+    std::optional<RegisterPart> find_part(const std::string &name) const
     {
-        const rxt::Architecture &architecture = store_.recording().config().architecture;
-        const auto find = [&](const char *name) -> std::optional<RegisterPart>
+        try
         {
-            try
-            {
-                return *name ? std::optional(find_register(architecture, name)) : std::nullopt;
-            }
-            catch (const std::exception &)
-            {
-                // The recording does not have this register.
-                return std::nullopt;
-            }
+            return name.empty() ? std::nullopt : std::optional(find_register(architecture_, name));
+        }
+        catch (const std::exception &)
+        {
+            // The recording does not have this register.
+            return std::nullopt;
+        }
+    }
+
+    // Nothing for an instruction set whose rules are not known.
+    std::shared_ptr<const Signature> find_signature(const Function &function, uint8_t mode) const
+    {
+        const auto signature = std::make_shared<Signature>();
+        const auto add = [&](uint32_t number, const std::string &name,
+                             const std::optional<uint64_t> &stack, uint32_t size)
+        {
+            const bool is_number = size && size <= sizeof(uint64_t);
+            if (!is_number || (name.empty() && !stack))
+                return;
+            signature->places.push_back({number, name, find_part(name), stack, size});
+            signature->has_stack |= name.empty();
         };
-        Places places;
-        for (size_t number = 0; number < std::size(convention.arguments); ++number)
-            places.registers[number] = find(convention.arguments[number]);
-        places.registers[ComparedArgument::result] = find(convention.result);
-        if (!convention.has_registers())
-            places.stack = find("esp");
-        return places;
+        if (const Prototype *const prototype = function.prototype)
+        {
+            for (size_t number = 0; number < prototype->arguments.size(); ++number)
+            {
+                const Parameter &argument = prototype->arguments[number];
+                add(uint32_t(number), argument.place, argument.stack, argument.size);
+            }
+            if (prototype->result)
+                add(ComparedArgument::result, prototype->result->place, std::nullopt,
+                    prototype->result->size);
+            return signature;
+        }
+        const Convention *const convention =
+            find_convention(architecture_.isa, mode, function.is_windows);
+        if (!convention)
+            return nullptr;
+        for (uint32_t number = 0; number < std::size(convention->arguments); ++number)
+        {
+            const char *const name = convention->arguments[number];
+            add(number, name,
+                *name ? std::nullopt : std::optional(uint64_t(number) * convention->size),
+                convention->size);
+        }
+        add(ComparedArgument::result, convention->result, std::nullopt, convention->size);
+        return signature;
     }
 
     static std::optional<uint64_t> read_register(const rxt::Replay &replay,
@@ -210,12 +265,12 @@ class ArgumentCounter
         const Store::Segment &place = store_.segments()[segment];
         const std::shared_ptr<const Section> section = store_.section(segment, false);
         const rxt::Forms &forms = store_.lane(place.lane).forms;
-        const rxt::Architecture &architecture = store_.recording().config().architecture;
-        rxt::Replay replay(section->chunk, forms, architecture);
+        rxt::Replay replay(section->chunk, forms, architecture_);
         PlaceReader reader(places_, part_.recording, segment, *section);
         reader.next();
         NumberReader numbers(reader, used_);
-        std::map<const Convention *, Places> known;
+        const bool is_x86 = architecture_.isa == rxt::Isa::x86_64;
+        const std::optional<RegisterPart> stack_pointer = find_part(is_x86 ? "rsp" : "sp");
         std::unordered_map<uint32_t, ArgumentSets> sets;
         for (const Want &want : wants)
         {
@@ -233,50 +288,53 @@ class ArgumentCounter
                 replay.step(step);
             }
             const rxt::Form &form = forms[section->chunk.forms()[section->path[want.position]]];
-            const Convention *const convention =
-                find_convention(architecture.isa, form.mode, is_windows_[want.function]);
-            if (!convention)
-                continue;
-            const auto [entry, is_new] = known.try_emplace(convention);
+            const auto [entry, is_new] = sets.try_emplace(want.function);
+            ArgumentSets &function = entry->second;
             if (is_new)
-                entry->second = find_places(*convention);
-            const Places &where = entry->second;
-            ArgumentSets &function = sets[want.function];
-            function.convention = convention;
-            const auto add = [&](size_t number, const std::optional<uint64_t> &value)
             {
-                if (value)
-                    function.values[number].add(numbers.read(*value, true),
-                                                place.first + want.position);
-                else
-                    function.values[number].add_unknown();
-            };
-            if (want.is_result())
-            {
-                add(ComparedArgument::result,
-                    read_register(replay, where.registers[ComparedArgument::result]));
-                continue;
+                function.signature = find_signature(functions_[want.function], form.mode);
+                if (function.signature)
+                    function.values.resize(function.signature->places.size());
             }
-            // A call has not put the return address there yet.
-            const uint32_t size = convention->size;
-            const std::optional<uint64_t> stack = read_register(replay, where.stack);
-            for (size_t number = 0; number < std::size(convention->arguments); ++number)
-                if (convention->has_registers())
-                    add(number, read_register(replay, where.registers[number]));
+            if (!function.signature)
+                continue;
+            const uint32_t word = architecture_.isa == rxt::Isa::aarch32 || form.mode == 32 ? 4 : 8;
+            std::optional<uint64_t> stack;
+            if (function.signature->has_stack && !want.is_result())
+                stack = read_register(replay, stack_pointer);
+            // A call for x86 puts the return address there.
+            if (stack && is_x86 && want.moment == Want::Moment::entry)
+                *stack += word;
+            for (size_t at = 0; at < function.values.size(); ++at)
+            {
+                const Signature::Place &wanted = function.signature->places[at];
+                if ((wanted.number == ComparedArgument::result) != want.is_result())
+                    continue;
+                const std::optional<uint64_t> value =
+                    wanted.part ? read_register(replay, wanted.part)
+                    : stack && wanted.stack
+                        ? read_memory(replay, *stack + *wanted.stack, wanted.size)
+                        : std::nullopt;
+                if (value)
+                    function.values[at].add(numbers.read(*value, wanted.size == word),
+                                            place.first + want.position);
                 else
-                    add(number,
-                        stack ? read_memory(
-                                    replay,
-                                    *stack + size * (number + (want.moment == Want::Moment::entry)),
-                                    size)
-                              : std::nullopt);
+                    function.values[at].add_unknown();
+            }
         }
         const std::lock_guard lock(mutex_);
         for (const auto &[number, function] : sets)
         {
+            if (!function.signature)
+                continue;
             ArgumentSets &sum = sets_[number];
-            sum.convention = function.convention;
-            for (size_t at = 0; at < function.values.size(); ++at)
+            // Code that ran in several modes has different ones. The first one counts.
+            if (!sum.signature)
+            {
+                sum = function;
+                continue;
+            }
+            for (size_t at = 0; at < std::min(sum.values.size(), function.values.size()); ++at)
                 sum.values[at].add(function.values[at]);
         }
     }
@@ -284,7 +342,9 @@ class ArgumentCounter
     const CommonPlaces &places_;
     const ComparedPart &part_;
     const Store &store_;
+    const rxt::Architecture &architecture_;
     const FindFunction &find_function_;
+    const Prototypes &prototypes_;
     Progress *const progress_;
     const UsedPages used_;
     bool has_windows_ = false;
@@ -294,7 +354,7 @@ class ArgumentCounter
     std::vector<std::vector<Want>> wants_;
     // By the number of the function.
     std::vector<ArgumentSets> sets_;
-    std::vector<uint8_t> is_windows_;
+    std::vector<Function> functions_;
 };
 
 // ---- Memory ----
@@ -459,14 +519,34 @@ CommonValue NumberReader::read(uint64_t number, bool is_whole)
     return is_used_ ? CommonValue{Kind::memory, 0, 0} : CommonValue{Kind::number, 0, number};
 }
 
+bool has_same_places(const Prototypes &one, const Prototypes &other)
+{
+    const auto is_same = [](const Parameter &first, const Parameter &second)
+    {
+        return first.place == second.place && first.stack == second.stack &&
+               first.size == second.size;
+    };
+    return std::equal(one.begin(), one.end(), other.begin(), other.end(),
+                      [&](const auto &first, const auto &second)
+                      {
+                          const Prototype &left = first.second, &right = second.second;
+                          return first.first == second.first &&
+                                 std::equal(left.arguments.begin(), left.arguments.end(),
+                                            right.arguments.begin(), right.arguments.end(),
+                                            is_same) &&
+                                 left.result.has_value() == right.result.has_value() &&
+                                 (!left.result || is_same(*left.result, *right.result));
+                      });
+}
+
 std::vector<ComparedArgument> compare_arguments(const CommonPlaces &places,
                                                 const ComparedSides &sides,
                                                 const FindFunction &find_function,
-                                                Progress *progress)
+                                                const Prototypes &prototypes, Progress *progress)
 {
     using Sets = std::map<CommonAddress, ArgumentSets>;
     std::array<std::vector<Sets>, 2> found;
-    std::map<CommonAddress, const Convention *> functions;
+    std::map<CommonAddress, std::shared_ptr<const Signature>> functions;
     for (size_t side = 0; side < 2; ++side)
         for (const ComparedPart &part : sides[side])
         {
@@ -478,29 +558,29 @@ std::vector<ComparedArgument> compare_arguments(const CommonPlaces &places,
         for (const ComparedPart &part : sides[side])
         {
             Sets &sets = found[side].emplace_back(
-                ArgumentCounter(places, part, find_function, progress).run());
+                ArgumentCounter(places, part, find_function, prototypes, progress).run());
             for (const auto &[function, entry] : sets)
-                if (entry.convention)
-                    functions.emplace(function, entry.convention);
+                if (entry.signature)
+                    functions.emplace(function, entry.signature);
         }
     std::vector<ComparedArgument> result;
-    for (const auto &[function, convention] : functions)
-        for (uint8_t number = 0; number <= ComparedArgument::result; ++number)
+    for (const auto &[function, signature] : functions)
+        for (size_t at = 0; at < signature->places.size(); ++at)
         {
             Progress::check(progress);
+            const Signature::Place &place = signature->places[at];
             ComparedArgument argument;
             argument.function = function;
-            argument.number = number;
-            const char *const name = number == ComparedArgument::result
-                                         ? convention->result
-                                         : convention->arguments[number];
-            argument.place = *name ? name : nullptr;
+            argument.number = place.number;
+            argument.place = place.name;
             argument.values = compare_values(
                 find_sets(found,
                           [&, address = function](const Sets &sets) -> const ValueSet *
                           {
                               const auto known = sets.find(address);
-                              return known == sets.end() ? nullptr : &known->second.values[number];
+                              return known == sets.end() || at >= known->second.values.size()
+                                         ? nullptr
+                                         : &known->second.values[at];
                           }));
             if (argument.values.sides[0].known || argument.values.sides[1].known)
                 result.push_back(std::move(argument));
