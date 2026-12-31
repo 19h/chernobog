@@ -5,6 +5,8 @@ What a recording has may be compared with conclusions, and may tell which place 
 looks at first. It must not be a reason for a change of the program. So the code that proves
 something does not include anything of src/trace, also not through other files, and the handlers
 that change the microcode can only write down conclusions and ask for an order.
+
+The headers of the reader of recordings can be used together with those of IDA on every system.
 """
 
 import re
@@ -88,6 +90,12 @@ def main():
                 failures.append("%s uses %s" % (name, used))
         if READERS.search(text):
             failures.append(name + " reads conclusions that recordings are compared with")
+
+    # The headers of IDA give the functions for files of C other names. On macOS and Windows,
+    # <fstream> uses these functions, so it cannot be included after them.
+    for path in code_files(TRACE):
+        if path.suffix == ".hpp" and "#include <fstream>" in path.read_text(encoding="utf-8"):
+            failures.append("%s includes <fstream>" % path.relative_to(SOURCES))
 
     for failure in failures:
         print("FAIL: " + failure, file=sys.stderr)

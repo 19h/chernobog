@@ -353,9 +353,10 @@ class Aligner
     // them on one side.
     std::optional<Point> find_gaps(const Point &point)
     {
-        constexpr size_t most = 32;
         const auto list = [](Thread &thread, uint64_t position)
         {
+            // MSVC does not find it outside of this function.
+            constexpr size_t most = 32;
             std::vector<uint64_t> gaps;
             for (auto gap = thread.next_gap(position); gap && gaps.size() < most;
                  gap = thread.next_gap(*gap + 1))

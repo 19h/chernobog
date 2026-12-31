@@ -2,7 +2,7 @@
 #include "bytes.hpp"
 #include <atomic>
 #include <filesystem>
-#include <fstream>
+#include <iosfwd>
 #include <memory>
 #include <optional>
 #include <string>
@@ -62,7 +62,9 @@ class NewFile
     void check() const;
 
     std::filesystem::path target_, partial_;
-    std::ofstream file_;
+    // <fstream> cannot be included after the headers of IDA, which rename the
+    // functions of C that it uses on some systems.
+    std::unique_ptr<std::ofstream> file_;
     bool committed_ = false;
 };
 

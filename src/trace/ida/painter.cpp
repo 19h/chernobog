@@ -110,7 +110,7 @@ void Painter::update()
     const bool is_wanted = overlay_.content != nullptr;
     if (is_wanted != is_listening_)
         listen(is_wanted);
-    request_refresh(IWID_DISASM | IWID_PSEUDOCODE | IWID_FUNCS);
+    mark_builtin_widgets(IWID_DISASM | IWID_PSEUDOCODE | IWID_FUNCS);
 }
 
 ssize_t idaapi Painter::on_database(void *painter, int, va_list)

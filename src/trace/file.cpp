@@ -2,6 +2,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <fstream>
 #include <limits>
 #include <system_error>
 
@@ -188,7 +189,7 @@ NewFile::NewFile(std::filesystem::path target) : target_(std::move(target)), par
 {
     partial_ += ".partial";
     errno = 0;
-    file_.open(partial_, std::ios::binary | std::ios::trunc);
+    file_ = std::make_unique<std::ofstream>(partial_, std::ios::binary | std::ios::trunc);
     check();
 }
 
@@ -196,28 +197,28 @@ NewFile::~NewFile()
 {
     if (committed_)
         return;
-    file_.close();
+    file_->close();
     std::error_code ignored;
     std::filesystem::remove(partial_, ignored);
 }
 
 void NewFile::check() const
 {
-    if (!file_)
+    if (!*file_)
         throw std::system_error(errno ? errno : EIO, std::generic_category(), target_.u8string());
 }
 
 void NewFile::write(Bytes bytes)
 {
     errno = 0;
-    file_.write(reinterpret_cast<const char *>(bytes.data), std::streamsize(bytes.size));
+    file_->write(reinterpret_cast<const char *>(bytes.data), std::streamsize(bytes.size));
     check();
 }
 
 void NewFile::commit()
 {
     errno = 0;
-    file_.close();
+    file_->close();
     check();
     std::filesystem::rename(partial_, target_);
     committed_ = true;
