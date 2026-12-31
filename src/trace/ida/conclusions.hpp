@@ -65,9 +65,9 @@ void on_database_event(int event, va_list arguments);
 // After the database went back to an earlier state.
 void forget_all();
 
-// The engine keeps its conclusions itself. It must exist until the database is closed here.
-void open(int64_t database, const ida_analysis::NativeAnalysisEngine &engine);
-void close(int64_t database);
+// The engine keeps its conclusions itself. It must exist until the database is removed here.
+void add_database(int64_t database, const ida_analysis::NativeAnalysisEngine &engine);
+void remove_database(int64_t database);
 
 // Everything that was written down about the current database, and what IDA's own analysis says
 // about its code: of the functions with these addresses, or of all when there are none. Without

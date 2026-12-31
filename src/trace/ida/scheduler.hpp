@@ -20,5 +20,5 @@ Priorities &current();
 // or for all of them.
 void forget(ea_t function) noexcept;
 void forget_all() noexcept;
-void close(int64_t database);
+void remove_database(int64_t database);
 } // namespace chernobog::trace::ida::scheduler

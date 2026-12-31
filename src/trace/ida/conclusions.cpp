@@ -400,15 +400,15 @@ void forget_all()
     scheduler::forget_all();
 }
 
-void open(int64_t database, const ida_analysis::NativeAnalysisEngine &engine)
+void add_database(int64_t database, const ida_analysis::NativeAnalysisEngine &engine)
 {
     attempt([&] { databases()[database].engine = &engine; });
 }
 
-void close(int64_t database)
+void remove_database(int64_t database)
 {
     databases().erase(database);
-    scheduler::close(database);
+    scheduler::remove_database(database);
 }
 
 ClaimCollection find(const std::vector<uint64_t> &functions, bool with_decompiler)

@@ -157,5 +157,5 @@ void forget_all() noexcept
     }
 }
 
-void close(int64_t database) { databases().erase(database); }
+void remove_database(int64_t database) { databases().erase(database); }
 } // namespace chernobog::trace::ida::scheduler

@@ -1364,7 +1364,7 @@ chernobog_plugmod_t::chernobog_plugmod_t()
     ida_analysis.reset(new chernobog::ida_analysis::NativeAnalysisEngine());
     hybrid_session.reset(new chernobog::hybrid::Session(static_cast<int64_t>(get_dbctx_id())));
 
-    conclusions::open(database_id, *ida_analysis);
+    conclusions::add_database(database_id, *ida_analysis);
 
     idb_hooked = hook_to_notification_point(HT_IDB, idb_callback, this);
     idp_hooked = hook_to_notification_point(HT_IDP, idp_callback, this);
@@ -1415,7 +1415,7 @@ chernobog_plugmod_t::~chernobog_plugmod_t()
 
     deactivate();
     clear_processing_state();
-    conclusions::close(database_id);
+    conclusions::remove_database(database_id);
     hybrid_session.reset();
     debug_log("[chernobog] Per-IDB plugmod destroyed\n");
 }
