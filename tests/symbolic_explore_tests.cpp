@@ -382,15 +382,18 @@ class Shapes
         return code;
     }
 
-    // Another function gets the address of a place that has a register of the caller.
+    // Another function gets an address that can be the one of a place with a register of the
+    // caller.
     static Code give_away_a_register()
     {
         Code code = make_code("given register", 3);
+        limit_index(code);
         {
             Builder b(code, code.blocks[0]);
             const uint32_t place = enter(b);
+            const uint32_t index = b.calculate(Op::multiply, b.read({2 * 8, 8}), b.number(64, 8));
             b.store(place, b.read({first_saved * 8, 8}));
-            b.call(call(b, place));
+            b.call(call(b, b.move(b.calculate(Op::add, place, index), uint64_t(0) - 32)));
         }
         go(code, 0, 1);
         {

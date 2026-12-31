@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <limits>
 #include <stdexcept>
+#include <tuple>
 
 namespace chernobog::symbolic
 {
@@ -72,6 +73,19 @@ struct Head
     bool has_no_limit = false;
 };
 
+// The bytes of an object whose address can have been given away at once. A value that is there is
+// no register that the function has saved.
+struct Given
+{
+    std::string object;
+    int64_t first = 0, last = 0;
+
+    bool operator<(const Given &other) const
+    {
+        return std::tie(object, first, last) < std::tie(other.object, other.first, other.last);
+    }
+};
+
 // What all passes know together. Addresses are terms of the model of the last pass.
 struct Knowledge
 {
@@ -79,9 +93,7 @@ struct Knowledge
     // The lowest byte of an object that somebody else can have the address of. Those above it
     // belong to it, too.
     std::map<std::string, int64_t> escaped;
-    // Each byte whose address was given away. A value that is there is no register that the
-    // function has saved.
-    std::set<std::pair<std::string, int64_t>> given;
+    std::set<Given> given;
     uint64_t frame = least_frame;
     // Nodes that only edges back lead to.
     std::set<uint32_t> entered;
@@ -96,6 +108,7 @@ class Copier
   public:
     Copier(Terms &to, const Terms &from) : to_(to), from_(from) {}
 
+    const Terms &from() const { return from_; }
     Term copy(Term root)
     {
         for (Term term : list_terms({root}))
@@ -145,16 +158,7 @@ class Pass : public Effects
             { return options_.read_constant(t_, address, bits); };
         model_->regions.add_object(model_->stack, frame_, code.address_bits / 8);
         if (last)
-        {
-            Copier copier(t_, last->terms);
-            for (auto &[node, head] : known_.heads)
-            {
-                for (Slot &slot : head.slots)
-                    slot.place.address = copier.copy(slot.place.address);
-                for (Change::Place &place : head.places)
-                    place.address = copier.copy(place.address);
-            }
-        }
+            copier_.emplace(t_, last->terms);
     }
 
     std::unique_ptr<Model> run()
@@ -171,6 +175,13 @@ class Pass : public Effects
                 leave(block, steps);
                 if (work_[node].ranges)
                     work_[node].ranges->forget();
+            }
+        // Nothing leads there at the moment, and the terms of the last pass are gone after this one.
+        for (auto &[node, head] : known_.heads)
+            if (!work_[node].start)
+            {
+                head.slots.clear();
+                head.places.clear();
             }
         std::vector<uint32_t> heads;
         for (uint32_t node : graph_.order())
@@ -231,7 +242,9 @@ class Pass : public Effects
         if (!origins.empty() && (!write.own || is_escaped(*write.own)))
             escape(value);
         // Others keep what is in registers for the caller.
-        if (value->op == Op::input && model_->defined_in.count(value) == 0)
+        const std::optional<int64_t> place = write.own ? find_lowest(address) : std::nullopt;
+        if (value->op == Op::input && model_->defined_in.count(value) == 0 && place &&
+            *place % (code_.address_bits / 8) == 0)
             saved_.push_back({address, size, value});
     }
 
@@ -400,12 +413,15 @@ class Pass : public Effects
             return;
         }
         const std::optional<int64_t> lowest = find_lowest(value);
+        const uint64_t length =
+            lowest ? model_->regions.locate(value, 1, &ranges())->distance.length : 0;
         for (Term object : model_->regions.find_origins(value))
         {
             const int64_t from = lowest ? *lowest : anywhere;
             const auto [found, is_new] = known_.escaped.emplace(t_.name_of(object), from);
             const bool is_exact =
-                lowest && known_.given.insert({t_.name_of(object), *lowest}).second;
+                lowest &&
+                known_.given.insert({t_.name_of(object), from, from + int64_t(length)}).second;
             if (!is_new && !is_exact && from >= found->second)
                 continue;
             found->second = std::min(from, found->second);
@@ -430,9 +446,12 @@ class Pass : public Effects
     // Whether somebody else got the address of one of these bytes.
     bool is_given(Term object, int64_t from, uint32_t size) const
     {
-        const auto found = known_.given.lower_bound({t_.name_of(object), from});
-        return found != known_.given.end() && found->first == t_.name_of(object) &&
-               found->second < from + int64_t(size);
+        return std::any_of(known_.given.begin(), known_.given.end(),
+                           [&](const Given &given)
+                           {
+                               return given.object == t_.name_of(object) && given.last >= from &&
+                                      given.first < from + int64_t(size);
+                           });
     }
 
     // Whether a call leaves alone the register that had this value at the start.
@@ -749,11 +768,15 @@ class Pass : public Effects
             return;
         }
         Head &head = found->second;
-        // Places can depend on what an outer loop had in the last pass. This one compares what
-        // is written anyway.
-        const auto is_gone = [&](const Change::Place &place) { return !exists(place.address); };
+        // The addresses are terms of the last pass, and can depend on what an outer loop had
+        // there. This pass compares what is written anyway.
+        const auto is_gone = [&](Change::Place &place)
+        {
+            place.address = exists(place.address) ? copier_->copy(place.address) : nullptr;
+            return !place.address;
+        };
         head.slots.erase(std::remove_if(head.slots.begin(), head.slots.end(),
-                                        [&](const Slot &slot) { return is_gone(slot.place); }),
+                                        [&](Slot &slot) { return is_gone(slot.place); }),
                          head.slots.end());
         head.places.erase(std::remove_if(head.places.begin(), head.places.end(), is_gone),
                           head.places.end());
@@ -818,14 +841,19 @@ class Pass : public Effects
         work_[node].start = state;
     }
 
-    // Whether all inputs in a term have a value here.
-    bool exists(Term term) const
+    // Whether all inputs in a term of the last pass have a value here. Before that, nobody may
+    // ask where they come from.
+    bool exists(Term term)
     {
         for (Term each : list_terms({term}))
-            if ((each->op == Op::input || each->op == Op::memory) &&
-                t_.name_of(each).find('@') != std::string::npos &&
-                model_->defined_in.count(each) == 0)
+        {
+            if (each->op != Op::input && each->op != Op::memory)
+                continue;
+            const std::string &name = copier_->from().name_of(each);
+            const Term here = each->op == Op::input ? t_.input(name, each->bits) : t_.memory(name);
+            if (name.find('@') != std::string::npos && model_->defined_in.count(here) == 0)
                 return false;
+        }
         return true;
     }
 
@@ -1291,6 +1319,8 @@ class Pass : public Effects
     std::unique_ptr<Model> model_;
     Terms &t_;
     std::vector<Work> work_;
+    // From the last pass.
+    std::optional<Copier> copier_;
     std::vector<Saved> saved_;
     // What calls have left in registers.
     std::unordered_set<Term> results_;

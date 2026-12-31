@@ -57,7 +57,8 @@ class Inputs : public RandomInputs
     {
         const uint32_t bits = subject.code.address_bits;
         behaves = random_.happens(2);
-        stack = (random_.next() & 0x7ffffff0) + bits / 8;
+        // Far away from what small numbers and other pointers lead to.
+        stack = 0x20000000 + (random_.next() & 0x3ffffff0) + bits / 8;
         size_t count = 0;
         for (const Register *each : subject.registers)
         {
@@ -219,9 +220,10 @@ class Direct : public World
             // that the function has stored, to what it knows itself, and to its own frame.
             const auto write_to = [&](uint64_t pointer)
             {
+                // A small variable can be next to a register that the function has saved.
                 if (random_.happens(2) && !is_saved(pointer))
                     write(pointer, random_.happens(2) ? pointer : random_.next(),
-                          subject_.written_bytes);
+                          (pointer - inputs_.stack) % bytes == 0 ? subject_.written_bytes : 1);
             };
             for (const MaybeNumber &argument : arguments)
                 if (argument)

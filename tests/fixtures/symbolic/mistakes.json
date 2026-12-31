@@ -70,6 +70,13 @@
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
+    "name": "an address with an index reaches only its lowest value",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "known_.given.insert({t_.name_of(object), from, from + int64_t(length)}).second;",
+    "new": "known_.given.insert({t_.name_of(object), from, from + int64_t(length * 0)}).second;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
     "name": "a condition of one node is checked in all",
     "file": "src/symbolic/explore/explorer.cpp",
     "old": "tells ? open[number] : Ranges::everywhere);",

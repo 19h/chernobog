@@ -1,5 +1,6 @@
 #include "regions.hpp"
 #include <algorithm>
+#include <stdexcept>
 
 namespace chernobog::symbolic
 {
@@ -72,9 +73,13 @@ Regions::Origins Regions::bit_of(Term object) const
 
 void Regions::add_origin(Term input, const std::set<Term, IsOlder> &objects)
 {
-    Origins &origins = origins_[input];
+    Origins added = 0;
     for (Term object : objects)
-        origins |= bit_of(object);
+        added |= bit_of(object);
+    const auto [found, is_new] = origins_.emplace(input, added);
+    // Other answers would depend on the old ones.
+    if (!is_new && (added & ~found->second) != 0)
+        throw std::logic_error("the origin of an input comes too late");
 }
 
 std::set<Term, IsOlder> Regions::find_origins(Term term)
