@@ -39,6 +39,18 @@ such part is a *window*.
 | `--record-limit N` | Ends after `N` instructions |
 | `--record-module M` | Use it for a machine, too: chernobog then knows where the image is |
 
+| What rax runs | Order and coverage | Registers and memory |
+|---|---|---|
+| x86-64, i386, AArch64, RV64, ARM and Thumb programs; machines with these CPUs | yes | yes |
+| Machines with a GSC board | yes | registers |
+| Machines with a Cortex-M or Hexagon CPU | yes | no |
+| A machine with `--backend kvm` or `hvf` | no | no |
+
+Without `full` or `--record-with vectors`, a recording has no vector registers. The
+[guide of rax](https://github.com/HexRaysSA/rax/blob/master/docs/operations/observability.md#registers-and-memory-in-recordings)
+lists the registers of each architecture. Notes in the pseudocode also need the decompiler
+for it.
+
 ## Read
 
 | In | Use |

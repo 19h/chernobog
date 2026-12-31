@@ -139,5 +139,6 @@ counted and marked as gaps.
 
 ## Format
 
-[rax](https://github.com/HexRaysSA/rax) defines the format. `chernobog-trace --version`
-prints the version that it reads.
+[rax](https://github.com/HexRaysSA/rax) defines the format, which is still a draft.
+`chernobog-trace --version` prints the version that it reads. Files of other versions are
+refused.

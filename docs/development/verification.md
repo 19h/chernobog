@@ -40,6 +40,7 @@ lists the cases that are known to be wrong.
 | Dispatcher paths, stack aliases | Compiled pseudocode against the native program: results and calls | The functions of one fixture | `tests/test_hikari_dispatch.py` |
 | VM region summaries | Captured transitions and native observations | Local dispatch sequences, not whole handlers | [VM region records](../records/vm-regions/README.md) |
 | Recordings | Programs whose instructions are known one by one, and the published test vectors of the format | Reader, queries, IDA windows | [Testing](testing.md#recordings-from-end-to-end) |
+| Registers and memory from recordings | In rax: a debugger that steps the program, and the CPU and memory of a stepped machine. Here: the digests of what rax restores | x86-64, i386, AArch64, RV64, ARM and Thumb programs; machines with x86-64, AArch64, RV64 and 32-bit Arm CPUs | [Test vectors](../../tests/fixtures/trace/README.md), `chernobog.trace_format`, `chernobog.trace_state` |
 
 ## On protected programs
 
