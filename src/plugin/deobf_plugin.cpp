@@ -7,6 +7,7 @@
 #include "idc_api.h"
 #include "../common/hexrays_compat.h"
 #include "../common/hexrays_handshake.hpp"
+#include "../common/quiet_microcode.hpp"
 #include <chernobog/build_provenance.hpp>
 
 // Include component headers to trigger registration
@@ -464,6 +465,8 @@ static ssize_t idaapi hexrays_callback(void *ud, hexrays_event_t event, va_list 
 {
     chernobog_plugmod_t *self = static_cast<chernobog_plugmod_t *>(ud);
     if (self == nullptr || get_dbctx_id() != self->database_id)
+        return 0;
+    if (chernobog::QuietMicrocode::is_active())
         return 0;
 
     // Debug: log all events

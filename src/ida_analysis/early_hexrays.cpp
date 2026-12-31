@@ -1,5 +1,6 @@
 #include "early_hexrays.hpp"
 #include "arm64e_hexrays.hpp"
+#include "../common/quiet_microcode.hpp"
 #include "../deobf/handlers/indirect_branch.h"
 #include "../deobf/handlers/mba_smt_generated.hpp"
 
@@ -1431,6 +1432,8 @@ struct EarlyHexRaysAnalysis::Impl final : microcode_filter_t
 
     bool match(codegen_t &codegen) override
     {
+        if (QuietMicrocode::is_active())
+            return false;
         if (get_dbctx_id() == owner_database &&
             (matches_arm64e_primitive(codegen) ||
              indirect_branch_handler_t::is_projected_return(codegen)))

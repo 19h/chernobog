@@ -30,6 +30,7 @@
 #include "handlers/ctree_const_fold.h"
 #include "execution_policy.hpp"
 #include "rules/rule_registry.h"
+#include "../common/quiet_microcode.hpp"
 #include "../hybrid/session.hpp"
 #include "../hybrid/z3_bridge.hpp"
 #include "../hybrid/solver_inspection.hpp"
@@ -670,7 +671,7 @@ int idaapi chernobog_optblock_t::func(mblock_t *blk)
     optblock_debug("[optblock] func() called\n");
 
     // Debug: log every call to see if we're being invoked
-    if (get_dbctx_id() != owner_database_)
+    if (get_dbctx_id() != owner_database_ || chernobog::QuietMicrocode::is_active())
         return 0;
     if (!blk || !blk->mba)
     {
@@ -912,7 +913,7 @@ chernobog_t::~chernobog_t() {}
 //--------------------------------------------------------------------------
 int idaapi chernobog_t::func(mblock_t *blk, minsn_t *ins, int optflags)
 {
-    if (get_dbctx_id() != owner_database_)
+    if (get_dbctx_id() != owner_database_ || chernobog::QuietMicrocode::is_active())
         return 0;
     if (!blk || !ins)
     {
