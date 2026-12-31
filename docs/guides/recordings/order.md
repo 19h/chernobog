@@ -71,6 +71,9 @@ the solver has looked at the expression, and `result` is the best of these resul
 `omitted` tells why recordings had no say: none is attached, one is not loaded yet, its place
 in the program is not known, or asking it took too long.
 
+The tab *Solver order* of the [evidence workspace](../evidence-workspace.md) shows the same for
+one function.
+
 ## The same order each time
 
 By default, asking the recordings may take 250 milliseconds before each decompilation.

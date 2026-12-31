@@ -66,6 +66,9 @@ based on:
 With `with`, several recordings are asked together: a number, a name, or a tag for a
 [group](compare.md#groups). One that disagrees is enough.
 
+For one function, the [evidence workspace](../evidence-workspace.md#recorded-observations) shows
+what each attached recording has seen, with everything that tells where it comes from.
+
 ## What a disagreement means
 
 - **An assumption is not true.** Options that permit more, such as constants in writable

@@ -16,6 +16,8 @@ import random
 import sys
 import time
 
+import ida_bytes
+import ida_hexrays
 import ida_kernwin
 from PySide6 import QtCore, QtWidgets
 
@@ -453,11 +455,14 @@ def check_actions(module, function, rows):
     return bool(row)
 
 
+def called_functions():
+    return ask("calls", 0, count=True, functions=True, limit=200)["rows"]
+
+
 def check_evidence(module):
     """The older window about strings has them, too."""
-    found = ask("calls", 0, count=True, functions=True, limit=200)["rows"]
     function = snapshot = None
-    for row in found:
+    for row in called_functions():
         if row["database_address"]:
             function = int(row["database_address"], 16)
             snapshot = chernobog_evidence.load_inspection(function)
@@ -488,6 +493,72 @@ def check_evidence(module):
     form.Close(ida_kernwin.PluginForm.WCLS_SAVE)
     module.hub.refresh()
     return len(snapshot["recorded"]["rows"])
+
+
+def check_observations(module):
+    """The same window has what recordings have seen, apart from the runs of rax."""
+    found = (row["database_address"] for row in called_functions())
+    functions = [int(address, 16) for address in found if address]
+    # At best one about which IDA concludes something, too.
+    function = next(
+        (
+            function
+            for function in functions
+            if len(chernobog_evidence.observe(function).observations["rows"]) > 1
+        ),
+        functions[0],
+    )
+    ask("priority", mode="observed", deterministic=True)
+    ida_hexrays.mark_cfunc_dirty(function)
+    ida_hexrays.decompile(function)
+    form = chernobog_evidence.EvidenceForm(function, chernobog_evidence.load_inspection(function))
+    form.Show("observations", options=ida_kernwin.PluginForm.WOPN_PERSIST)
+    QtWidgets.QApplication.processEvents()
+    table, order = form.tables["observations"], form.tables["solver_order"]
+    rows = form.observed.observations["rows"]
+    require(rows and table.topLevelItemCount() == len(rows), "observations")
+    require(order.topLevelItemCount() == len(form.observed.checks["rows"]), "checks")
+    form.tabs.setCurrentWidget(table)
+    table.setCurrentItem(table.topLevelItem(0))
+
+    # What is shown is what the recording has.
+    seen = json.loads(form.detail.toPlainText().split("\n\n", 1)[1])
+    event = ask("events", 0, events="%d:%d" % (seen["event"], seen["event"] + 1))["rows"][0]
+    for name in ("event", "lane", "process", "context", "window", "address", "database_address"):
+        require(seen[name] == event[name], "%s: %s" % (name, seen[name]))
+    require(seen["recording"]["identity"] == ask("status", 0)["details"]["identity"], "whose")
+    for name in ("module", "mapping", "completeness", "captured", "not_captured", "type"):
+        require(seen[name], "no " + name)
+    require("no proof" in form.detail.toPlainText(), "what it is not")
+    require(form.jump.isEnabled(), "its place")
+    take_picture(form.parent, "observations")
+
+    def is_current():
+        form.observed.next_time = 0
+        form.poll()
+        is_marked = "(historical)" in table.topLevelItem(0).text(2)
+        require(is_marked != form.jump.isEnabled(), "a mark and no way to it")
+        return not is_marked
+
+    require(is_current(), "nothing has changed")
+    ask("select", 0, keep_active=True, events="0:1")
+    require(not is_current(), "another part of the recording")
+    ask("select", 0, keep_active=True, everything=True)
+    require(is_current(), "the same part again")
+    place = int(seen["database_address"], 16)
+    byte = ida_bytes.get_byte(place)
+    ida_bytes.patch_byte(place, byte ^ 1)
+    require(not is_current(), "other code")
+    ida_bytes.patch_byte(place, byte)
+    require(is_current(), "the same code again")
+    for index in range(order.topLevelItemCount()):
+        order.setCurrentItem(order.topLevelItem(index))
+        require("only choose the order" in form.detail.toPlainText(), form.detail.toPlainText())
+    checks = order.topLevelItemCount()
+    ask("priority", mode="off", deterministic=False)
+    form.Close(ida_kernwin.PluginForm.WCLS_SAVE)
+    module.hub.refresh()
+    return len(rows), checks
 
 
 def check_speed(module, events):
@@ -570,6 +641,7 @@ def use_windows():
         check_actions(module, function, answer["rows"])
         say("%d texts in the evidence" % check_evidence(module))
         check_speed(module, events)
+    say("%d observations and %d checks in the evidence" % check_observations(module))
 
     ask("detach", 0)
     hub.refresh()

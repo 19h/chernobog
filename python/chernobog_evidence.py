@@ -284,6 +284,31 @@ def load_recorded_strings(ea):
     return result
 
 
+class NothingObserved:
+    """For an installation without the windows for recordings."""
+
+    observations = checks = {"rows": []}
+
+    def poll(self):
+        pass
+
+    def is_current(self, _row):
+        return False
+
+    def describe(self):
+        return "recorded observations unavailable: the windows for recordings are not installed"
+
+
+def observe(ea):
+    """What attached recordings have seen of a function, apart from the runs of rax."""
+    try:
+        from chernobog_trace.evidence import Observed
+        from chernobog_trace.places import function_range
+    except ImportError:
+        return NothingObserved()
+    return Observed(ea, lambda: function_range(ea))
+
+
 def load_inspection(ea):
     snapshot = api("chernobog_evidence_view", ea)
     native = api("chernobog_native_evidence", ea)
@@ -309,6 +334,7 @@ def load_inspection(ea):
     snapshot["vm_states"] = api("chernobog_vm_transitions", ea)
     snapshot["solver"] = api("chernobog_solver_evidence", ea)
     snapshot["recorded"] = load_recorded_strings(ea)
+    snapshot["observed"] = observe(ea)
     return snapshot
 
 
@@ -406,6 +432,7 @@ if ida_kernwin.is_idaq():
             self.queries = snapshot.get("solver") or api("chernobog_solver_evidence", ea)
             self.recorded = snapshot.get("recorded") or load_recorded_strings(ea)
             self.recorded_current = False
+            self.observed = snapshot.get("observed") or observe(ea)
             self.site = self.run = self.allocation = None
             self.selected = {}
             self.current = False
@@ -462,6 +489,8 @@ if ida_kernwin.is_idaq():
                 ("solver", "SMT queries"),
                 ("vm", "VM candidates"),
                 ("vm_states", "VM states"),
+                ("observations", "Recorded observations"),
+                ("solver_order", "Solver order"),
             ):
                 table = QtWidgets.QTreeWidget()
                 table.setHeaderLabels(
@@ -497,6 +526,14 @@ if ida_kernwin.is_idaq():
                 )
                 if key == "use_strings":
                     table.setHeaderLabels(["Text", "Run / seed", "Observation", "Call site"])
+                if key == "observations":
+                    table.setHeaderLabels(
+                        ["Observation", "Recording / event", "Result", "Source / address"]
+                    )
+                if key == "solver_order":
+                    table.setHeaderLabels(
+                        ["Order / reason", "Recording / event", "Result", "Instruction / cause"]
+                    )
                 table.setRootIsDecorated(False)
                 # IDA themes can override the base brush without overriding
                 # AlternateBase, producing unreadable light rows in dark mode.
@@ -575,6 +612,8 @@ if ida_kernwin.is_idaq():
             self.populate("solver", self.queries.get("records", []))
             self.populate("vm", self.vm.get("records", []))
             self.populate("vm_states", self.vm_states.get("states", []))
+            self.populate("observations", self.observed.observations["rows"])
+            self.populate("solver_order", self.observed.checks["rows"])
             self.show_detail(
                 {"inspection": "Select a flow node, event, allocation, run stop or branch claim."}
             )
@@ -606,6 +645,18 @@ if ida_kernwin.is_idaq():
                             row["run"] + " / " + row["seed"],
                             row["producer"] + prefix,
                             row["site"],
+                        ]
+                    )
+                    item.setData(0, QtCore.Qt.ItemDataRole.UserRole, row)
+                    table.addTopLevelItem(item)
+                    continue
+                if key in ("observations", "solver_order"):
+                    item = QtWidgets.QTreeWidgetItem(
+                        [
+                            row["value"],
+                            " / ".join(text for text in (row["run"], row["seed"]) if text),
+                            row["result"],
+                            row["site"] + " " + row["address"],
                         ]
                     )
                     item.setData(0, QtCore.Qt.ItemDataRole.UserRole, row)
@@ -724,6 +775,8 @@ if ida_kernwin.is_idaq():
         def record_current(self, row):
             if row.get("kind") == "recorded-string":
                 return self.recorded_current
+            if row.get("kind") in ("recorded-observation", "scheduled-check"):
+                return self.observed.is_current(row)
             if "decision" in row and "site_bytes" in row:
                 return row["site"] in self.condition_sources
             if "vm_state" in row:
@@ -781,7 +834,16 @@ if ida_kernwin.is_idaq():
                     row.get(k) for k in ("run", "seed", "allocation", "generation")
                 )
                 self.update_events()
-            elif key in ("claims", "native", "conditions", "solver", "vm", "use_strings"):
+            elif key in (
+                "claims",
+                "native",
+                "conditions",
+                "solver",
+                "vm",
+                "use_strings",
+                "observations",
+                "solver_order",
+            ):
                 self.site, self.run, self.allocation = row["site"], None, None
                 self.run_filter.setCurrentIndex(0)
                 self.update_events()
@@ -909,6 +971,23 @@ if ida_kernwin.is_idaq():
                     + "\n\nProvenance:\n"
                     + json.dumps(detail, indent=2)
                 )
+            elif row.get("kind") == "recorded-observation":
+                # The runs of rax have nothing to do with it.
+                text = (
+                    "Seen in an execution recording. This is no proof, and no analysis uses it.\n"
+                    + "Current: "
+                    + str(detail["current"])
+                    + "\n\n"
+                    + json.dumps(row["observation"], indent=2)
+                )
+            elif row.get("kind") == "scheduled-check":
+                text = (
+                    "Recordings can only choose the order. The result has a proof of its own.\n"
+                    + "Current: "
+                    + str(detail["current"])
+                    + "\n\n"
+                    + json.dumps({"check": row["check"], "schedule": row["schedule"]}, indent=2)
+                )
             else:
                 text = json.dumps(detail, indent=2)
                 if "vm_state" in row:
@@ -1031,6 +1110,7 @@ if ida_kernwin.is_idaq():
                 self.native_current = set()
             state = recording_state()[0]
             self.recorded_current = state is not None and state == self.recorded["state"]
+            self.observed.poll()
             self.condition_sources = matching_condition_sources(self.conditions)
             try:
                 self.solver_sources_current = current_solver_sources(
@@ -1066,6 +1146,13 @@ if ida_kernwin.is_idaq():
                         else "historical / unavailable"
                     ),
                 )
+            for key in ("observations", "solver_order"):
+                table = self.tables[key]
+                for index in range(table.topLevelItemCount()):
+                    item = table.topLevelItem(index)
+                    row = item.data(0, QtCore.Qt.ItemDataRole.UserRole)
+                    historical = "" if self.record_current(row) else " (historical)"
+                    item.setText(2, row["result"] + historical)
             solver_table = self.tables["solver"]
             for index in range(solver_table.topLevelItemCount()):
                 item = solver_table.topLevelItem(index)
@@ -1156,6 +1243,8 @@ if ida_kernwin.is_idaq():
                     + str(self.recorded["count"])
                     + ("" if self.recorded_current else " (historical)")
                 )
+                + " | "
+                + self.observed.describe()
                 + " | omitted "
                 + json.dumps(self.snapshot.get("omitted", {}))
                 + " | static capture truncated: "
@@ -1194,6 +1283,7 @@ if ida_kernwin.is_idaq():
                 self.vm = snapshot["vm"]
                 self.vm_states = snapshot["vm_states"]
                 self.recorded = snapshot["recorded"]
+                self.observed = snapshot["observed"]
                 self.rebuild()
                 self.poll()
             except (RuntimeError, ValueError):
@@ -2189,6 +2279,8 @@ class EvidenceAction(ida_kernwin.action_handler_t):
                 and not snapshot["solver"].get("records")
                 and not snapshot["vm"].get("records")
                 and not snapshot["recorded"]["rows"]
+                and not snapshot["observed"].observations["rows"]
+                and not snapshot["observed"].checks["rows"]
             ):
                 ida_kernwin.msg("[chernobog] No captured evidence for this function.\n")
                 return 0
