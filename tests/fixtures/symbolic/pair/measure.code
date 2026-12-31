@@ -1,0 +1,162 @@
+chernobog code 1
+name measure
+architecture x86-64 64
+start 2011e0
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 144 1 t0
+temporary 160 8 t1
+temporary 192 1 t3
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 256 2 ds
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 2011e0 5
+%0 number 32 ffffffff
+%1 write %0 160
+%2 write %0 8
+%3 zero-extend 64 %0
+%4 write %3 8
+at 2011e5 11
+go
+to 2
+block 2
+at 2011f0 2
+%0 number 32 1
+%1 read 32 8
+%2 add 32 %0 %1
+%3 xor 32 %0 %2
+%4 xor 32 %1 %2
+%5 and 32 %3 %4
+%6 extract 1 %5 31
+%7 zero-extend 8 %6
+%8 write %7 3
+%9 number 32 1
+%10 add 32 %1 %9
+%11 write %10 8
+%12 number 32 0
+%13 equal 1 %10 %12
+%14 zero-extend 8 %13
+%15 write %14 1
+%16 number 32 0
+%17 subtract 32 %10 %16
+%18 parity 1 %17
+%19 zero-extend 8 %18
+%20 write %19 4
+%21 extract 1 %10 31
+%22 zero-extend 8 %21
+%23 write %22 2
+%24 zero-extend 64 %10
+%25 write %24 8
+at 2011f2 3
+%26 read 64 56
+%27 write %26 208
+%28 read 16 256
+%29 write %28 216
+%30 load 8 %26
+%31 write %30 144
+%32 number 8 0
+%33 write %32 160
+%34 below 1 %30 %32
+%35 zero-extend 8 %34
+%36 write %35 0
+%37 subtract 8 %30 %32
+%38 xor 8 %30 %32
+%39 xor 8 %30 %37
+%40 and 8 %38 %39
+%41 extract 1 %40 7
+%42 zero-extend 8 %41
+%43 write %42 3
+%44 subtract 8 %30 %32
+%45 write %44 144
+%46 number 8 0
+%47 equal 1 %44 %46
+%48 zero-extend 8 %47
+%49 write %48 1
+%50 number 8 0
+%51 subtract 8 %44 %50
+%52 parity 1 %51
+%53 zero-extend 8 %52
+%54 write %53 4
+%55 extract 1 %44 7
+%56 zero-extend 8 %55
+%57 write %56 2
+at 2011f5 4
+%58 read 64 56
+%59 write %58 160
+%60 number 64 1
+%61 add 64 %58 %60
+%62 write %61 160
+%63 write %61 56
+at 2011f9 2
+%64 read 16 240
+%65 write %64 216
+%66 address 64 2011f0
+%67 write %66 208
+%68 read 8 1
+%69 number 8 0
+%70 equal 1 %68 %69
+%71 zero-extend 8 %70
+%72 write %71 192
+%73 number 8 0
+%74 equal 1 %71 %73
+%75 not 1 %74
+branch %75
+to 2
+to 3
+block 3
+at 2011fb 1
+%0 read 64 40
+%1 load 64 %0
+%2 number 64 8
+%3 add 64 %0 %2
+%4 write %3 40
+%5 write %1 208
+%6 read 16 240
+%7 write %6 216
+computed %1
+block 4
+stop

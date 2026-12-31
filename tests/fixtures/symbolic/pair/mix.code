@@ -1,0 +1,100 @@
+chernobog code 1
+name mix
+architecture x86-64 64
+start 2011d8
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 160 8 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 2011d8 3
+%0 read 64 56
+%1 write %0 160
+%2 number 64 4
+%3 multiply 64 %2 %0
+%4 write %3 160
+%5 add 64 %0 %3
+%6 write %5 160
+%7 extract 32 %5 0
+%8 write %7 8
+%9 zero-extend 64 %7
+%10 write %9 8
+at 2011db 2
+%11 read 32 64
+%12 read 32 8
+%13 xor 32 %11 %12
+%14 write %13 8
+%15 number 8 0
+%16 write %15 0
+%17 number 8 0
+%18 write %17 3
+%19 number 32 0
+%20 equal 1 %13 %19
+%21 zero-extend 8 %20
+%22 write %21 1
+%23 number 32 0
+%24 subtract 32 %13 %23
+%25 parity 1 %24
+%26 zero-extend 8 %25
+%27 write %26 4
+%28 extract 1 %13 31
+%29 zero-extend 8 %28
+%30 write %29 2
+%31 zero-extend 64 %13
+%32 write %31 8
+at 2011dd 1
+%33 read 64 40
+%34 load 64 %33
+%35 number 64 8
+%36 add 64 %33 %35
+%37 write %36 40
+%38 write %34 208
+%39 read 16 240
+%40 write %39 216
+computed %34
+block 2
+stop

@@ -598,6 +598,8 @@ target_compile_features(chernobog_mba_sdk PRIVATE cxx_std_17)
 # The reader of execution recordings, with its command line. It needs neither IDA nor rax.
 include(CTest)
 add_subdirectory(src/trace)
+# Formulas for whole functions. This part needs no IDA either.
+add_subdirectory(src/symbolic)
 
 target_link_libraries(
     chernobog PRIVATE chernobog_mba_sdk libz3 chernobog::rax ${_chernobog_thread_libraries}

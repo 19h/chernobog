@@ -1,0 +1,47 @@
+# Formulas that describe a whole function. The library needs neither IDA nor its SDK.
+add_library(chernobog_symbolic_core STATIC code/builder.cpp code/code.cpp code/helpers.cpp
+                                           code/machine.cpp code/number.cpp code/text.cpp)
+add_library(chernobog::symbolic ALIAS chernobog_symbolic_core)
+target_include_directories(chernobog_symbolic_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
+
+# The comparison with execution recordings.
+add_library(chernobog_symbolic_recordings STATIC recordings/translation_check.cpp)
+target_link_libraries(chernobog_symbolic_recordings PUBLIC chernobog_symbolic_core chernobog::trace)
+
+foreach(_library IN ITEMS chernobog_symbolic_core chernobog_symbolic_recordings)
+    target_compile_features(${_library} PUBLIC cxx_std_17)
+    # They become a part of the plugin, too.
+    set_target_properties(
+        ${_library}
+        PROPERTIES CXX_VISIBILITY_PRESET hidden
+                   VISIBILITY_INLINES_HIDDEN ON
+                   POSITION_INDEPENDENT_CODE ON)
+    if(MSVC)
+        target_compile_options(${_library} PRIVATE /W4)
+    else()
+        target_compile_options(${_library} PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
+    endif()
+endforeach()
+
+if(BUILD_TESTING)
+    get_filename_component(_symbolic_tests "${CMAKE_CURRENT_SOURCE_DIR}/../../tests" ABSOLUTE)
+    add_executable(chernobog_symbolic_code_tests "${_symbolic_tests}/symbolic_code_tests.cpp")
+    target_link_libraries(chernobog_symbolic_code_tests PRIVATE chernobog::symbolic)
+    add_test(NAME chernobog.symbolic_code COMMAND chernobog_symbolic_code_tests)
+    add_executable(chernobog_symbolic_helper_tests "${_symbolic_tests}/symbolic_helper_tests.cpp")
+    target_link_libraries(chernobog_symbolic_helper_tests PRIVATE chernobog::symbolic)
+    add_test(NAME chernobog.symbolic_helpers COMMAND chernobog_symbolic_helper_tests)
+    add_executable(chernobog_symbolic_translation_tests
+                   "${_symbolic_tests}/symbolic_translation_tests.cpp")
+    target_link_libraries(chernobog_symbolic_translation_tests
+                          PRIVATE chernobog_symbolic_recordings)
+    add_test(
+        NAME chernobog.symbolic_translation
+        COMMAND chernobog_symbolic_translation_tests "${_symbolic_tests}/fixtures/symbolic/pair"
+                "${_symbolic_tests}/fixtures/trace")
+
+    # Compares the code of functions, which IDA wrote, with recordings; see
+    # tests/symbolic_corpus.py.
+    add_executable(chernobog_symbolic_check "${_symbolic_tests}/symbolic_check.cpp")
+    target_link_libraries(chernobog_symbolic_check PRIVATE chernobog_symbolic_recordings)
+endif()
