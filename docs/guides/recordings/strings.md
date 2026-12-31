@@ -23,6 +23,7 @@ with `…` at its end is incomplete, and its tip says why.
 
 *Show runtime strings* in the *Chernobog* menu of the disassembly and the pseudocode lists
 the texts of the function at the cursor. On data, it lists the texts that were there. The
+list then [follows the cursor](timeline.md#follow-the-cursor) to other functions or data. The
 tab *Observed strings* of the [evidence workspace](../evidence-workspace.md) has the
 recorded texts of its function, too.
 

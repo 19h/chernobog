@@ -8,7 +8,8 @@ Which code ran, how often, and how recordings differ.
 
 *Chernobog > Execution Coverage* lists the functions of the database with the part of them
 that ran, and chooses the colors in the windows of IDA. Enter goes to the disassembly, `F5`
-to the pseudocode. The context menu opens the [timeline](timeline.md) for a function.
+to the pseudocode. The context menu opens the [timeline](timeline.md) for a function. The
+selected row [follows the cursor](timeline.md#follow-the-cursor) in the code.
 
 *What ran in* chooses the executions:
 

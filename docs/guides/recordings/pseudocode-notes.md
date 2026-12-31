@@ -31,6 +31,11 @@ Point at a line for a hint with more: the most frequent values and their events.
 In the mode `historical` the notes follow the current event of the
 [timeline](timeline.md). This shows a loop or a decoder step by step.
 
+While a window about recordings is open, a click on a line changes this event, because the
+windows [follow the cursor](timeline.md#follow-the-cursor). After a click further up, lines
+that only ran later have no note. To read the notes without that, switch *Follow the cursor*
+off.
+
 ```python
 trace("annotations", 0, mode="standard")
 trace("annotations", 0, mode="standard", filter={"context": 3})   # only one thread

@@ -22,8 +22,9 @@ the recording wrote it before it ran, or when its memory had several versions.
 | Context menu | Goes to the last execution or to what wrote the code, to the memory, or to the disassembly. *All versions of this code* lists every instruction that ran there |
 
 *Show recorded code versions* in the *Chernobog* menu of the disassembly and the pseudocode
-does the same for the instruction at the cursor. When the database has other bytes, the
-text below the list shows them.
+does the same for the instruction at the cursor. The list then
+[follows the cursor](timeline.md#follow-the-cursor) to other instructions. When the database
+has other bytes, the text below the list shows them.
 
 ## Questions
 

@@ -16,7 +16,10 @@ Who called whom, how each call ended, and with which arguments.
 | Function | Which code called a function and what the function called, with the number of calls. Opened, a row lists the single places. *Graph* draws the calls around it, up to 150 functions |
 
 *Show recorded callers* in the *Chernobog* menu of the disassembly and the pseudocode opens
-the last tab for the function at the cursor.
+the last tab for the function at the cursor. The tab then
+[follows the cursor](timeline.md#follow-the-cursor) to other functions, also to those that
+never ran. With *The function of the current event* checked, as it is at first, it shows the
+function of that event instead.
 
 The column *End* is in italics for everything that is not a call with a certain return. The
 line below the tables says [why](#how-far-to-trust-it).
