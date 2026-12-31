@@ -86,6 +86,14 @@ is refused with the reason, and never answered with an empty list.
 **The database is not changed.** Colors, notes and bookmarks are kept outside of it, for the
 recording. Observed calls do not become references.
 
+## Long recordings
+
+A recording of hundreds of millions of instructions opens and moves like a short one. Some
+questions need all of it and take seconds the first time: those about calls, strings and
+allocations, and the notes for code that runs all the time. They run in the background, and
+their answers are kept until the recording is closed.
+[Measurements](../../records/recordings/LARGE_RECORDINGS.md).
+
 ## Examples
 
 The examples on these pages use a file in this repository, so that you can repeat them:

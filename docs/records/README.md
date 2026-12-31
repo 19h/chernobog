@@ -17,6 +17,7 @@ Use a record to answer "was this ever measured, and on what?"
 | [Strings](strings/README.md) | Use-time strings, read streams, allocation lifetimes, static transforms |
 | [VM regions](vm-regions/README.md) | Region capture, local summaries, transition checks, the evidence workspace |
 | [WARBIRD](warbird/README.md) | Versions of the semantic model, and sweeps over the known entries |
+| [Recordings](recordings/README.md) | Time and memory for large recordings |
 | [Samples](samples/README.md) | Paired corpora, supplied binaries, process oracles, Hikari fixtures |
 
 [VMP_IMPLEMENTATION.md](VMP_IMPLEMENTATION.md) is the ledger of the VMP work: one
