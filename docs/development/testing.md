@@ -133,6 +133,10 @@ that does nothing else.
 `tests/trace_corpus.py` makes the [recordings for tests](../../tests/fixtures/trace/README.md)
 again and compares them with those in the repository.
 
+`tests/symbolic_corpus.py` builds and records
+[programs with functions of known meaning](../../tests/fixtures/symbolic/README.md), and
+lists the functions that they called.
+
 ## Measurements and archives
 
 | Scripts | Do |
