@@ -127,44 +127,44 @@ at 2012d3 6
 at 2012d9 3
 %26 number 64 1
 %27 read 64 24
-%28 add 64 %26 %27
-%29 xor 64 %26 %28
-%30 xor 64 %27 %28
-%31 and 64 %29 %30
-%32 extract 1 %31 63
-%33 zero-extend 8 %32
-%34 write %33 3
-%35 number 64 1
-%36 add 64 %27 %35
-%37 write %36 24
-%38 number 64 0
-%39 equal 1 %36 %38
-%40 zero-extend 8 %39
-%41 write %40 1
-%42 number 64 0
-%43 subtract 64 %36 %42
-%44 parity 1 %43
-%45 zero-extend 8 %44
-%46 write %45 4
-%47 extract 1 %36 63
-%48 zero-extend 8 %47
-%49 write %48 2
+%28 not 64 %27
+%29 less 1 %28 %26
+%30 add 64 %26 %27
+%31 extract 1 %30 63
+%32 not 1 %29
+%33 xor 1 %31 %32
+%34 zero-extend 8 %33
+%35 write %34 3
+%36 number 64 1
+%37 add 64 %27 %36
+%38 write %37 24
+%39 number 64 0
+%40 equal 1 %37 %39
+%41 zero-extend 8 %40
+%42 write %41 1
+%43 number 64 0
+%44 subtract 64 %37 %43
+%45 parity 1 %44
+%46 zero-extend 8 %45
+%47 write %46 4
+%48 extract 1 %37 63
+%49 zero-extend 8 %48
+%50 write %49 2
 at 2012dc 4
-%50 number 64 5
-%51 write %50 160
-%52 read 64 24
-%53 write %52 144
-%54 below 1 %52 %50
-%55 zero-extend 8 %54
-%56 write %55 0
-%57 subtract 64 %52 %50
-%58 xor 64 %52 %50
-%59 xor 64 %52 %57
-%60 and 64 %58 %59
-%61 extract 1 %60 63
+%51 number 64 5
+%52 write %51 160
+%53 read 64 24
+%54 write %53 144
+%55 below 1 %53 %51
+%56 zero-extend 8 %55
+%57 write %56 0
+%58 subtract 64 %53 %51
+%59 extract 1 %58 63
+%60 less 1 %53 %51
+%61 xor 1 %59 %60
 %62 zero-extend 8 %61
 %63 write %62 3
-%64 subtract 64 %52 %50
+%64 subtract 64 %53 %51
 %65 write %64 144
 %66 number 64 0
 %67 equal 1 %64 %66

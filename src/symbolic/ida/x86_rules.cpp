@@ -795,15 +795,19 @@ class Rule
                                : i_.itype == NN_neg || i_.itype == NN_cmpxchg ? old
                                                                               : read(i_.Op2);
         uint32_t result, carry, overflow;
+        const auto is_less = [&](uint32_t a, uint32_t c) { return b().calculate(Op::less, a, c); };
+        // Whether the exact result is below zero. The result can have another sign.
+        uint32_t is_negative;
         // The carry goes into the result at the end, so that it cannot be lost.
-        const auto add_carry = [&](Op op)
+        const auto add_carry = [&](Op op, uint32_t is_negative_with_it)
         {
-            const uint32_t part = result;
-            const uint32_t old_carry = b().resize(flag(mr_cf), bits);
+            const uint32_t part = result, old_flag = flag(mr_cf);
+            const uint32_t old_carry = b().resize(old_flag, bits);
             result = b().calculate(op, part, old_carry);
             const uint32_t second = op == Op::add ? b().calculate(Op::below, result, part)
                                                   : b().calculate(Op::below, part, old_carry);
             carry = b().calculate(Op::bit_or, carry, second);
+            is_negative = b().choose(old_flag, is_negative_with_it, is_negative);
         };
         switch (i_.itype)
         {
@@ -814,11 +818,12 @@ class Rule
         {
             result = b().calculate(Op::add, left, right);
             carry = b().calculate(Op::below, result, left);
+            // left + right < 0 is left <= ~right, because -right is ~right + 1.
+            const uint32_t limit = b().calculate(Op::bit_not, right);
+            is_negative = b().invert(is_less(limit, left));
             if (i_.itype == NN_adc)
-                add_carry(Op::add);
-            const uint32_t first = b().calculate(Op::bit_xor, left, result);
-            const uint32_t second = b().calculate(Op::bit_xor, right, result);
-            overflow = sign_of(b().calculate(Op::bit_and, first, second));
+                add_carry(Op::add, is_less(left, limit));
+            overflow = b().calculate(Op::bit_xor, sign_of(result), is_negative);
             break;
         }
         case NN_sub:
@@ -830,11 +835,10 @@ class Rule
         {
             result = b().calculate(Op::subtract, left, right);
             carry = b().calculate(Op::below, left, right);
+            is_negative = is_less(left, right);
             if (i_.itype == NN_sbb)
-                add_carry(Op::subtract);
-            const uint32_t first = b().calculate(Op::bit_xor, left, right);
-            const uint32_t second = b().calculate(Op::bit_xor, left, result);
-            overflow = sign_of(b().calculate(Op::bit_and, first, second));
+                add_carry(Op::subtract, b().invert(is_less(right, left)));
+            overflow = b().calculate(Op::bit_xor, sign_of(result), is_negative);
             break;
         }
         default:

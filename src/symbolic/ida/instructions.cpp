@@ -517,21 +517,20 @@ uint32_t Translator::evaluate(const minsn_t &instruction, uint32_t bits, uint32_
     }
     case m_ofadd:
     {
-        // Both operands have another sign than the sum.
+        // The sum has a wrong sign. It should have one when left < -right, that is, unless
+        // ~right < left.
         const auto [left, right] = read_pair();
-        const uint32_t sum = b.calculate(Op::add, left, right);
-        const uint32_t first = b.calculate(Op::bit_xor, left, sum);
-        const uint32_t second = b.calculate(Op::bit_xor, right, sum);
-        return b.resize(sign_of(b.calculate(Op::bit_and, first, second)), bits);
+        const uint32_t is_positive = b.calculate(Op::less, b.calculate(Op::bit_not, right), left);
+        const uint32_t sign = sign_of(b.calculate(Op::add, left, right));
+        return b.resize(b.calculate(Op::bit_xor, sign, b.invert(is_positive)), bits);
     }
     case m_seto:
     {
-        // The operands have different signs, and the difference has another one than the first.
+        // The difference has a wrong sign. In this form, a comparison of both flags is
+        // left < right again.
         const auto [left, right] = read_pair();
-        const uint32_t difference = b.calculate(Op::subtract, left, right);
-        const uint32_t first = b.calculate(Op::bit_xor, left, right);
-        const uint32_t second = b.calculate(Op::bit_xor, left, difference);
-        return b.resize(sign_of(b.calculate(Op::bit_and, first, second)), bits);
+        const uint32_t sign = sign_of(b.calculate(Op::subtract, left, right));
+        return b.resize(b.calculate(Op::bit_xor, sign, b.calculate(Op::less, left, right)), bits);
     }
     case m_cfshl:
     case m_cfshr:

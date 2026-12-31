@@ -102,46 +102,45 @@ at 201280 3
 %14 zero-extend 8 %13
 %15 write %14 0
 %16 subtract 32 %11 %9
-%17 xor 32 %11 %9
-%18 xor 32 %11 %16
-%19 and 32 %17 %18
-%20 extract 1 %19 31
-%21 zero-extend 8 %20
-%22 write %21 3
-%23 subtract 32 %11 %9
-%24 write %23 144
-%25 number 32 0
-%26 equal 1 %23 %25
-%27 zero-extend 8 %26
-%28 write %27 1
-%29 number 32 0
-%30 subtract 32 %23 %29
-%31 parity 1 %30
-%32 zero-extend 8 %31
-%33 write %32 4
-%34 extract 1 %23 31
-%35 zero-extend 8 %34
-%36 write %35 2
+%17 extract 1 %16 31
+%18 less 1 %11 %9
+%19 xor 1 %17 %18
+%20 zero-extend 8 %19
+%21 write %20 3
+%22 subtract 32 %11 %9
+%23 write %22 144
+%24 number 32 0
+%25 equal 1 %22 %24
+%26 zero-extend 8 %25
+%27 write %26 1
+%28 number 32 0
+%29 subtract 32 %22 %28
+%30 parity 1 %29
+%31 zero-extend 8 %30
+%32 write %31 4
+%33 extract 1 %22 31
+%34 zero-extend 8 %33
+%35 write %34 2
 at 201283 2
-%37 read 16 240
-%38 write %37 216
-%39 address 64 201298
-%40 write %39 208
-%41 read 8 2
-%42 read 8 3
-%43 xor 8 %41 %42
-%44 write %43 192
-%45 read 8 1
-%46 or 8 %43 %45
-%47 write %46 192
-%48 number 8 0
-%49 equal 1 %46 %48
-%50 zero-extend 8 %49
-%51 write %50 192
-%52 number 8 0
-%53 equal 1 %50 %52
-%54 not 1 %53
-branch %54
+%36 read 16 240
+%37 write %36 216
+%38 address 64 201298
+%39 write %38 208
+%40 read 8 2
+%41 read 8 3
+%42 xor 8 %40 %41
+%43 write %42 192
+%44 read 8 1
+%45 or 8 %42 %44
+%46 write %45 192
+%47 number 8 0
+%48 equal 1 %45 %47
+%49 zero-extend 8 %48
+%50 write %49 192
+%51 number 8 0
+%52 equal 1 %49 %51
+%53 not 1 %52
+branch %53
 to 7
 to 3
 block 3
@@ -285,45 +284,46 @@ at 2012a1 3
 %17 load 32 %13
 %18 write %17 144
 %19 number 32 1
-%20 add 32 %19 %17
-%21 xor 32 %19 %20
-%22 xor 32 %17 %20
-%23 and 32 %21 %22
-%24 extract 1 %23 31
-%25 zero-extend 8 %24
-%26 write %25 3
-%27 number 32 1
-%28 add 32 %17 %27
-%29 write %28 144
-%30 number 32 0
-%31 equal 1 %28 %30
-%32 zero-extend 8 %31
-%33 write %32 1
-%34 number 32 0
-%35 subtract 32 %28 %34
-%36 parity 1 %35
-%37 zero-extend 8 %36
-%38 write %37 4
-%39 extract 1 %28 31
-%40 zero-extend 8 %39
-%41 write %40 2
-%42 store %13 %28
+%20 not 32 %17
+%21 less 1 %20 %19
+%22 add 32 %19 %17
+%23 extract 1 %22 31
+%24 not 1 %21
+%25 xor 1 %23 %24
+%26 zero-extend 8 %25
+%27 write %26 3
+%28 number 32 1
+%29 add 32 %17 %28
+%30 write %29 144
+%31 number 32 0
+%32 equal 1 %29 %31
+%33 zero-extend 8 %32
+%34 write %33 1
+%35 number 32 0
+%36 subtract 32 %29 %35
+%37 parity 1 %36
+%38 zero-extend 8 %37
+%39 write %38 4
+%40 extract 1 %29 31
+%41 zero-extend 8 %40
+%42 write %41 2
+%43 store %13 %29
 at 2012a4 1
-%43 read 64 40
-%44 load 64 %43
-%45 number 64 8
-%46 add 64 %43 %45
-%47 write %46 40
-%48 write %44 32
+%44 read 64 40
+%45 load 64 %44
+%46 number 64 8
+%47 add 64 %44 %46
+%48 write %47 40
+%49 write %45 32
 at 2012a5 1
-%49 read 64 40
-%50 load 64 %49
-%51 number 64 8
-%52 add 64 %49 %51
-%53 write %52 40
-%54 write %50 208
-%55 read 16 240
-%56 write %55 216
-computed %50
+%50 read 64 40
+%51 load 64 %50
+%52 number 64 8
+%53 add 64 %50 %52
+%54 write %53 40
+%55 write %51 208
+%56 read 16 240
+%57 write %56 216
+computed %51
 block 8
 stop
