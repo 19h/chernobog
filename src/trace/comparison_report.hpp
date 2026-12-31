@@ -22,6 +22,8 @@ struct ComparisonOrder
     // Position in the list of wanted rows, and how many of them.
     uint64_t from = 0;
     size_t limit = 0;
+    // How many values a row lists. There are never more than twice `ValueSet::most`.
+    size_t values = 2 * ValueSet::most;
 };
 constexpr size_t default_differences = 100;
 
@@ -46,6 +48,19 @@ ComparisonRows describe_branches(const Comparison &comparison, const ComparisonO
 ComparisonRows describe_calls(const Comparison &comparison, const ComparisonOrder &order,
                               Progress *progress = nullptr);
 ComparisonRows describe_functions(const Comparison &comparison, const ComparisonOrder &order,
+                                  Progress *progress = nullptr);
+// Arguments and results of functions that both sides called, with their "values".
+ComparisonRows describe_arguments(const Comparison &comparison, const ComparisonOrder &order,
+                                  Progress *progress = nullptr);
+// Memory of images, with the values that instructions found or left there.
+ComparisonRows describe_used_memory(const Comparison &comparison, const ComparisonOrder &order,
+                                    Progress *progress = nullptr);
+// Texts that instructions used. They cannot be chosen by an address.
+ComparisonRows describe_used_texts(const Comparison &comparison, const ComparisonOrder &order,
+                                   Progress *progress = nullptr);
+// Whether all parts of both sides tell the same about a place. Without `has_same`, only
+// where they do not.
+ComparisonRows describe_consensus(const Comparison &comparison, const ComparisonOrder &order,
                                   Progress *progress = nullptr);
 // The regions of the alignment, and threads without a counterpart.
 ComparisonRows describe_path(const Comparison &comparison, const ComparisonOrder &order,

@@ -1,6 +1,7 @@
 #include "texts.hpp"
 #include "accesses.hpp"
 #include "query.hpp"
+#include "used_pages.hpp"
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -131,36 +132,18 @@ std::vector<Piece> join(std::vector<Piece> pieces)
 
 // ---- Uses of memory ----
 
-// Pages that instructions have used or ran in, in ascending order.
-std::vector<uint64_t> find_used_pages(const Store &store)
-{
-    std::vector<uint64_t> pages;
-    for (size_t lane = 0; lane < store.recording().lanes().size(); ++lane)
-    {
-        const Store::LaneData &data = store.lane(lane);
-        for (const rxt::Index &index : data.index)
-            for (const rxt::Index::PageEntry &page : index.pages)
-                pages.push_back(page.number);
-        for (size_t form = 0; form < data.forms.size(); ++form)
-            pages.push_back(data.forms[form].address >> rxt::page_bits);
-    }
-    std::sort(pages.begin(), pages.end());
-    pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
-    return pages;
-}
-
 // Everything that the work on all segments has in common.
 struct Survey
 {
     const Store &store;
     const History &history;
-    std::vector<uint64_t> pages;
+    UsedPages pages;
     TextFinder::Options options;
     std::atomic<uint64_t> bytes{0};
     std::atomic<bool> is_limited{false};
 
     Survey(const Store &source, Progress *progress)
-        : store(source), history(source.history(progress)), pages(find_used_pages(source))
+        : store(source), history(source.history(progress)), pages(source)
     {
         const rxt::Architecture &architecture = store.recording().config().architecture;
         options.word = architecture.isa == rxt::Isa::aarch32 ? 4 : 8;
@@ -168,13 +151,8 @@ struct Survey
         {
             // Memory is allocated in larger parts, of which not everything is used.
             constexpr uint64_t distance = 256;
-            const uint64_t page = number >> rxt::page_bits;
             // The lowest numbers are something else in every program.
-            if (!page)
-                return false;
-            const auto next = std::lower_bound(pages.begin(), pages.end(), page);
-            return (next != pages.end() && *next - page <= distance) ||
-                   (next != pages.begin() && page - next[-1] <= distance);
+            return number >> rxt::page_bits && pages.has_near(number, distance);
         };
     }
 };

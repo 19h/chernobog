@@ -101,10 +101,8 @@ bool CommonPlace::operator<(const CommonPlace &other) const
     return is_less(form->bytes, other.form->bytes);
 }
 
-std::pair<uint32_t, uint64_t> CommonPlaces::find(size_t recording, uint32_t lane,
-                                                 uint64_t instruction,
-                                                 const std::optional<uint32_t> &space,
-                                                 uint64_t address) const
+CommonAddress CommonPlaces::find(size_t recording, uint32_t lane, uint64_t instruction,
+                                 const std::optional<uint32_t> &space, uint64_t address) const
 {
     const Mapping *const mapping = recordings_[recording].mapping;
     if (mapping && mapping->choice().base)
@@ -149,8 +147,9 @@ uint32_t CommonPlaces::number_of(size_t recording, uint32_t lane, uint32_t form,
     CommonPlace place;
     place.form = &store(recording).lane(lane).forms[form];
     place.recording = uint32_t(recording);
-    std::tie(place.image, place.address) =
-        find(recording, lane, instruction, space, place.form->address);
+    const CommonAddress address = find(recording, lane, instruction, space, place.form->address);
+    place.image = address.image;
+    place.address = address.address;
     place.base = place.form->address - place.address;
     std::atomic<uint32_t> &known = lanes_[recording][lane].known[form];
     if (const uint32_t last = known.load(std::memory_order_relaxed))
@@ -198,12 +197,38 @@ bool PlaceReader::next()
     return true;
 }
 
-void PlaceReader::find(uint32_t form)
+void PlaceReader::number(uint32_t form)
 {
-    const std::optional<uint32_t> space =
-        stays_.empty() ? std::nullopt : stays_[stay_].setting.space;
     numbers_[form] = places_.number_of(recording_, segment_.lane, section_.chunk.forms()[form],
-                                       first_ + begin_, space);
+                                       first_ + begin_, space());
+}
+
+CommonAddress PlaceReader::look_at(uint64_t page, uint64_t address)
+{
+    const CommonAddress found =
+        places_.find(recording_, segment_.lane, first_ + begin_, space(), address);
+    const ComparedRecording &recording = places_.recordings()[recording_];
+    // Somebody can have said that the program is only a part of an image.
+    if (recording.mapping && recording.mapping->choice().base)
+        return found;
+    uint64_t first = page << rxt::page_bits, last = first | ((1 << rxt::page_bits) - 1);
+    // Every border of an image counts, even if the instruction does not find it.
+    const auto part_at = [&](uint64_t border)
+    {
+        if (border <= address)
+            first = std::max(first, border);
+        else
+            last = std::min(last, border - 1);
+    };
+    for (const LoadedImage &image : places_.store(recording_).history().images())
+        if (image.lane == segment_.lane && image.module.size)
+        {
+            part_at(image.module.base);
+            if (image.module.base + image.module.size)
+                part_at(image.module.base + image.module.size);
+        }
+    pages_[page % pages_.size()] = {part_, first, last, found.image, address - found.address};
+    return found;
 }
 
 std::vector<uint32_t> read_places(const CommonPlaces &places, size_t recording, size_t segment,

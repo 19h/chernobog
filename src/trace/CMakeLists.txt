@@ -113,9 +113,14 @@ add_library(
     colors.cpp
     common_images.cpp
     common_places.cpp
+    compared_texts.cpp
+    compared_values.cpp
     comparison.cpp
     comparison_report.cpp
+    comparison_value_report.cpp
+    consensus.cpp
     context_ranges.cpp
+    conventions.cpp
     coverage.cpp
     coverage_request.cpp
     database.cpp
@@ -164,11 +169,13 @@ add_library(
     text_uses.cpp
     texts.cpp
     translations.cpp
+    used_pages.cpp
     value.cpp
     value_mapper.cpp
     value_place.cpp
     value_report.cpp
     value_request.cpp
+    value_sets.cpp
     value_text.cpp
     values.cpp
     workspace.cpp
@@ -263,6 +270,10 @@ if(BUILD_TESTING)
                    "${_trace_root}/tests/trace_comparison_tests.cpp")
     target_link_libraries(chernobog_trace_comparison_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_comparison COMMAND chernobog_trace_comparison_tests)
+    add_executable(chernobog_trace_compared_value_tests
+                   "${_trace_root}/tests/trace_compared_value_tests.cpp")
+    target_link_libraries(chernobog_trace_compared_value_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_compared_value COMMAND chernobog_trace_compared_value_tests)
     add_executable(chernobog_trace_code_tests "${_trace_root}/tests/trace_code_tests.cpp")
     target_link_libraries(chernobog_trace_code_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_code COMMAND chernobog_trace_code_tests)

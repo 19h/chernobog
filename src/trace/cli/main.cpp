@@ -575,11 +575,18 @@ ComparisonRows describe_differences(const Comparison &comparison, const Argument
         arguments.count
             ? 0
             : size_t(std::min<uint64_t>(arguments.limit.value_or(default_differences), max_rows));
+    // People see a few of them at a glance.
+    if (arguments.format == Format::text)
+        order.values = 4;
     const std::string &table = arguments.show;
     return table == "code"        ? describe_code(comparison, order, &progress)
            : table == "branches"  ? describe_branches(comparison, order, &progress)
            : table == "calls"     ? describe_calls(comparison, order, &progress)
            : table == "functions" ? describe_functions(comparison, order, &progress)
+           : table == "values"    ? describe_arguments(comparison, order, &progress)
+           : table == "memory"    ? describe_used_memory(comparison, order, &progress)
+           : table == "strings"   ? describe_used_texts(comparison, order, &progress)
+           : table == "consensus" ? describe_consensus(comparison, order, &progress)
                                   : describe_path(comparison, order, &progress);
 }
 

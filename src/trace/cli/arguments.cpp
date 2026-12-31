@@ -256,7 +256,15 @@ Options for compare:
                        calls      which places each instruction called
                        functions  how often each function was called, and how many
                                   instructions it ran without those of others
-                       path       where the executions differ: what corresponds is
+                       values     arguments and results of the functions that both
+                                  sides called: the first four, and one result
+                       memory     what instructions found or left in the memory of
+                                  images
+                       strings    texts that instructions read or wrote
+                       consensus  whether all recordings of both sides tell the
+                                  same about branches, called places, arguments
+                                  and results
+                       path      where the executions differ: what corresponds is
                                   found with the calls and the sequence of
                                   instructions, never with the numbers of events
   --a FILE             A further recording for side A or B, which then stands for a
@@ -272,8 +280,8 @@ Options for compare:
   --count              How many rows there are
   --from N             Start at this position in the list
   --limit N            At most N rows, 100 by default
-  --image N            Only code in this image; `images` lists them
-  --address A[:B]      Only code at A, or from A up to but not including B, as
+  --image N            Only code or memory in this image; `images` lists them
+  --address A[:B]      Only what is at A, or from A up to but not including B, as
                        offsets from the first byte of its image
   --ranges             Neighbours that differ in the same way are one row (code)
 `change` tells what B has against A: more, less, only-a, only-b, or other when only
@@ -286,6 +294,11 @@ something; changed, when both did; unmatched, when nothing tells what correspond
 interrupted by a signal or a device; or unpaired, for a thread without a counterpart.
 `offset` is the last instruction that both ran before, and `last` its event. Code
 outside of images is compared by its address.
+For values and memory, more means that B has values that A lacks, less the opposite,
+other both, and shares that the same values are not equally often. An address in an image
+is image+offset, one in other memory just `memory`. With more than 64 different values,
+only their range and whether all are the same is known. Consensus is no proof: another
+execution can differ.
 
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
@@ -360,7 +373,8 @@ constexpr const char *command_names[] = {
     "calls",    "strings", "allocations", "code",    "export",    "coverage", "compare",
     "contexts", "spaces",  "modules",     "windows", "import",    "index",    "cache"};
 // The tables of `compare`, apart from the summary.
-constexpr const char *comparisons[] = {"images", "code", "branches", "calls", "functions", "path"};
+constexpr const char *comparisons[] = {"images", "code",   "branches", "calls",     "functions",
+                                       "values", "memory", "strings",  "consensus", "path"};
 // Bytes of memory when only the first address is named.
 constexpr uint64_t default_memory = 16;
 
@@ -715,7 +729,8 @@ void check_comparison(const Arguments &arguments)
     if (!has_rows && (arguments.has_same || arguments.is_ranked || has_place || arguments.count ||
                       arguments.from || arguments.limit))
         throw UsageError("options for rows need --show with a table");
-    if (has_place && (arguments.show == "path" || arguments.show == "images"))
+    if (has_place &&
+        (arguments.show == "path" || arguments.show == "images" || arguments.show == "strings"))
         throw UsageError("--image and --address do not fit --show " + arguments.show);
     if (arguments.show == "images" && (arguments.has_same || arguments.is_ranked ||
                                        arguments.count || arguments.from || arguments.limit))

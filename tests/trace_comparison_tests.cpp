@@ -1,6 +1,7 @@
 // Which instructions of two recordings correspond. Random programs run twice and decide
 // sometimes in another way. They know which of their steps are the same ones.
 #include "trace/comparison.hpp"
+#include "trace/place_counts.hpp"
 #include "trace/rxt/system.hpp"
 #include "trace/rxt/writer.hpp"
 
@@ -694,8 +695,8 @@ void compare_counts(const std::array<Side, 2> &sides, const Behaviour &behaviour
     }
     const std::array<std::map<std::pair<uint64_t, uint64_t>, uint64_t>, 2> calls = {
         counts[0].calls, counts[1].calls};
-    check(comparison.calls().size() == count_keys(calls), title + "wrong number of calls");
-    for (const ComparedCall &call : comparison.calls())
+    check(comparison.calls().calls.size() == count_keys(calls), title + "wrong number of calls");
+    for (const ComparedCall &call : comparison.calls().calls)
     {
         const std::pair key(call.site.address, call.target.address);
         check(has_counts(call.sides, calls, key),

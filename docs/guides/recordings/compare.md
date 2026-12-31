@@ -3,8 +3,8 @@
 # Comparing recordings
 
 What was different in the second run: which code only one of them ran, which branches went
-another way, which functions were called more often, and where both parted for the first
-time.
+another way, which functions were called more often or with other values, and where both
+parted for the first time.
 
 Side A is the first recording and side B the second one. Each side can also be a group of
 recordings, or only a part of a recording: a window, a thread, some events or one call.
@@ -40,6 +40,10 @@ once on side B.
 | `branches` | Conditional jumps that both sides ran, with how often each was taken |
 | `calls` | Which places each instruction called |
 | `functions` | Calls of each function, and the instructions that it ran without those of others |
+| `values` | [Arguments and results](#values) of the functions that both sides called |
+| `memory` | Global variables and other memory of images, with what instructions found or left there |
+| `strings` | [Texts](strings.md) that instructions read or wrote |
+| `consensus` | [Whether all recordings tell the same](#consensus) about a place |
 | `path` | Places where the sequences of instructions differ |
 
 Without `--show`, a summary counts the rows of each table and names the first divergence.
@@ -56,6 +60,60 @@ differences first.
 | `a_share`, `b_share` | Part of the jumps that were taken, or of the calls of this instruction |
 | `a_event`, `b_event` | The first event of each side, for the other commands |
 | `image`, `offset` | Where the code is in its image, wherever that was loaded |
+
+## Values
+
+```sh
+chernobog-trace compare $A $B --show values --address 0x1270 --ranked
+```
+
+Here `inspect` returned 0 and 1 on side A, and also 2 on side B, so that its result has the
+change `more`:
+
+| `change` | Values |
+|---|---|
+| `more`, `less` | B has some that A lacks, or the other way round |
+| `other` | Both have some that the other side lacks |
+| `shares` | Both have the same ones, but not equally often |
+| `varies` | The recordings of one side differ among themselves as much |
+
+`values` lists each value with the number of times and the first event on both sides, those
+with the greatest difference first. In text there are only four of them; the other formats
+have all.
+
+- An address in an image is shown as `libc.so.6+0x1234` and equal wherever the image was
+  loaded. Addresses of the stack, the heap and other memory are `memory`: nothing tells
+  which of them correspond.
+- With more than 64 different values, `values` is empty and `different` is missing. The
+  range from `lowest` to `highest` is known, and whether both sides have the same ones
+  equally often.
+- `unknown` counts the times when the recording does not tell the value. Then a difference
+  is not `certain`.
+
+A recording does not tell how many arguments a function has. The table has the first four
+places of the calling convention, and a function with fewer arguments leaves whatever was in
+the others before. Results are those of the usual register, also for functions without one.
+Programs for 32-bit x86 have their arguments on the stack.
+
+`memory` has one row for each address and size that instructions used, in parts of up to
+eight bytes. What the system or a device stored is there when an instruction reads it.
+
+## Consensus
+
+`--show consensus` asks whether all recordings tell the same, whichever side they are on:
+which way a conditional jump went, what an instruction called, and which arguments and
+results a function had.
+
+| `standing` | Meaning |
+|---|---|
+| `consensus` | All that tell it agree |
+| `variable` | They do not. The table has only these, unless `--all` is given |
+| `observed` | Only one recording tells it, so that nothing can agree |
+
+`applicable` counts the recordings that tell something, `missing` those that do not, and
+`agreeing` the most that have the same values, which are those in `values`.
+
+However many recordings agree, that is no proof. It only tells what these executions did.
 
 ## The same code
 
@@ -108,6 +166,8 @@ themselves. `parts` tells how many recordings of a side have the row, and `least
 
 - `calls`, `functions` and `branches` need recordings that tell which instructions follow
   each other. [Older traces](../../reference/chernobog-trace.md#older-traces) do not.
+- `values` needs recordings with registers, and `memory` and `strings` those with memory. The
+  profiles `standard` and `full` have both.
 - Repetitions are not told apart. When a loop ran three times on one side and four times on
   the other, any of the four can be the one that was added.
 - The search for the next common place has a limit. `limited` in the summary tells that it

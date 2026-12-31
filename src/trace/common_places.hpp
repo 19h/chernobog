@@ -1,9 +1,11 @@
 #pragma once
 #include "common_images.hpp"
+#include <array>
 #include <atomic>
 #include <deque>
 #include <map>
 #include <mutex>
+#include <tuple>
 
 namespace chernobog::trace
 {
@@ -37,6 +39,22 @@ struct CommonPlace
     bool operator<(const CommonPlace &other) const;
 };
 
+// An address in one of the images of `CommonImages`, or `CommonPlace::outside` of them.
+struct CommonAddress
+{
+    uint32_t image = CommonPlace::outside;
+    uint64_t address = 0;
+
+    bool operator<(const CommonAddress &other) const
+    {
+        return std::tie(image, address) < std::tie(other.image, other.address);
+    }
+    bool operator==(const CommonAddress &other) const
+    {
+        return image == other.image && address == other.address;
+    }
+};
+
 // Whether two instructions do the same. They can have addresses in them that differ
 // because their images were loaded elsewhere. An instruction without bytes is the
 // same as every other one without bytes.
@@ -65,9 +83,8 @@ class CommonPlaces
     CommonPlace get(uint32_t number) const;
 
     // The place of an address, for an instruction that can be there or elsewhere.
-    std::pair<uint32_t, uint64_t> find(size_t recording, uint32_t lane, uint64_t instruction,
-                                       const std::optional<uint32_t> &space,
-                                       uint64_t address) const;
+    CommonAddress find(size_t recording, uint32_t lane, uint64_t instruction,
+                       const std::optional<uint32_t> &space, uint64_t address) const;
 
   private:
     friend class PlaceReader;
@@ -116,12 +133,37 @@ class PlaceReader
     uint32_t place(uint32_t form)
     {
         if (numbers_[form] == CommonPlaces::nowhere)
-            find(form);
+            number(form);
         return numbers_[form];
+    }
+    // Where an address is that an instruction of the part uses.
+    CommonAddress find(uint64_t address)
+    {
+        const uint64_t page = address >> rxt::page_bits;
+        const Page &known = pages_[page % pages_.size()];
+        if (known.part != part_ || address - known.first > known.last - known.first)
+            return look_at(page, address);
+        return {known.image, address - known.base};
     }
 
   private:
-    void find(uint32_t form);
+    // Consecutive addresses of a page that are in one image, or in none.
+    struct Page
+    {
+        // They are only valid in this part, of which the first one has the number 1.
+        size_t part = 0;
+        // Both are included.
+        uint64_t first = 0, last = 0;
+        uint32_t image = CommonPlace::outside;
+        uint64_t base = 0;
+    };
+
+    void number(uint32_t form);
+    CommonAddress look_at(uint64_t page, uint64_t address);
+    std::optional<uint32_t> space() const
+    {
+        return stays_.empty() ? std::nullopt : stays_[stay_].setting.space;
+    }
 
     const CommonPlaces &places_;
     const size_t recording_;
@@ -135,6 +177,7 @@ class PlaceReader
     size_t part_ = 0, stay_ = 0;
     uint32_t begin_ = 0, end_ = 0;
     std::vector<uint32_t> numbers_;
+    std::array<Page, 256> pages_;
 };
 // The place of every instruction of a segment.
 std::vector<uint32_t> read_places(const CommonPlaces &places, size_t recording, size_t segment,

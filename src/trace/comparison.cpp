@@ -1,4 +1,5 @@
 #include "comparison.hpp"
+#include "place_counts.hpp"
 #include <algorithm>
 #include <map>
 
@@ -6,43 +7,12 @@ namespace chernobog::trace
 {
 namespace
 {
-// Adds what one part has.
-void add(SideCount &side, uint32_t part, uint64_t count, uint64_t event, uint64_t address)
-{
-    if (!side.parts++)
-    {
-        side.part = part;
-        side.event = event;
-        side.address = address;
-    }
-    side.count += count;
-    side.least = side.parts == 1 ? count : std::min(side.least, count);
-    side.most = std::max(side.most, count);
-}
-
-// Afterwards, parts that were not added count as zero.
+// Parts that were not added count as zero.
 void finish(std::array<SideCount, 2> &sides, const Comparison::Sides &parts)
 {
     for (size_t side = 0; side < 2; ++side)
-        if (sides[side].parts < parts[side].size())
-            sides[side].least = 0;
+        sides[side].finish(parts[side].size());
 }
-
-// What is counted of something in one part.
-struct PartCount
-{
-    uint64_t count = 0, event = 0, address = 0;
-
-    void add(uint64_t more, uint64_t at_event, uint64_t at_address)
-    {
-        if (!count || at_event < event)
-        {
-            event = at_event;
-            address = at_address;
-        }
-        count += more;
-    }
-};
 
 // Only the parts of a recording that count for its calls.
 Filter without_code(Filter filter)
@@ -93,7 +63,8 @@ bool has_everything(const Store &store, const ComparedPart &part, Progress *prog
 
 const char *name_of(Change change)
 {
-    constexpr const char *names[] = {"same", "varies", "more", "less", "only-a", "only-b", "other"};
+    constexpr const char *names[] = {"same",   "varies", "more",  "less",
+                                     "only-a", "only-b", "other", "shares"};
     return names[size_t(change)];
 }
 
@@ -115,6 +86,35 @@ Change find_change(const std::array<ComparedCode::Outcomes, 2> &sides)
     if (second.least > first.most)
         return Change::more;
     return first.least == second.most && first.most == second.least ? Change::same : Change::varies;
+}
+
+Change find_change(const ComparedValues &values)
+{
+    if (!values.is_known())
+        return values.sides[0].known   ? Change::only_a
+               : values.sides[1].known ? Change::only_b
+                                       : Change::same;
+    const ValueDifference difference = values.difference();
+    if (difference.is_new)
+        return difference.is_lost ? Change::other : Change::more;
+    return difference.is_lost            ? Change::less
+           : difference.has_other_shares ? Change::shares
+           : difference.is_same          ? Change::same
+                                         : Change::varies;
+}
+
+Agreement ComparedCode::agreement() const
+{
+    const CommonValue passed{CommonValue::Kind::number, 0, 0},
+        taken{CommonValue::Kind::number, 0, 1};
+    std::vector<DistinctValues> parts;
+    for (const Outcomes &side : outcomes)
+    {
+        parts.insert(parts.end(), side.always, DistinctValues{{taken}});
+        parts.insert(parts.end(), side.never, DistinctValues{{passed}});
+        parts.insert(parts.end(), side.sometimes, DistinctValues{{passed, taken}});
+    }
+    return find_agreement(std::move(parts));
 }
 
 Comparison::Comparison(std::vector<ComparedRecording> recordings, Sides sides, bool by_name,
@@ -154,9 +154,30 @@ const std::vector<ComparedCode> &Comparison::code(Progress *progress) const
     return code_.get([&] { return compare_code(progress); });
 }
 
-const std::vector<ComparedCall> &Comparison::calls(Progress *progress) const
+const CallComparison &Comparison::calls(Progress *progress) const
 {
     return calls_.get([&] { return compare_calls(progress); });
+}
+
+const std::vector<ComparedArgument> &Comparison::arguments(Progress *progress) const
+{
+    return arguments_.get(
+        [&]
+        {
+            return compare_arguments(
+                places_, sides_, [this](const ComparedPart &part, const Invocation &invocation)
+                { return find_function(part, invocation); }, progress);
+        });
+}
+
+const MemoryComparison &Comparison::memory(Progress *progress) const
+{
+    return memory_.get([&] { return compare_memory(places_, sides_, progress); });
+}
+
+const TextComparison &Comparison::texts(Progress *progress) const
+{
+    return texts_.get([&] { return compare_texts(places_, sides_, progress); });
 }
 
 const std::vector<ComparedFunction> &Comparison::functions(Progress *progress) const
@@ -176,9 +197,15 @@ CommonAddress Comparison::find(const ComparedPart &part, uint64_t event,
                                const std::optional<uint32_t> &space, uint64_t address) const
 {
     const Store &store = this->store(part);
-    const auto found = places_.find(part.recording, store.segments()[store.segment_of(event)].lane,
-                                    store.instruction_of(event), space, address);
-    return {found.first, found.second};
+    return places_.find(part.recording, store.segments()[store.segment_of(event)].lane,
+                        store.instruction_of(event), space, address);
+}
+
+CommonAddress Comparison::find_function(const ComparedPart &part,
+                                        const Invocation &invocation) const
+{
+    return find_target(part, invocation.first ? *invocation.first : *invocation.caller,
+                       invocation.space, *invocation.target, invocation.reached);
 }
 
 std::vector<ComparedCode> Comparison::compare_code(Progress *progress) const
@@ -192,7 +219,7 @@ std::vector<ComparedCode> Comparison::compare_code(Progress *progress) const
                 if (count.place >= code.size())
                     code.resize(size_t(count.place) + 1);
                 ComparedCode &entry = code[count.place];
-                add(entry.sides[side], part, count.executions, count.first, count.address);
+                entry.sides[side].add(part, {count.executions, count.first, count.address});
                 ComparedCode::Outcomes outcomes;
                 outcomes.taken = count.taken;
                 outcomes.passed = count.passed;
@@ -203,6 +230,7 @@ std::vector<ComparedCode> Comparison::compare_code(Progress *progress) const
                 sum.passed += count.passed;
                 sum.least = std::min(sum.least, outcomes.share());
                 sum.most = std::max(sum.most, outcomes.share());
+                ++(!count.passed ? sum.always : !count.taken ? sum.never : sum.sometimes);
             }
     Progress::check(progress);
     // Which code a place has is known now.
@@ -224,10 +252,12 @@ std::vector<ComparedCode> Comparison::compare_code(Progress *progress) const
     return result;
 }
 
-std::vector<ComparedCall> Comparison::compare_calls(Progress *progress) const
+CallComparison Comparison::compare_calls(Progress *progress) const
 {
     std::map<std::pair<CommonAddress, CommonAddress>, ComparedCall> calls;
     std::map<CommonAddress, std::array<uint64_t, 2>> all;
+    // The targets of each site in one part after the other.
+    std::map<CommonAddress, std::vector<DistinctValues>> targets;
     for (size_t side = 0; side < 2; ++side)
         for (uint32_t part = 0; part < sides_[side].size(); ++part)
         {
@@ -246,17 +276,36 @@ std::vector<ComparedCall> Comparison::compare_calls(Progress *progress) const
                 calls[{site, target}].is_indirect |= edge.is_indirect;
                 all[site][side] += edge.count;
             }
+            // The calls of a site follow each other.
+            std::optional<CommonAddress> last;
             for (const auto &[key, count] : counts)
-                add(calls[key].sides[side], part, count.count, count.event, count.address);
+            {
+                const auto &[site, target] = key;
+                calls[key].sides[side].add(part, count);
+                std::vector<DistinctValues> &parts = targets[site];
+                if (!last || !(*last == site))
+                    parts.emplace_back();
+                last = site;
+                const bool is_inside = target.image != CommonPlace::outside;
+                parts.back().values.push_back(
+                    {is_inside ? CommonValue::Kind::place : CommonValue::Kind::number,
+                     is_inside ? target.image : 0, target.address});
+            }
         }
-    std::vector<ComparedCall> result;
-    result.reserve(calls.size());
+    CallComparison result;
+    result.calls.reserve(calls.size());
     for (auto &[key, call] : calls)
     {
         std::tie(call.site, call.target) = key;
         call.all = all[call.site];
         finish(call.sides, sides_);
-        result.push_back(call);
+        result.calls.push_back(call);
+    }
+    for (auto &[site, parts] : targets)
+    {
+        for (DistinctValues &part : parts)
+            std::sort(part.values.begin(), part.values.end());
+        result.targets.emplace(site, find_agreement(std::move(parts)));
     }
     return result;
 }
@@ -286,8 +335,7 @@ std::vector<ComparedFunction> Comparison::compare_functions(Progress *progress) 
                         continue;
                     const uint64_t event =
                         invocation->first ? *invocation->first : *invocation->caller;
-                    Sum &sum = found[find_target(wanted, event, invocation->space,
-                                                 *invocation->target, invocation->reached)];
+                    Sum &sum = found[find_function(wanted, *invocation)];
                     sum.calls.add(1, event, *invocation->target);
                     sum.total.instructions += invocation->own;
                     sum.total.left += invocation->end == Invocation::End::left;
@@ -307,8 +355,7 @@ std::vector<ComparedFunction> Comparison::compare_functions(Progress *progress) 
             for (const auto &[address, sum] : sums)
             {
                 ComparedFunction &function = functions[address];
-                add(function.sides[side], part, sum.calls.count, sum.calls.event,
-                    sum.calls.address);
+                function.sides[side].add(part, sum.calls);
                 ComparedFunction::Total &total = function.totals[side];
                 total.instructions += sum.total.instructions;
                 total.left += sum.total.left;

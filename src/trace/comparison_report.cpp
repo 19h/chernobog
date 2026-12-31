@@ -1,4 +1,5 @@
 #include "comparison_report.hpp"
+#include "comparison_rows.hpp"
 #include "report_parts.hpp"
 #include "wide.hpp"
 #include <algorithm>
@@ -6,166 +7,50 @@
 
 namespace chernobog::trace
 {
-namespace
-{
-constexpr const char *prefixes[] = {"a_", "b_"};
-
-// `part` of `whole`, times a factor. Nothing when there is no whole.
-Value describe_share(uint64_t part, uint64_t whole, uint64_t factor = 1)
+Value describe_share(uint64_t part, uint64_t whole, uint64_t factor)
 {
     if (!whole)
         return Value();
     const Quotient share = divide(multiply(part, factor * 1000), whole);
     return Value::thousandths(share.quotient + (share.remainder >= whole - whole / 2));
 }
-double find_share(uint64_t part, uint64_t whole)
+
+std::vector<std::string> RowWriter::columns(std::vector<std::string> before,
+                                            const std::string &what,
+                                            const std::vector<std::string> &more) const
 {
-    return whole ? double(part) / double(whole) : 0;
+    before.insert(before.end(), {"change", "certain"});
+    for (size_t side = 0; side < 2; ++side)
+    {
+        std::vector<std::string> names = {what};
+        if (is_group(side))
+            names.insert(names.end(), {"parts", "least", "most"});
+        names.insert(names.end(), more.begin(), more.end());
+        if (is_group(side))
+            names.push_back("part");
+        names.insert(names.end(), {"event", "address"});
+        for (const std::string &name : names)
+            before.push_back(side_prefixes[side] + name);
+    }
+    return before;
 }
 
-// Chooses the rows of a list and puts them into their order.
-class RowChooser
+void RowWriter::set_place(Value &row, const std::string &prefix, const CommonAddress &address) const
 {
-  public:
-    explicit RowChooser(const ComparisonOrder &order) : order_(order) {}
+    const bool is_inside = address.image != CommonPlace::outside;
+    row.set(prefix + "image", is_inside ? Value::number(address.image) : Value());
+    row.set(prefix + "name", is_inside ? describe_name(address.image) : Value());
+    row.set(prefix + "offset", Value::address(address.address));
+}
 
-    bool has(Change change) const
-    {
-        return order_.has_same || (change != Change::same && change != Change::varies);
-    }
-    bool has(const CommonAddress &address) const
-    {
-        if (order_.image && address.image != *order_.image)
-            return false;
-        return order_.addresses.empty() ||
-               std::any_of(
-                   order_.addresses.begin(), order_.addresses.end(), [&](const AddressRange &range)
-                   { return range.first <= address.address && address.address <= range.last; });
-    }
-
-    // Describes the wanted part of some rows, which are pointers or numbers. `weigh` tells
-    // how great the difference of one is.
-    template <class Row, class Weigh, class Describe>
-    ComparisonRows describe(std::vector<Row> rows, std::vector<std::string> columns, Weigh weigh,
-                            Describe describe, Progress *progress) const
-    {
-        if (order_.is_ranked)
-            std::stable_sort(rows.begin(), rows.end(), [&](const Row &one, const Row &other)
-                             { return weigh(one) > weigh(other); });
-        ComparisonRows result;
-        result.count = rows.size();
-        result.table.columns = std::move(columns);
-        const size_t begin = size_t(std::min<uint64_t>(order_.from, rows.size()));
-        const size_t end = begin + std::min(rows.size() - begin, order_.limit);
-        for (size_t at = begin; at < end; ++at)
-        {
-            Progress::check(progress);
-            result.table.rows.push_back(describe(rows[at]));
-        }
-        if (end < rows.size())
-            result.table.next = Value::number(end);
-        return result;
-    }
-
-  private:
-    const ComparisonOrder &order_;
-};
-
-// Adds members that several kinds of rows have.
-class RowWriter
+Value RowWriter::describe_name(uint32_t image) const
 {
-  public:
-    RowWriter(const Comparison &comparison, Progress *progress)
-        : comparison_(comparison), instructions_(comparison.instructions(progress)),
-          is_complete_(comparison.is_complete(progress))
-    {
-    }
+    const std::string name = file_name(comparison_.places().images().list()[image].module.path);
+    return name.empty() ? Value() : Value::text(name);
+}
 
-    // Names of the members that `set_counts` adds, and `more` for each side behind them.
-    std::vector<std::string> columns(std::vector<std::string> before, const std::string &what,
-                                     const std::vector<std::string> &more) const
-    {
-        before.insert(before.end(), {"change", "certain"});
-        for (size_t side = 0; side < 2; ++side)
-        {
-            std::vector<std::string> names = {what};
-            if (is_group(side))
-                names.insert(names.end(), {"parts", "least", "most"});
-            names.insert(names.end(), more.begin(), more.end());
-            if (is_group(side))
-                names.push_back("part");
-            names.insert(names.end(), {"event", "address"});
-            for (const std::string &name : names)
-                before.push_back(prefixes[side] + name);
-        }
-        return before;
-    }
-
-    void set_place(Value &row, const std::string &prefix, const CommonAddress &address) const
-    {
-        const bool is_inside = address.image != CommonPlace::outside;
-        row.set(prefix + "image", is_inside ? Value::number(address.image) : Value());
-        row.set(prefix + "name", is_inside ? describe_name(address.image) : Value());
-        row.set(prefix + "offset", Value::address(address.address));
-    }
-
-    // `add` adds the members that only this kind of row has for a side.
-    template <class Add>
-    void set_counts(Value &row, const std::string &what, Change change,
-                    const std::array<SideCount, 2> &sides, Add add) const
-    {
-        row.set("change", Value::text(name_of(change)));
-        row.set("certain", Value::boolean(is_certain(change)));
-        for (size_t side = 0; side < 2; ++side)
-        {
-            const std::string prefix = prefixes[side];
-            const SideCount &count = sides[side];
-            row.set(prefix + what, Value::number(count.count));
-            if (is_group(side))
-            {
-                row.set(prefix + "parts", Value::number(count.parts));
-                row.set(prefix + "least", Value::number(count.least));
-                row.set(prefix + "most", Value::number(count.most));
-            }
-            add(prefix, side);
-            if (is_group(side))
-                row.set(prefix + "part", count.parts ? Value::number(count.part) : Value());
-            row.set(prefix + "event", count.parts ? Value::number(count.event) : Value());
-            row.set(prefix + "address", count.parts ? Value::address(count.address) : Value());
-        }
-    }
-
-    // How often something happens in a million instructions of a side.
-    Value describe_rate(size_t side, uint64_t count) const
-    {
-        return describe_share(count, instructions_[side], 1000000);
-    }
-    double difference(uint64_t one, uint64_t other) const
-    {
-        return std::abs(find_share(one, instructions_[0]) - find_share(other, instructions_[1]));
-    }
-
-    Value describe_name(uint32_t image) const
-    {
-        const std::string name = file_name(comparison_.places().images().list()[image].module.path);
-        return name.empty() ? Value() : Value::text(name);
-    }
-
-  private:
-    bool is_group(size_t side) const { return comparison_.sides()[side].size() > 1; }
-    // What only one side has is certain when the other one has everything that ran.
-    bool is_certain(Change change) const
-    {
-        return change == Change::only_a   ? is_complete_[1]
-               : change == Change::only_b ? is_complete_[0]
-                                          : is_complete_[0] && is_complete_[1];
-    }
-
-    const Comparison &comparison_;
-    const std::array<uint64_t, 2> instructions_;
-    const std::array<bool, 2> is_complete_;
-};
-
+namespace
+{
 Change find_change(const ComparedFunction &function)
 {
     const Change change = trace::find_change(function.sides);
@@ -267,7 +152,7 @@ class PathWriter
     static std::vector<std::string> columns()
     {
         std::vector<std::string> names = {"pair", "kind", "image", "name", "offset"};
-        for (const char *const prefix : prefixes)
+        for (const char *const prefix : side_prefixes)
             for (const char *const name :
                  {"lane", "context", "last", "event", "address", "count", "call"})
                 names.push_back(std::string(prefix) + name);
@@ -334,7 +219,7 @@ class PathWriter
     void set_side(Value &row, size_t side, const Strand *strand,
                   const std::optional<uint64_t> &last, const AlignedRegion::Part &part) const
     {
-        const std::string prefix = prefixes[side];
+        const std::string prefix = side_prefixes[side];
         row.set(prefix + "lane", strand ? Value::number(strand->lane) : Value());
         row.set(prefix + "context", strand ? describe_context(strand->context) : Value());
         row.set(prefix + "last",
@@ -356,22 +241,6 @@ class PathWriter
     const Alignment &alignment_;
     std::array<const Invocations *, 2> calls_ = {};
 };
-
-// Counts rows by their changes.
-template <class Rows, class Find> Value count_changes(const Rows &rows, Find find)
-{
-    std::array<uint64_t, size_t(Change::other) + 1> counts = {};
-    for (const auto &row : rows)
-        ++counts[size_t(find(row))];
-    Value result = Value::object();
-    for (size_t change = 0; change < counts.size(); ++change)
-    {
-        std::string name = name_of(Change(change));
-        std::replace(name.begin(), name.end(), '-', '_');
-        result.set(name, Value::number(counts[change]));
-    }
-    return result;
-}
 
 Value count_path(const Comparison &comparison, Progress *progress)
 {
@@ -540,7 +409,7 @@ ComparisonRows describe_calls(const Comparison &comparison, const ComparisonOrde
     const RowChooser chooser(order);
     const RowWriter writer(comparison, progress);
     std::vector<const ComparedCall *> calls;
-    for (const ComparedCall &call : comparison.calls(progress))
+    for (const ComparedCall &call : comparison.calls(progress).calls)
         if (chooser.has(find_change(call.sides)) &&
             (chooser.has(call.site) || chooser.has(call.target)))
             calls.push_back(&call);
@@ -669,13 +538,17 @@ Value describe_comparison(const Comparison &comparison, Progress *progress)
             return count_changes(branches, [](const ComparedCode &entry)
                                  { return find_change(entry.outcomes); });
         });
-    set("calls", [&] { return count_changes(comparison.calls(progress), by_count); });
+    set("calls", [&] { return count_changes(comparison.calls(progress).calls, by_count); });
     set("functions",
         [&]
         {
             return count_changes(comparison.functions(progress),
                                  [](const ComparedFunction &entry) { return find_change(entry); });
         });
+    set("values", [&] { return count_values(comparison, progress); });
+    set("memory", [&] { return count_memory(comparison, progress); });
+    set("strings", [&] { return count_strings(comparison, progress); });
+    set("consensus", [&] { return count_consensus(comparison, progress); });
     set("path", [&] { return count_path(comparison, progress); });
     return result;
 }

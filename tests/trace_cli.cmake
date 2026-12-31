@@ -1168,6 +1168,54 @@ expect(
     --ranges
     --address
     0x1296:0x1298)
+# inspect() returned 0 and 1, and then 0, 1 and 2.
+expect(
+    0
+    "~\n0 +pair +0x1270 +result +- +rax +more +yes +3 +0 +2 +0x0 +0x1 +0x0 +239 +4 +0 +3 +0x0 +0x2 +0x1 +82 +value=0x0 a=2 a_event=458 b=1 b_event=313; value=0x2 a=0 a_event=- b=1 b_event=82; value=0x1 a=1 a_event=239 b=2 b_event=473\n"
+    ${pair}
+    --show
+    values)
+# measure() has only one argument. The registers of the others have what was there before.
+expect(
+    0
+    "~\n0 +pair +0x11e0 +argument +2 +rsi +shares [^\n]* value=pair.0x23b0 image=0 offset=0x23b0 a=2 "
+    ${pair}
+    --show
+    values)
+# results[2] was only counted in the second execution. Nothing is printed about the first one.
+expect(
+    0
+    "~^[^\n]*\n0 +pair +0x23a8 +4 +only-b +yes +0 +0 +0 +0 +1 +1 +0 +2 +0x0 +0x1 +0x1 +80 "
+    ${pair}
+    --show
+    memory
+    --address
+    0x23a8)
+expect(0 "~\nutf-8 +10 +only-a +yes +1 +58 +0x7fffffffefe3 +0 +- +- +first text\n" ${pair} --show
+       strings)
+expect(0 "~\n0 +pair +0x1283 +branch +- +- +variable +2 +0 +1 +1 +passed\n" ${pair} --show
+       consensus)
+expect(
+    0
+    "~\n0 +pair +0x1270 +argument +2 +rsi +consensus +3 +0 +3 +0 +0x0; pair.0x23b0\n"
+    ${pair}
+    --a
+    "${FIXTURES}/pair-a.rxt"
+    --show
+    consensus
+    --all)
+expect(
+    0
+    "~\nvalues: same=11 varies=0 more=3 less=1 only_a=0 only_b=0 other=15 shares=4\nmemory: same=10 [^\n]* outside_a=161 outside_b=175\nstrings: same=2 varies=0 more=0 less=0 only_a=3 only_b=4 other=0 limited=no\nconsensus: unknown=0 observed=0 consensus=28 variable=22\n"
+    ${pair})
+expect(
+    2
+    "~do not fit --show strings"
+    ${pair}
+    --show
+    strings
+    --image
+    0)
 # Both executions inspect "abc" in the same way.
 expect(
     0
