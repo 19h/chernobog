@@ -15,8 +15,8 @@
 #define EIGHT(n) ONE(n) ONE(n + 1) ONE(n + 2) ONE(n + 3) ONE(n + 4) ONE(n + 5) ONE(n + 6) ONE(n + 7)
 #define BLOCK(n)                                                                                   \
     EIGHT(n)                                                                                       \
-    EIGHT(n + 10) EIGHT(n + 20) EIGHT(n + 30) EIGHT(n + 40) EIGHT(n + 50) EIGHT(n + 60)            \
-        EIGHT(n + 70)
+    EIGHT(n + 10)                                                                                  \
+    EIGHT(n + 20) EIGHT(n + 30) EIGHT(n + 40) EIGHT(n + 50) EIGHT(n + 60) EIGHT(n + 70)
 #define MANY(n) BLOCK(n) BLOCK(n + 100) BLOCK(n + 200) BLOCK(n + 300) BLOCK(n + 400) BLOCK(n + 500)
 
 /* For every n above: y * 31 + n when x is 1 modulo n + 3, or else x ^ y >> 3. */
