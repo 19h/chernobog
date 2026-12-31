@@ -18,7 +18,7 @@ Use a record to answer "was this ever measured, and on what?"
 | [VM regions](vm-regions/README.md) | Region capture, local summaries, transition checks, the evidence workspace |
 | [WARBIRD](warbird/README.md) | Versions of the semantic model, and sweeps over the known entries |
 | [Recordings](recordings/README.md) | Time and memory for large recordings |
-| [Formulas of functions](symbolic/README.md) | An experiment, and the ledger of its limitations |
+| [Formulas of functions](symbolic/README.md) | An experiment, the ledger of its limitations, and instructions compared with recordings |
 | [Samples](samples/README.md) | Paired corpora, supplied binaries, process oracles, Hikari fixtures |
 
 [VMP_IMPLEMENTATION.md](VMP_IMPLEMENTATION.md) is the ledger of the VMP work: one

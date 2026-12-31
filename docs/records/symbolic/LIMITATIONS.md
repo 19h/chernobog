@@ -6,13 +6,15 @@ This is the ledger of the work on formulas that describe a whole function. Each 
 limitation that the [experiment](FEASIBILITY.md) ran into, or that follows from its method.
 
 A row is **solved** when a test of this repository shows it, and when that test fails without
-the solution. Until then it is **open**. The status names the test.
+the solution. Until then it is **open**. The status names the test. "Steps" stands for the
+[translation of single instructions](TRANSLATION.md): that part is solved, and the part
+for whole functions is open.
 
 | # | Limitation | Solution | Shown by | Status |
 |---|---|---|---|---|
 | L1 | A value that was the same in every recorded call was taken as a constant | Everything but read-only memory is an input. Only the user can fix a value, and the result says so | `mixed` keeps `bias`. Formulas hold for recordings that were not used | open |
 | L2 | Inputs that leave the recorded paths were not noticed | Every edge of the code stays unless it is proved impossible. Each path tells whether it was recorded, proved, or is unknown | `mixed` has all three paths | open |
-| L3 | An instruction without a translation ended the analysis, for 72 of 126 functions | Every operation of the microcode has a rule. One without an exact meaning becomes a named operation with its inputs and effects | A test for every operation and kind of operand. No refusal in the corpus | open |
+| L3 | An instruction without a translation ended the analysis, for 72 of 126 functions | Every operation of the microcode has a rule. One without an exact meaning becomes a named operation with its inputs and effects | A test for every operation and kind of operand. No refusal in the corpus | steps: `chernobog.symbolic_rules`, `chernobog.symbolic_helpers`, [TRANSLATION](TRANSLATION.md) |
 | L4 | Loops were repeated as often as they ran, up to 64 bytes | Execution is cut at each loop head, and loops stay loops. Facts about them are proved by induction | `digest` in at most 10 lines for every size. Nested loops | open |
 | L5 | Calls were always followed | A call is an effect with a target, arguments, a result and changed memory. A small callee can be inserted on request | Functions with calls, recursion, tail calls, and calls that do not return | open |
 | L6 | Only x86-64 | Translation from microcode, for x86-64, i386, AArch64, ARM, Thumb and RV64 | The same programs and a corpus for each | open |
@@ -27,7 +29,7 @@ the solution. Until then it is **open**. The status names the test.
 | L15 | Functions that do not return, or have no input, were refused | Return, tail call, trap and "does not return" are ends like each other | The six functions of the experiment | open |
 | L16 | Only programs at fixed addresses | Code comes from the database, values from the recording through its mapping of addresses | Programs and libraries at other addresses than in the database | open |
 | L17 | Names and types were lost | Names, arguments, types and fields of the database are used | A renamed variable is shown | open |
-| L18 | A wrong translation of an instruction could stay hidden | Each translated instruction is compared with recorded registers and memory, which come from another implementation. Undefined flags are new values and are not compared | The corpus without a contradiction. Inserted mistakes are found | open |
+| L18 | A wrong translation of an instruction could stay hidden | Each translated instruction is compared with recorded registers and memory, which come from another implementation. Undefined flags are new values and are not compared | The corpus without a contradiction. Inserted mistakes are found | steps: `chernobog.symbolic_translation`, [TRANSLATION](TRANSLATION.md) |
 | L19 | Vectors and floating point had no translation | Values of up to 512 bits. Bitwise operations and lanes are exact, others are named | Programs with vectors, and recordings that have them | open |
 | L20 | Code that exists only while the program runs is not in the database | x86-64 is translated from the recorded bytes. Otherwise it is shown as unknown | `unpack.c` | open |
 | L21 | Virtualized code was not tried | A dispatcher is split by the value that chooses the next code | Protected functions, equal to a specification for every input | open |
@@ -35,6 +37,23 @@ the solution. Until then it is **open**. The status names the test.
 | L23 | Z3 can report a solution that is none after it ran out of memory | A new context with its own limits for each question. Every solution is calculated again. Only "impossible" counts as a proof | A test with too little memory | open |
 | L24 | The experiment had one program | Dynamic, position-independent and optimized programs, other architectures, and recordings that were not used | The corpus | open |
 | L25 | The experiment was a separate program with its own solver and emulator | One library in the plugin, with the Z3 and rax that it already has | The list of linked libraries does not change | open |
+
+The translation from microcode brought more of them:
+
+| # | Limitation | Solution | Shown by | Status |
+|---|---|---|---|---|
+| L26 | Hex-Rays leaves out instructions, for example those for the frame, for the stack protector, and for tables of jumps | They are found by their addresses, and translated from the instruction | The recordings: without it, registers differ | solved for x86: `chernobog.symbolic_rules`, [TRANSLATION](TRANSLATION.md) |
+| L27 | Hex-Rays refuses functions with more than 64 KB of code or with a large frame | They are read in parts, and what is still refused from its instructions alone | `limits.c`. Every function of a program, read in both ways | solved for x86: [TRANSLATION](TRANSLATION.md) |
+| L28 | To generate microcode can change the database: flags of the function, a name where a part begins | The flags are restored. Parts begin where a name is. The pass for calls, which writes types and names, is not used | The probe compares the database and the pseudocode | solved: `tests/ida_symbolic_code.py` |
+| L29 | The microcode does not say everything: which half of a register becomes zero, how many bits of CL count, that XMM0 is a part of YMM0 | Rules of the processor in the translation | Rule tests, and recordings with vectors | solved for x86: `chernobog.symbolic_rules` |
+| L30 | Mask registers, and the control words of x87 and SSE, have no place in the microcode | More registers for them | Programs that use them | open |
+| L31 | MMX and x87 registers share their bytes in the processor, and not in the microcode | One place for both | A program that uses both | open |
+| L32 | IDA can end a function too early | The steps end there with a jump to the next address. The reader can go on there | A function with a wrong end | open |
+| L33 | An instruction without microcode has a rule only when it is a frequent one | x86-64 is translated by rax, as for code that exists only while it runs | Every function without microcode, with as few unknown results as with it | open |
+| L34 | Programs with the highest byte first are refused | Loads and stores that turn the bytes around | A program for such a processor | open |
+| L35 | The microcode of some x86 instructions gives another result than the processor, such as the carry of `sbb rdx, -1` | They are translated from the instruction. [A list](../../specifications/symbolic/steps.md#where-the-microcode-is-not-exact) names them | A program with about 1,500 forms of instructions, compared with the processor | solved for x86-64: `chernobog.symbolic_rules`, [TRANSLATION](TRANSLATION.md) |
+| L36 | The direction of `movs` and the others for strings was a fixed one | It depends on the direction flag, which is an input of the function | Functions that set the flag in another block | solved: `chernobog.symbolic_rules`, [TRANSLATION](TRANSLATION.md) |
+| L37 | AES, SHA and the multiplication of polynomials get a new value for each execution, because the microcode does not have all of their operands | Rules that read the operands from the instruction | Two executions with equal operands have equal results | open |
 
 ## Measures
 
