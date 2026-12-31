@@ -58,6 +58,14 @@ error_t idaapi idc_trace_cache(idc_value_t *arguments, idc_value_t *result)
     return reply(question, result);
 }
 
+error_t idaapi idc_trace_priority(idc_value_t *arguments, idc_value_t *result)
+{
+    trace::Question question;
+    question.name = "priority";
+    question.options = text_of(arguments[0]);
+    return reply(question, result);
+}
+
 // Questions about one recording without and with options.
 error_t ask_about(const char *name, const idc_value_t *arguments, bool has_options,
                   idc_value_t *result)
@@ -258,6 +266,10 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_consistency", idc_trace_consistency, args_recording_options,
      "chernobog_trace_consistency(recording, options)",
      "Whether recordings agree with what analyses conclude about the program", true},
+    {"chernobog_trace_priority", idc_trace_priority, args_options,
+     "chernobog_trace_priority(options)",
+     "Which places the MBA analysis examines first because of recordings, and what became of them",
+     true},
     {"chernobog_trace_variables", idc_trace_variables, args_recording_options,
      "chernobog_trace_variables(recording, options)",
      "The variables of a decompiled function, and where their values can be observed", true},

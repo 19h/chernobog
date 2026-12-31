@@ -242,7 +242,8 @@ int global_const_handler_t::simplify_insn(mblock_t *blk, minsn_t *ins, deobf_ctx
 //--------------------------------------------------------------------------
 // Recursively inline globals used as scalar values in expression trees.
 //--------------------------------------------------------------------------
-int global_const_handler_t::simplify_value_operand(mblock_t *blk, mop_t *operand, int depth)
+int global_const_handler_t::simplify_value_operand(mblock_t *blk, ea_t use, mop_t *operand,
+                                                   int depth)
 {
     if (!operand || depth > 32)
         return 0;
@@ -267,7 +268,7 @@ int global_const_handler_t::simplify_value_operand(mblock_t *blk, mop_t *operand
     operand->make_number(*value, size);
     if (blk)
     {
-        chernobog::trace::ida::conclusions::add_memory(*blk->mba, address, *value, size,
+        chernobog::trace::ida::conclusions::add_memory(*blk->mba, use, address, *value, size,
                                                        "global constants");
         blk->mark_lists_dirty();
     }
@@ -286,7 +287,7 @@ int global_const_handler_t::simplify_value_instruction(mblock_t *blk, minsn_t *i
     if (ins->opcode == m_stx)
     {
         // l is the stored value; r/d are selector/address operands.
-        return simplify_value_operand(blk, &ins->l, depth + 1);
+        return simplify_value_operand(blk, ins->ea, &ins->l, depth + 1);
     }
 
     // Fail closed: recurse only through integer opcodes whose l/r fields are
@@ -303,7 +304,7 @@ int global_const_handler_t::simplify_value_instruction(mblock_t *blk, minsn_t *i
     case m_xdu:
     case m_low:
     case m_high:
-        return simplify_value_operand(blk, &ins->l, depth + 1);
+        return simplify_value_operand(blk, ins->ea, &ins->l, depth + 1);
 
     case m_add:
     case m_sub:
@@ -335,8 +336,8 @@ int global_const_handler_t::simplify_value_instruction(mblock_t *blk, minsn_t *i
     case m_setge:
     case m_setl:
     case m_setle:
-        return simplify_value_operand(blk, &ins->l, depth + 1) +
-               simplify_value_operand(blk, &ins->r, depth + 1);
+        return simplify_value_operand(blk, ins->ea, &ins->l, depth + 1) +
+               simplify_value_operand(blk, ins->ea, &ins->r, depth + 1);
 
     default:
         return 0;
@@ -911,8 +912,8 @@ int global_const_handler_t::replace_with_constant(mblock_t *blk, minsn_t *ins,
     if (!ins)
         return 0;
     if (blk)
-        chernobog::trace::ida::conclusions::add_memory(*blk->mba, gc.gv_addr, gc.value, gc.size,
-                                                       "global constants");
+        chernobog::trace::ida::conclusions::add_memory(*blk->mba, ins->ea, gc.gv_addr, gc.value,
+                                                       gc.size, "global constants");
 
     // Transform: mov dst, gv  ->  mov dst, immediate
     // Or:        ldx dst, seg, gv -> mov dst, immediate

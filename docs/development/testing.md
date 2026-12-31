@@ -33,7 +33,8 @@ replacement for the SDK classes that they touch.
 | `chernobog.mba_d810_runtime_fixture` | The program that IDA probes for MBA use |
 | `chernobog.vm_boundaries`, `chernobog.vm_regions`, `chernobog.vm_semantics`, `chernobog.vm_push_handlers`, `chernobog.vm_observations`, `chernobog.vm_native_observations`, `chernobog.vm_transitions` | [VM regions](../specifications/vm/README.md) |
 | `chernobog.warbird` | [WARBIRD](../specifications/vm/warbird.md) |
-| `chernobog.trace_format`, `chernobog.trace_query`, `chernobog.trace_history`, `chernobog.trace_state`, `chernobog.trace_machine`, `chernobog.trace_value`, `chernobog.trace_note`, `chernobog.trace_flow`, `chernobog.trace_call`, `chernobog.trace_call_report`, `chernobog.trace_text`, `chernobog.trace_text_report`, `chernobog.trace_allocation`, `chernobog.trace_allocation_report`, `chernobog.trace_code`, `chernobog.trace_code_report`, `chernobog.trace_comparison`, `chernobog.trace_compared_value`, `chernobog.trace_comparison_report`, `chernobog.trace_mapping`, `chernobog.trace_overlay`, `chernobog.trace_import`, `chernobog.trace_cache`, `chernobog.trace_session`, `chernobog.trace_symbols` | [Recordings](../guides/recordings/README.md): library |
+| `chernobog.trace_format`, `chernobog.trace_query`, `chernobog.trace_history`, `chernobog.trace_state`, `chernobog.trace_machine`, `chernobog.trace_value`, `chernobog.trace_note`, `chernobog.trace_flow`, `chernobog.trace_call`, `chernobog.trace_call_report`, `chernobog.trace_text`, `chernobog.trace_text_report`, `chernobog.trace_allocation`, `chernobog.trace_allocation_report`, `chernobog.trace_code`, `chernobog.trace_code_report`, `chernobog.trace_comparison`, `chernobog.trace_compared_value`, `chernobog.trace_comparison_report`, `chernobog.trace_claim`, `chernobog.trace_claim_report`, `chernobog.trace_priority`, `chernobog.trace_mapping`, `chernobog.trace_overlay`, `chernobog.trace_import`, `chernobog.trace_cache`, `chernobog.trace_session`, `chernobog.trace_symbols` | [Recordings](../guides/recordings/README.md): library |
+| `chernobog.trace_boundary` | No code that proves something uses a recording |
 | `chernobog.trace_cli` | `chernobog-trace` |
 | `chernobog.trace_timeline`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows` | Python part of the windows, without IDA |
 | `chernobog.ida_runner`, `chernobog.vmp_corpus` | The runner below, and rules for test corpora |
@@ -108,8 +109,10 @@ python3 tests/trace_acceptance.py --rax DIRECTORY --tool build-trace/chernobog-t
 `DIRECTORY` has `rax` and `rax-user`. The last two options add the check inside IDA.
 
 `tests/trace_claims_acceptance.py` takes the same options and needs all of them. It
-decompiles a small obfuscated program, checks what chernobog concludes against a recording of
-it, and changes the database to see that no old conclusion is left.
+decompiles two small obfuscated programs and checks what chernobog concludes against
+recordings of them. It lets a recording choose what the solver
+[examines first](../guides/recordings/order.md), and calculates for many other values whether
+the results are right. Then it changes the database to see that no old conclusion is left.
 
 ## Measurements and archives
 

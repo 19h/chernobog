@@ -2,6 +2,11 @@
 #include "../deobf_types.h"
 #include "../analysis/mba_smt.hpp"
 
+namespace chernobog::trace
+{
+class Schedule;
+}
+
 namespace chernobog::mba_smt
 {
 // Elapsed work is accumulated across all maturities of one MBA generation.
@@ -15,6 +20,9 @@ struct FunctionBudget
     uint64_t spent_ns = 0;
     bool defer_packed_spills = false;
     size_t catalog_applied = 0, cleanup_applied = 0, handler_changes = 0;
+    // Which places are examined first, when recordings have a say in that. Null
+    // for the usual order.
+    std::shared_ptr<trace::Schedule> schedule;
     Statistics totals;
 };
 

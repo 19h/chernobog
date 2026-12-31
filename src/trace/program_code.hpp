@@ -56,6 +56,7 @@ struct Prototype
 
 // See claims.hpp.
 struct ClaimCollection;
+class Priorities;
 
 // The database that a session belongs to. Only the thread that asks calls it.
 class DatabaseReader
@@ -79,6 +80,9 @@ class DatabaseReader
     // decompiler can be run before that for functions that they have not seen yet. Throws
     // UnavailableError when there is no decompiler for that.
     virtual ClaimCollection claims(const std::vector<uint64_t> &functions, bool decompiles);
+    // How recordings change the order in which analyses look at the code. Null when there is no
+    // such analysis.
+    virtual Priorities *priorities() { return nullptr; }
 };
 
 // Compares code with the database, which is read in larger pieces and must not

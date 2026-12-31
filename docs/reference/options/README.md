@@ -63,13 +63,14 @@ clears the decompiler cache. A script calls `chernobog_clear_cache()`, or
 
 ## Runtime settings
 
-The dialog changes twelve options:
+The dialog changes thirteen options:
 
 | Group | Options |
 |---|---|
 | Execution | `auto`, `rax`, `rax_runs`, `rax_timeout_ms`, `rax_max_insns` |
 | Static processing | `mba_smt`, `mba_affine`, `mba_backend`, `inline_forwarders` |
 | Memory assumptions | `writable_const`, `stack_alias_objects` |
+| Execution recordings | `trace_priority` |
 | Output | `verbose` |
 
 *Apply* also clears the state that chernobog keeps for the database and refreshes the
@@ -96,6 +97,8 @@ current pseudocode.
 | `mba_affine` | `CHERNOBOG_MBA_AFFINE` |
 | `mba_backend` | `CHERNOBOG_MBA_BACKEND` |
 | `mba_smt` | `CHERNOBOG_MBA_SMT` |
+| `trace_priority` | `CHERNOBOG_TRACE_PRIORITY` |
+| `trace_priority_deterministic` | `CHERNOBOG_TRACE_PRIORITY_DETERMINISTIC` |
 | `inline_forwarders` | `CHERNOBOG_INLINE_FORWARDERS` |
 | `vm` | `CHERNOBOG_VM` |
 | `vm_z3` | `CHERNOBOG_VM_Z3` |

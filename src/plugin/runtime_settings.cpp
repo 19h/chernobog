@@ -45,6 +45,7 @@ bool show(vdui_t *view)
                                   "inline_forwarders",
                                   "writable_const",
                                   "stack_alias_objects",
+                                  "trace_priority",
                                   "verbose"};
     option_values_t original;
     for (const char *name : names)
@@ -67,6 +68,8 @@ bool show(vdui_t *view)
                       : !old_writable.empty() && old_writable[0] == '1' ? 1
                                                                         : 0;
     ushort objects = idc::runtime_option("stack_alias_objects") == "1" ? 1 : 0;
+    const auto old_priority = idc::runtime_option("trace_priority");
+    ushort priority = old_priority == "observed" ? 1 : old_priority == "disagreements" ? 2 : 0;
     const auto verbose_option = idc::runtime_option("verbose");
     ushort verbose = !verbose_option.empty() && verbose_option != "0" &&
                              !strieq(verbose_option.c_str(), "false") &&
@@ -104,17 +107,23 @@ bool show(vdui_t *view)
         "<#Assume exposed stack objects cannot access unrelated stack objects#Bounded stack objects:C11>>\n"
         "These options assume stable writable values and bounded object accesses.\n"
         "\n"
-        "<#Print detailed Chernobog progress in the output window#Verbose logging:C12>>\n"
+        "Execution recordings\n"
+        "<#Do not use recordings for the order#Prioritize from execution traces##Disabled:R12> "
+        "<#Examine expressions first that a recording has executed#Prefer observed:R> "
+        "<#Examine expressions first where a recording refutes a conclusion#Prefer disagreements:R>>\n"
+        "This only changes the order of SMT MBA synthesis. Proofs and time limits stay the same.\n"
+        "\n"
+        "<#Print detailed Chernobog progress in the output window#Verbose logging:C13>>\n"
         "\n";
 
     while (true)
     {
         if (ask_form(form, &execution, &runs, &timeout, &instructions, &processing, &backend,
-                     &writable, &objects, &verbose) <= 0)
+                     &writable, &objects, &priority, &verbose) <= 0)
             return false;
         if (runs >= 1 && runs <= 32 && timeout >= 1 && timeout <= hybrid::kHybridHardTimeoutMs &&
             instructions >= 1 && instructions <= hybrid::kHybridHardMaxInstructions &&
-            backend < 3 && writable < 3)
+            backend < 3 && writable < 3 && priority < 3)
             break;
         warning("Use 1..32 RAX runs, 1..60000 ms per run, and 1..100000000 instructions per run.");
     }
@@ -132,6 +141,9 @@ bool show(vdui_t *view)
                                        : "auto"},
         {"writable_const", std::to_string(writable)},
         {"stack_alias_objects", objects ? "1" : "0"},
+        {"trace_priority", priority == 1   ? "observed"
+                           : priority == 2 ? "disagreements"
+                                           : "off"},
         {"verbose", verbose ? "1" : "0"},
         {"auto", (execution & 1) ? "1" : "0"},
     };

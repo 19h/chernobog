@@ -449,6 +449,7 @@ ida_add_plugin(
     src/trace/ida/painter.cpp
     src/trace/ida/prototype_reader.cpp
     src/trace/ida/pseudocode.cpp
+    src/trace/ida/scheduler.cpp
     src/trace/ida/term_reader.cpp
     src/ida_analysis/forwarder_inline.cpp
     src/ida_analysis/analysis_config.cpp
@@ -794,6 +795,9 @@ if(BUILD_TESTING)
             add_test(NAME chernobog.stream_repair
                      COMMAND "${Python3_EXECUTABLE}" -I -B
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_stream_repair.py")
+            add_test(NAME chernobog.trace_boundary
+                     COMMAND "${Python3_EXECUTABLE}" -I -B
+                             "${CMAKE_CURRENT_SOURCE_DIR}/tests/trace_boundary_tests.py")
             add_test(NAME chernobog.trace_timeline
                      COMMAND "${Python3_EXECUTABLE}" -B
                              "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_trace_timeline.py")

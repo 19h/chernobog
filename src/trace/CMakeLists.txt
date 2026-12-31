@@ -155,6 +155,8 @@ add_library(
     overlay.cpp
     overlay_request.cpp
     place_counts.cpp
+    priorities.cpp
+    priority_request.cpp
     program_code.cpp
     program_report.cpp
     progress.cpp
@@ -306,6 +308,11 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.trace_claim_report
              COMMAND chernobog_trace_claim_report_tests "${_trace_root}/tests/fixtures/trace"
                      "${CMAKE_CURRENT_BINARY_DIR}/trace-claim-report-test")
+    add_executable(chernobog_trace_priority_tests "${_trace_root}/tests/trace_priority_tests.cpp")
+    target_link_libraries(chernobog_trace_priority_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_priority
+             COMMAND chernobog_trace_priority_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-priority-test")
     add_executable(chernobog_trace_code_report_tests
                    "${_trace_root}/tests/trace_code_report_tests.cpp")
     target_link_libraries(chernobog_trace_code_report_tests PRIVATE chernobog::trace)

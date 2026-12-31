@@ -1091,6 +1091,120 @@ void test_unlowerable_proposal_continuation()
               "continued proposal retains its independent value proof");
     }
 }
+void test_requested_order()
+{
+    // Three sites: a costly identity, one without anything better, and the cheapest one.
+    auto program = make_program(32);
+    const auto x = variable(0, 32), y = variable(1, 32);
+    program.blocks[0].statements = {
+        Statement::assign(1, expression(Op::And, x, y)),
+        Statement::assign(2, add(expression(Op::Xor, x, y),
+                                 multiply(constant(2, 32), expression(Op::And, x, y)))),
+        Statement::assign(3, expression(Op::Xor, x, x))};
+
+    struct Examination
+    {
+        size_t statement;
+        SiteResult result;
+    };
+    std::vector<Examination> examinations;
+    const auto run = [&](Options options, const std::function<bool(const Proposal &)> &can_emit)
+    {
+        examinations.clear();
+        options.examined =
+            [&](size_t block, size_t statement, SiteResult result, uint64_t elapsed_ns)
+        {
+            check(block == 0 && elapsed_ns > 0, "an examination has a place and a duration");
+            examinations.push_back({statement, result});
+        };
+        Analysis analysis(program, options);
+        std::vector<size_t> proposed;
+        for (const Proposal &proposal : analysis.run(can_emit))
+        {
+            proposed.push_back(proposal.statement);
+            check(proposal.proof != nullptr, "a requested order does not replace a proof");
+            check(analysis.verify(0, proposal.statement, proposal.replacement) == Verdict::Verified,
+                  "a proposal of a requested order is verified again");
+            check(analysis.verify(0, proposal.statement, constant(1, 32)) == Verdict::Disproved,
+                  "a requested order does not authorize another value");
+        }
+        return proposed;
+    };
+    const auto examined = [&](const std::vector<Examination> &wanted)
+    {
+        return std::equal(
+            examinations.begin(), examinations.end(), wanted.begin(), wanted.end(),
+            [](const Examination &one, const Examination &other)
+            { return one.statement == other.statement && one.result == other.result; });
+    };
+    const auto refuse = [](const Proposal &) { return false; };
+    using Sites = std::vector<size_t>;
+
+    for (Backend backend : {Backend::Legacy, Backend::Cobra})
+    {
+        if (backend == Backend::Cobra && !cobra_backend::available())
+            continue;
+        Options options = Options::deep();
+        options.backend = backend;
+        check(run(options, {}) == Sites{1} && examined({{1, SiteResult::Proved}}),
+              "the costly site comes first without a request");
+        run(options, refuse);
+        const std::vector<Examination> usual = examinations;
+        check(usual.size() == 3 && usual[0].statement == 1, "every site is examined");
+
+        options.rank = [](size_t, size_t) { return 7u; };
+        run(options, refuse);
+        check(examined(usual), "the same rank for all changes nothing");
+
+        options.rank = [](size_t, size_t statement) { return statement == 2 ? 0u : 3u; };
+        check(run(options, {}) == Sites{2} && examined({{2, SiteResult::Proved}}),
+              "a requested site comes first");
+        run(options, refuse);
+        check(examined({{2, SiteResult::Unchanged},
+                        {1, SiteResult::Unchanged},
+                        {0, SiteResult::Unchanged}}),
+              "the other sites follow in the usual order");
+
+        options.rank = [](size_t, size_t statement) { return statement == 0 ? 0u : 3u; };
+        check(run(options, {}) == Sites{1} &&
+                  examined({{0, SiteResult::Unchanged}, {1, SiteResult::Proved}}),
+              "a requested site without anything better does not stop the others");
+
+        options.rank = [](size_t, size_t) -> unsigned { throw std::runtime_error("rank"); };
+        check(run(options, {}) == Sites{1}, "a request that fails changes nothing");
+
+        options.rank = {};
+        program.targets = {{0, 2}};
+        check(run(options, {}) == Sites{2}, "the only target");
+        options.rank = [](size_t, size_t statement) { return statement == 1 ? 0u : 3u; };
+        check(run(options, {}) == Sites{2} && examined({{2, SiteResult::Proved}}),
+              "a request does not make a site eligible");
+        program.targets.clear();
+
+        // The time is over when the second site begins.
+        unsigned done = 0;
+        options.rank = [](size_t, size_t statement) { return unsigned(statement); };
+        options.cancelled = [&] { return done > 0; };
+        check(run(options,
+                  [&](const Proposal &)
+                  {
+                      ++done;
+                      return false;
+                  }).empty() &&
+                  examined({{0, SiteResult::Unchanged},
+                            {1, SiteResult::Unchanged},
+                            {2, SiteResult::Unresolved}}),
+              "a site after the end of the budget stays open");
+    }
+
+    Options failing = Options::deep();
+    failing.examined = [](size_t, size_t, SiteResult, uint64_t)
+    { throw std::runtime_error("examined"); };
+    Analysis analysis(program, failing);
+    check(analysis.run().size() == 1 && analysis.statistics().unsupported == 0,
+          "an observer that fails changes nothing");
+}
+
 void test_post_proof_eligibility()
 {
     using Clock = std::chrono::steady_clock;
@@ -1768,6 +1882,7 @@ int main(int argc, char **argv)
     test_known_bit_thresholds();
     test_constant_queries();
     test_unlowerable_proposal_continuation();
+    test_requested_order();
     test_post_proof_eligibility();
     test_cancellation_latch();
     test_boolean_operand_complements();

@@ -35,6 +35,7 @@
 #include "../hybrid/solver_inspection.hpp"
 #include "../plugin/runtime_settings.h"
 #include "../trace/ida/conclusions.hpp"
+#include "../trace/ida/scheduler.hpp"
 
 #include <optional>
 #include <array>
@@ -129,6 +130,11 @@ void chernobog_begin_mba_tracking(mbl_array_t *mba)
     deobf_module_state_t *state = get_deobf_state();
     if (state == nullptr || mba == nullptr)
         return;
+    // IDA can do other things while recordings are read, so that this comes first. The order
+    // can depend on the conclusions of the last time, which are forgotten below.
+    std::shared_ptr<chernobog::trace::Schedule> schedule;
+    if (chernobog_function_deobfuscation_enabled(mba->entry_ea))
+        schedule = chernobog::trace::ida::scheduler::begin(mba->entry_ea);
     for (auto it = state->mba_maturity_processed.begin();
          it != state->mba_maturity_processed.end();)
     {
@@ -146,6 +152,7 @@ void chernobog_begin_mba_tracking(mbl_array_t *mba)
     budget.snapshot = {state->mba_generations[mba], 0};
     budget.limit_ms = budget.profile == chernobog::mba_smt::Profile::Deep ? 30000 : 1000;
     chernobog::hybrid::solver_inspection_begin(uint64_t(mba->entry_ea));
+    budget.schedule = std::move(schedule);
     chernobog::trace::ida::conclusions::begin(mba->entry_ea);
 }
 

@@ -72,6 +72,9 @@ struct Claim
     std::vector<uint8_t> bytes;
     std::string text;
     uint64_t last = 0;
+    // Instructions of the function that rely on what is claimed about memory. Only known where
+    // the claim was made.
+    std::vector<uint64_t> uses;
 };
 const char *name_of(Claim::Kind kind);
 const char *name_of(Claim::Basis basis);

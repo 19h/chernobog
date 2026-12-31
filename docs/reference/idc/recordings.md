@@ -163,6 +163,38 @@ result with its counts, and the first event that decides it with `recording`, `l
 `context`, `window`, `address`, `observed`, and for a calculation `expected` and `inputs`.
 No question changes what the analyses do.
 
+## Order of the solver
+
+`chernobog_trace_priority(options)` chooses whether recordings decide what the solver examines
+first, and tells what it has examined. The [guide](../../guides/recordings/order.md) explains
+the modes, reasons and results. This function has no recording as an argument, because all
+that are attached count.
+
+| Option | Meaning |
+|---|---|
+| `mode` | `off`, `observed` or `disagreements`. It stays as it was if it is missing |
+| `deterministic` | Whether the order only depends on the program and its recordings |
+| `function` | Only these functions: an address or a list |
+| `from`, `limit` | As for other rows. The limit is 100 if it is missing |
+
+The answer has `mode` and `deterministic`, and for the functions that were decompiled with a
+mode other than `off`:
+
+| Member | Meaning |
+|---|---|
+| `functions`, `checks` | How many functions, and expressions in them |
+| `prioritized` | Expressions that a recording has given another place in the order |
+| `completed`, `unresolved` | Expressions that were examined to the end, and those that were not |
+| `elapsed_us` | The time for all of them |
+| `complete` | `false` when a function had more than 4096 expressions. The others are not counted |
+| `recordings` | The recordings that had a say, with `recording`, `name` and `key` |
+| `omitted` | Why others had none |
+
+A row is one expression: `function` and `name`, `order` (its place in this function),
+`database_address`, `reason`, `recording`, `event`, `cause_address` and `says` (what the
+recording has executed or refuted, and where), `times`, `result` and `elapsed_us`. Functions
+are forgotten when their code, their boundaries or the address of the program change.
+
 ## Pseudocode and windows
 
 | Function | Options |

@@ -5,6 +5,7 @@
 #include "trace/ledger.hpp"
 #include "trace/requests.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 
@@ -95,6 +96,20 @@ void test_ledger()
     const ClaimCollection terms = ledger.find({0x200});
     check(terms.claims.size() == 1 && terms.claims[0].detail == "simpler",
           "only the last term of an instruction is there");
+
+    // Several instructions use the same memory.
+    Claim memory = make_memory(0x5000, {1});
+    for (const uint64_t use : {0x210, 0x220, 0x210})
+    {
+        memory.uses = {use};
+        ledger.add(0x300, memory);
+    }
+    const ClaimCollection used = ledger.find({0x300});
+    check(used.claims.size() == 1, "one claim about the memory");
+    std::vector<uint64_t> uses = used.claims[0].uses;
+    std::sort(uses.begin(), uses.end());
+    check(uses == std::vector<uint64_t>{0x210, 0x220}, "every use of the memory");
+    ledger.forget({0x5000, 0x5000});
 
     // Another look.
     ledger.add_lasting(0x100, make_memory(0x3000, {1, 2, 3, 4}));

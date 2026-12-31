@@ -225,6 +225,16 @@ const char *diagnostic_stage_name(DiagnosticStage stage) noexcept;
 const char *diagnostic_outcome_name(DiagnosticOutcome outcome) noexcept;
 uint64_t diagnostic_region_key(const Term &value) noexcept;
 
+enum class SiteResult
+{
+    // A proposal with its proof was made.
+    Proved,
+    // Nothing better was found, or it could not be emitted.
+    Unchanged,
+    // A query stayed without an answer, or the budget was exhausted.
+    Unresolved
+};
+
 struct Options
 {
     bool contextual_constants_only = false;
@@ -246,6 +256,13 @@ struct Options
     // Observational only. Exceptions in a site resolver cannot authorize or
     // prevent a rewrite; the fixed context remains the fallback.
     std::function<DiagnosticContext(size_t, size_t)> diagnostic_context;
+    // Only the order in which sites are examined: those with a smaller rank
+    // come first, and the costly ones of the same rank. Every site keeps its
+    // eligibility, its budget and both proofs. A rank that throws is zero.
+    std::function<unsigned(size_t, size_t)> rank;
+    // Told how the examination of a site has ended, and how long it took.
+    // Observational only, like the diagnostics.
+    std::function<void(size_t, size_t, SiteResult, uint64_t)> examined;
     static Options deep();
 };
 enum class Verdict

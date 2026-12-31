@@ -7,7 +7,8 @@ taken, this variable never changes, this call does not return. A recording can s
 a conclusion is wrong.
 
 It cannot show that one is right. Every execution in it can agree, and the next one may not.
-Nothing on this page changes what chernobog concludes, or the database.
+Nothing on this page changes what chernobog concludes, or the database. When you want it, the
+solver [begins](order.md) where a recording disagrees.
 
 ## In IDA
 

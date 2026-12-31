@@ -3,6 +3,7 @@
 #include "decompiler.hpp"
 #include "function_reader.hpp"
 #include "prototype_reader.hpp"
+#include "scheduler.hpp"
 #include "../identity.hpp"
 #include "../value_text.hpp"
 #include "../../common/warn_off.h"
@@ -212,6 +213,8 @@ ClaimCollection CurrentDatabase::claims(const std::vector<uint64_t> &functions, 
     }
     return conclusions::find({starts.begin(), starts.end()});
 }
+
+Priorities *CurrentDatabase::priorities() { return &scheduler::current(); }
 
 std::string CurrentDatabase::path()
 {

@@ -61,6 +61,7 @@ such part is a *window*.
 | What was different in the other run, and where first? | [Comparing](compare.md) |
 | What happened in these lines of pseudocode? | [Notes in the pseudocode](pseudocode-notes.md) |
 | Is what chernobog and IDA conclude about this code true for the run? | [Checking conclusions](consistency.md) |
+| Can the solver begin with the code that has run? | [What is examined first](order.md) |
 
 ## Two rules
 

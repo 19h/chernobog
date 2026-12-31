@@ -59,6 +59,12 @@ class Desk:
     def results(self, *functions, **options):
         return {key: result for key, (result, _) in self.claims(*functions, **options).items()}
 
+    def examined(self):
+        """The functions for which it is known what was examined first."""
+        rows = ask("priority", [], {"limit": 1000})["rows"]
+        base = ida_nalt.get_imagebase()
+        return sorted({int(row["function"], 16) - base for row in rows})
+
 
 def equal(found, wanted, message):
     if found != wanted:
@@ -71,10 +77,14 @@ def check(order):
     removed = {(order["condition"], "bogus control flow"): "corroborated"}
     referenced = {(order["transfer"], "references"): "corroborated"}
     decompiled = {**rewritten, **removed}
+    both = sorted((order["sum"], order["guard"]))
+    ask("priority", [], {"mode": "observed", "deterministic": True})
 
     equal(desk.results(), referenced, "claims without the decompiler")
+    equal(desk.examined(), [], "the order before something was decompiled")
     equal(desk.results("sum", "guard", decompile=True), decompiled, "claims of the decompiler")
     equal(desk.results(), {**decompiled, **referenced}, "all claims")
+    equal(desk.examined(), both, "the order in two functions")
 
     # Names of today are shown.
     ida_name.set_name(desk.place("target"), "somewhere")
@@ -89,7 +99,9 @@ def check(order):
     # The recording is compared with the program again.
     equal(ask("status", [1], {"wait": 60000})["mapping"], "verified", "the recording")
     equal(desk.results(), referenced, "claims after the program was moved")
+    equal(desk.examined(), [], "the order after the program was moved")
     equal(desk.results("sum", "guard", decompile=True), decompiled, "new claims at the new place")
+    equal(desk.examined(), both, "the order at the new place")
 
     # A change of the bytes makes all conclusions doubtful. This one turns the condition around.
     condition = desk.place("condition")
@@ -97,6 +109,7 @@ def check(order):
     ida_bytes.patch_byte(condition, 0x74)
     ida_auto.auto_wait()
     equal(desk.results(), referenced, "claims after a patch")
+    equal(desk.examined(), [], "the order after a patch")
     # Another instruction ran there. What it did says nothing about this one.
     patched = {**rewritten, (order["condition"], "bogus control flow"): "incomparable"}
     equal(desk.results("sum", "guard", decompile=True), patched, "claims about patched code")
@@ -105,6 +118,7 @@ def check(order):
     ida_auto.auto_wait()
     equal(ida_bytes.get_byte(condition), 0x75, "the byte after undo")
     equal(desk.results(), referenced, "claims after undo")
+    equal(desk.examined(), [], "the order after undo")
     equal(desk.results("sum", "guard", decompile=True), decompiled, "claims as before the patch")
 
     # Another boundary only concerns its own function.
@@ -114,6 +128,7 @@ def check(order):
     ida_auto.auto_wait()
     equal(desk.results("sum"), rewritten, "claims about another function")
     equal(desk.results("guard"), {}, "claims about a function with another boundary")
+    equal(desk.examined(), [order["sum"]], "the order after a function has another boundary")
 
     # Nothing can be compared without a recording, but the claims are still there.
     count = len(ask("consistency", [1], {"export": True})["claims"])
@@ -126,6 +141,17 @@ def check(order):
             raise
     else:
         raise AssertionError("an answer about a recording that is not attached")
+
+    # Without a recording, there is only the usual order, and the reason for that.
+    ask(
+        "consistency",
+        [0],
+        {"function": "%#x" % desk.place("guard"), "decompile": True, "export": True},
+    )
+    answer = ask("priority", [], {"function": "%#x" % desk.place("guard")})
+    equal(answer["omitted"], ["no recording is attached"], "why recordings have no say")
+    equal((answer["prioritized"], bool(answer["checks"])), (0, True), "the order without them")
+    equal(ask("priority", [], {"mode": "off"})["mode"], "off", "the mode at the end")
 
 
 def main():

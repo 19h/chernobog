@@ -1,6 +1,7 @@
 #include "conclusions.hpp"
 #include "database.hpp"
 #include "instructions.hpp"
+#include "scheduler.hpp"
 #include "term_reader.hpp"
 #include "../../ida_analysis/native_engine.hpp"
 #include "../../common/warn_off.h"
@@ -270,7 +271,8 @@ void add_targets(const mba_t &mba, ea_t site, const std::vector<ea_t> &targets, 
         });
 }
 
-void add_memory(const mba_t &mba, ea_t address, uint64_t value, int size, const char *source)
+void add_memory(const mba_t &mba, ea_t use, ea_t address, uint64_t value, int size,
+                const char *source)
 {
     if (size <= 0 || size > 8)
         return;
@@ -287,6 +289,8 @@ void add_memory(const mba_t &mba, ea_t address, uint64_t value, int size, const 
                 claim.bytes.push_back(uint8_t(value >> 8 * at));
             if (inf_is_be())
                 std::reverse(claim.bytes.begin(), claim.bytes.end());
+            if (use != BADADDR)
+                claim.uses.push_back(uint64_t(use));
             current().add(uint64_t(mba.entry_ea), std::move(claim));
         });
 }
@@ -375,7 +379,9 @@ void on_database_event(int event, va_list arguments)
                 [&]
                 {
                     const bool is_tail = (function->flags & FUNC_TAIL) != 0;
-                    current().drop(uint64_t(is_tail ? function->owner : function->start_ea));
+                    const ea_t owner = is_tail ? function->owner : function->start_ea;
+                    conclusions::current().drop(uint64_t(owner));
+                    scheduler::forget(owner);
                 });
         return;
     }
@@ -391,6 +397,7 @@ void on_database_event(int event, va_list arguments)
 void forget_all()
 {
     attempt([] { current().clear(); });
+    scheduler::forget_all();
 }
 
 void open(int64_t database, const ida_analysis::NativeAnalysisEngine &engine)
@@ -398,12 +405,16 @@ void open(int64_t database, const ida_analysis::NativeAnalysisEngine &engine)
     attempt([&] { databases()[database].engine = &engine; });
 }
 
-void close(int64_t database) { databases().erase(database); }
+void close(int64_t database)
+{
+    databases().erase(database);
+    scheduler::close(database);
+}
 
-ClaimCollection find(const std::vector<uint64_t> &functions)
+ClaimCollection find(const std::vector<uint64_t> &functions, bool with_decompiler)
 {
     const Database &database = current_database();
-    ClaimCollection result = database.ledger.find(functions);
+    ClaimCollection result = with_decompiler ? database.ledger.find(functions) : ClaimCollection();
     CodeClaims code(result);
     if (database.engine != nullptr)
     {

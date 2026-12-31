@@ -20,6 +20,7 @@ class CurrentDatabase : public DatabaseReader
     std::optional<Prototype> prototype(uint64_t address) override;
     FunctionText read_text(uint64_t address) override;
     ClaimCollection claims(const std::vector<uint64_t> &functions, bool decompiles) override;
+    Priorities *priorities() override;
 
     // The file of the database.
     static std::string path();

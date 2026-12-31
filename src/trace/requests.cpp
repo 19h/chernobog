@@ -9,6 +9,7 @@
 #include "coverage_request.hpp"
 #include "note_request.hpp"
 #include "overlay_request.hpp"
+#include "priority_request.hpp"
 #include "state_request.hpp"
 #include "text_request.hpp"
 #include "value_request.hpp"
@@ -527,6 +528,7 @@ const std::map<std::string, Handler> handlers = {
     {"code", ask_code},
     {"compare", ask_compare},
     {"consistency", ask_consistency},
+    {"priority", ask_priority},
 };
 
 } // namespace

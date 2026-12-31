@@ -29,8 +29,9 @@ struct Decision
 void add_decisions(const mba_t &mba, const std::vector<Decision> &decisions, const char *source);
 // Where an indirect jump, a return or a call goes.
 void add_targets(const mba_t &mba, ea_t site, const std::vector<ea_t> &targets, const char *source);
-// Memory that always has the same contents.
-void add_memory(const mba_t &mba, ea_t address, uint64_t value, int size, const char *source);
+// Memory that always has the same contents, which the instruction `use` relies on.
+void add_memory(const mba_t &mba, ea_t use, ea_t address, uint64_t value, int size,
+                const char *source);
 // An instruction in the microcode was replaced by one that calculates the same.
 void add_expression(const mblock_t &block, const minsn_t &changed, const char *source);
 // A text in UTF-8 that a function makes or uses. Lasting when the analysis does not look for it
@@ -69,8 +70,9 @@ void open(int64_t database, const ida_analysis::NativeAnalysisEngine &engine);
 void close(int64_t database);
 
 // Everything that was written down about the current database, and what IDA's own analysis says
-// about its code: of the functions with these addresses, or of all when there are none.
-ClaimCollection find(const std::vector<uint64_t> &functions);
+// about its code: of the functions with these addresses, or of all when there are none. Without
+// the decompiler, the result does not depend on what was decompiled before.
+ClaimCollection find(const std::vector<uint64_t> &functions, bool with_decompiler = true);
 // Whether the microcode of the function was made since something changed there.
 bool has(ea_t function);
 } // namespace chernobog::trace::ida::conclusions

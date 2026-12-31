@@ -63,6 +63,9 @@ void ClaimLedger::add_to(Function &function, std::vector<Claim> &claims, Claim c
     const auto same = std::find_if(claims.begin(), claims.end(), is_same);
     if (same != claims.end())
     {
+        for (const uint64_t use : same->uses)
+            if (std::find(claim.uses.begin(), claim.uses.end(), use) == claim.uses.end())
+                claim.uses.push_back(use);
         *same = std::move(claim);
         return;
     }

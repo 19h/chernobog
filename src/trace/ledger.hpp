@@ -20,7 +20,8 @@ class ClaimLedger
     // From now on, this look is at copies of the code that run in special cases. What is
     // claimed about them does not hold for the instructions in general, and is ignored.
     void specialize(uint64_t function);
-    // Nothing is added twice. Another result of the same term replaces the last one.
+    // Nothing is added twice, but a claim about memory gets all of its uses. Another result of
+    // the same term replaces the last one.
     void add(uint64_t function, Claim claim);
     // The same for something that later looks at the function do not find out again.
     void add_lasting(uint64_t function, Claim claim);

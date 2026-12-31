@@ -12,14 +12,17 @@ recording agrees with it.
 claims   Rewritten expressions, a condition that is always false, an indirect jump, code that
          did not run, and a variable that only seems to be constant.
 proofs   The rewritten expressions are the same as the code for many other values, too.
+order    Recordings can change what is examined first. The results and their proofs stay.
 tool     chernobog-trace gives the same results for the claims that IDA has exported.
 changes  Patches, undo, another base and other boundaries of functions in the database.
 """
 
 import argparse
+import itertools
 import json
 import os
 import random
+import re
 import tempfile
 from pathlib import Path
 
@@ -100,6 +103,69 @@ VEILED_CODE = (
     ("8d0470", "lea eax, [rax + rsi * 2]"),
     ("c3", "ret"),
 )
+# A function that calculates three results in a complicated form. The smallest expression also
+# uses the variable. The largest one does not run, because the call before it does not return.
+# There are no branches: with them, the solver needs most of its time for facts about the blocks,
+# and what it reaches then depends on the speed of the computer.
+ORDERED_CODE = (
+    ("488d0d39100000", "start: lea rcx, [variable + 48]"),
+    ("48c7c2d0ffffff", "mov rdx, -48"),
+    ("c7040a09000000", "mov dword ptr [rdx + rcx], 9"),
+    ("bf05000000", "mov edi, 5"),
+    ("be0c000000", "mov esi, 12"),
+    ("e802000000", "call choose"),
+    ("0f0b", "ud2"),
+    ("4155", "choose: push r13"),
+    ("4156", "push r14"),
+    ("4189fd", "mov r13d, edi"),
+    ("4189f6", "mov r14d, esi"),
+    ("4489e8", "small: mov eax, r13d"),
+    ("4409f0", "or eax, r14d"),
+    ("6bc04a", "imul eax, eax, 74"),
+    ("438d4c3500", "lea ecx, [r13 + r14]"),
+    ("6bc925", "imul ecx, ecx, 37"),
+    ("29c8", "sub eax, ecx"),
+    ("0305c70f0000", "add eax, [variable]"),
+    ("8905d10f0000", "mov [results], eax"),
+    ("bf01000000", "mov edi, 1"),
+    ("e85f000000", "call leave"),
+    ("4489e8", "medium: mov eax, r13d"),
+    ("4431f0", "xor eax, r14d"),
+    ("6bc025", "imul eax, eax, 37"),
+    ("4489e9", "mov ecx, r13d"),
+    ("4421f1", "and ecx, r14d"),
+    ("6bc94a", "imul ecx, ecx, 74"),
+    ("01c8", "add eax, ecx"),
+    ("438d4c3500", "lea ecx, [r13 + r14]"),
+    ("6bc924", "imul ecx, ecx, 36"),
+    ("29c8", "sub eax, ecx"),
+    ("8905a70f0000", "mov [results + 4], eax"),
+    ("31ff", "xor edi, edi"),
+    ("e834000000", "call leave"),
+    ("4489e8", "large: mov eax, r13d"),
+    ("4409f0", "or eax, r14d"),
+    ("6bc00b", "imul eax, eax, 11"),
+    ("4489e9", "mov ecx, r13d"),
+    ("4431f1", "xor ecx, r14d"),
+    ("6bc90d", "imul ecx, ecx, 13"),
+    ("01c8", "add eax, ecx"),
+    ("4489e9", "mov ecx, r13d"),
+    ("4421f1", "and ecx, r14d"),
+    ("6bc925", "imul ecx, ecx, 37"),
+    ("01c8", "add eax, ecx"),
+    ("438d4c3500", "lea ecx, [r13 + r14]"),
+    ("6bc917", "imul ecx, ecx, 23"),
+    ("29c8", "sub eax, ecx"),
+    ("8905750f0000", "mov [results + 8], eax"),
+    ("415e", "pop r14"),
+    ("415d", "pop r13"),
+    ("c3", "ret"),
+    ("85ff", "leave: test edi, edi"),
+    ("7507", "jne back"),
+    ("b83c000000", "mov eax, 60"),
+    ("0f05", "syscall"),
+    ("c3", "back: ret"),
+)
 VARIABLE = PAGE + 0x10
 # What the variable has at first, and what is written into it. The first one must not look like
 # an address of the program.
@@ -109,13 +175,35 @@ ARGUMENTS = ("one", "two", "three")
 FUNCTIONS = ("sum", "mask", "guard", "limit", "jump", "mixed")
 MASK = 0xFFFFFFFF
 # The expressions that must have been simplified: the function, the instruction in it that
-# has the result, and what this is.
+# has the result, what this depends on, and what it is.
 EXPRESSIONS = {
-    ("sum", 3): lambda x, y: x + y,
-    ("mask", 4): lambda x, y: x ^ y ^ KEY,
-    ("mixed", 5): lambda x, y: x + y,
-    ("rare", 4): lambda x, y: x ^ y,
+    ("sum", 3): (("edi", "esi"), lambda x, y: x + y),
+    ("mask", 4): (("edi", "esi"), lambda x, y: x ^ y ^ KEY),
+    ("mixed", 5): (("edi", "esi"), lambda x, y: x + y),
+    ("rare", 4): (("edi", "esi"), lambda x, y: x ^ y),
 }
+# The same for the other program, as the code calculates them.
+ORDERED_EXPRESSIONS = {
+    ("medium", 9): (
+        ("ecx", "r13d", "r14d"),
+        lambda sum36, x, y: 37 * (x ^ y) + 74 * (x & y) - sum36,
+    ),
+    ("large", 10): (
+        ("r13d", "r14d"),
+        lambda x, y: 11 * (x | y) + 13 * (x ^ y) + 37 * (x & y),
+    ),
+}
+# The names of whole registers whose lower half is used above.
+HALVES = {"rcx": "ecx", "rsi": "esi", "rdi": "edi", "r13": "r13d", "r14": "r14d"}
+# How IDA analyzes the other program, one after the other: the mode, and whether the order only
+# depends on the program and the recording.
+MODES = (
+    ("off", True),
+    ("disagreements", True),
+    ("observed", True),
+    ("disagreements", False),
+    ("observed", True),
+)
 
 
 def run_veiled(program, starts):
@@ -138,6 +226,12 @@ def run_veiled(program, starts):
             if at in calls:
                 steps += bodies[FUNCTIONS[calls.index(at)]]
     return steps + turn[-3:]
+
+
+def run_ordered(program, starts):
+    steps = starts[:6] + program.body("choose", 4)
+    steps += program.body("small", 10) + program.body("leave", 2) + program.body("back", 1)
+    return steps + program.body("medium", 13) + program.body("leave", 4)
 
 
 # ---- Terms ----
@@ -281,28 +375,29 @@ def check_claims(run, results):
         equal(everything.get(key), row["result"], "the claim %s among all claims" % (key,))
 
 
-def check_proofs(results):
+def check_proofs(program, exported, expressions):
     """What replaces an expression has the same value for inputs that never occurred."""
     source = random.Random(1)
     edges = (0, 1, 2, 0x7FFFFFFF, 0x80000000, MASK)
+    base = number(exported["program"]["base"]) + PAGE
     claims = {
         (number(claim["address"]), claim["source"]): claim
-        for claim in results.exported["claims"]
+        for claim in exported["claims"]
         if claim["kind"] == "equal"
     }
-    for (label, instruction), formula in EXPRESSIONS.items():
-        at = results.base + results.program.body(label, instruction + 1)[-1]
+    for (label, instruction), (registers, formula) in expressions.items():
+        at = base + program.body(label, instruction + 1)[-1]
         claim = claims[at, "expression rewriting"]
         equal(claim["basis"], "proof", "the basis of the expression in " + label)
-        names = [entry["name"][-2:] for entry in claim["inputs"]]
-        equal(sorted(names), ["di", "si"], "the inputs of the expression in " + label)
-        pairs = [(x, y) for x in edges for y in edges]
-        pairs += [(source.getrandbits(32), source.getrandbits(32)) for _ in range(1000)]
-        for x, y in pairs:
-            values = [{"di": x, "si": y}[name] for name in names]
-            found = calculate(claim["term"], values) & MASK
-            wanted = formula(x, y) & MASK
-            equal(found, wanted, "the expression in %s for %#x and %#x" % (label, x, y))
+        names = [HALVES.get(entry["name"], entry["name"]) for entry in claim["inputs"]]
+        equal(sorted(names), sorted(registers), "the inputs of the expression in " + label)
+        choices = list(itertools.product(edges, repeat=len(registers)))
+        choices += [[source.getrandbits(32) for _ in registers] for _ in range(1000)]
+        for values in choices:
+            known = dict(zip(registers, values))
+            found = calculate(claim["term"], [known[name] for name in names]) & MASK
+            wanted = formula(*values) & MASK
+            equal(found, wanted, "the expression in %s for %s" % (label, known))
 
 
 def check_changes(lab, run):
@@ -316,6 +411,104 @@ def check_changes(lab, run):
     path = lab.place / "changes-order.json"
     path.write_text(json.dumps({"recording": str(run.path), **order}))
     run_ida(lab, program, "ida_trace_claims_probe.py", path, "changes")
+
+
+def ask_modes(lab, run):
+    """For each mode: the pseudocode, the places that were examined, and the conclusions."""
+    path, answers = lab.place / "order.json", lab.place / "order-answers.json"
+    function = "@%#x" % (PAGE + run.program.offsets["choose"])
+    declaration = "void choose(unsigned int x, unsigned int y);"
+    questions = []
+    for mode, is_deterministic in MODES:
+        questions += [
+            ["priority", [], {"mode": mode, "deterministic": is_deterministic}],
+            ["decompile", [function], {"deep": True, "type": declaration}],
+            ["priority", [], {"function": function}],
+            ["consistency", [1], {"function": function}],
+            ["consistency", [1], {"function": function, "export": True}],
+        ]
+    order = {"recordings": [str(run.path)], "questions": questions, "answers": str(answers)}
+    path.write_text(json.dumps(order))
+    # Without this option, no analysis takes the variable for a constant.
+    variables = {"CHERNOBOG_WRITABLE_CONST": "1"}
+    run_ida(lab, run.program, "ida_trace_questions_probe.py", path, "order", variables)
+    found = json.loads(answers.read_text())
+    return [found[at + 1 : at + 5] for at in range(0, len(found), 5)]
+
+
+def check_order(lab, run):
+    """Recordings change what is examined first, and neither the results nor their proofs."""
+    program, answers = run.program, ask_modes(lab, run)
+    base = number(answers[0][3]["program"]["base"]) + PAGE
+    # Where the results of two expressions are, and the use of the variable.
+    medium, large = (
+        base + program.body(label, instruction + 1)[-1]
+        for label, instruction in ORDERED_EXPRESSIONS
+    )
+    use = base + program.body("small", 7)[-1]
+    block = [base + at for at in program.body("choose", 14)]
+    refuted = run.find("small", 6)[0]
+
+    def explain(mode, is_deterministic, address):
+        """Why a place comes first: the reason, the event, and the place that it is about."""
+        events = [at for at, step in enumerate(program.steps) if base + step == address]
+        if mode == "observed" and events:
+            return "observed", events[0], address
+        # What the decompiler has concluded before would depend on what was decompiled.
+        if mode == "disagreements" and not is_deterministic and address in block:
+            return ("disputed" if address == use else "near-dispute"), refuted, use
+        return "usual", None, None
+
+    wanted = {medium: ("corroborated", 1), large: ("incomplete", 0)}
+    wanted[base + VARIABLE] = ("disagreed", 0)
+    firsts = {
+        ("observed", True): medium,
+        ("disagreements", True): large,
+        ("disagreements", False): use,
+    }
+    for setting, (text, order, verdicts, exported) in zip(MODES, answers):
+        name = "the mode %s, %s: " % setting
+        # The solver can find an expression in both ways, which depends on the time that it gets.
+        lines, usual = (
+            [re.sub(r"\by ([+^|&]) x\b", r"x \1 y", line) for line in entry["lines"]]
+            for entry in (text, answers[0][0])
+        )
+        equal(lines, usual, name + "pseudocode")
+        equal(sum(" = x + y;" in line for line in lines), 2, name + "simplified results")
+        found = {
+            number(row["database_address"]): (row["result"], row["agreeing"])
+            for row in verdicts["rows"]
+        }
+        equal(found, wanted, name + "conclusions")
+        check_proofs(program, exported, ORDERED_EXPRESSIONS)
+
+        rows = order["rows"]
+        equal(bool(rows), setting in firsts, name + "whether there is an order")
+        places = [number(row["database_address"]) for row in rows]
+        reasons = [
+            (row["reason"], row["event"], row["cause_address"] and number(row["cause_address"]))
+            for row in rows
+        ]
+        equal(reasons, [explain(*setting, place) for place in places], name + "reasons")
+        prioritized = sum(reason[0] != "usual" for reason in reasons)
+        equal(order["prioritized"], prioritized, name + "how many places come first")
+        equal(order["completed"] + order["unresolved"], len(rows), name + "how many are there")
+        recordings = [entry["recording"] for entry in order["recordings"]]
+        equal(recordings, [1] if prioritized else [], name + "recordings")
+        equal(order["omitted"], [], name + "omitted recordings")
+        if not rows:
+            continue
+        equal(places[0], firsts[setting], name + "the first place")
+        results = dict(zip(places, (row["result"] for row in rows)))
+        equal((results[medium], results[large]), ("proved", "proved"), name + "proofs")
+
+    # The same settings give the same order.
+    repeated = [
+        [{**row, "elapsed_us": None} for row in entry[1]["rows"]]
+        for setting, entry in zip(MODES, answers)
+        if setting == ("observed", True)
+    ]
+    equal(repeated[0], repeated[1], "the order for the second time")
 
 
 def check_tool(lab, run, results):
@@ -363,8 +556,11 @@ def main():
         results = ask_ida(lab, run)
         check_claims(run, results)
         print("claims: PASS")
-        check_proofs(results)
+        check_proofs(program, results.exported, EXPRESSIONS)
         print("proofs: PASS")
+        ordered = Program(place / "ordered.elf", ORDERED_CODE, run_ordered, data=data)
+        check_order(lab, Run(lab, ordered))
+        print("order: PASS")
         check_tool(lab, run, results)
         print("tool: PASS")
         check_changes(lab, run)

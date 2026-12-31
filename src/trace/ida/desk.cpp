@@ -87,11 +87,16 @@ class WaitBox
     Clock::time_point next_;
 };
 
-void run_beside(const std::function<void(Progress *)> &work)
+} // namespace
+
+void run_beside(const std::function<void(Progress *)> &work,
+                const std::optional<std::chrono::milliseconds> &most)
 {
     constexpr std::chrono::milliseconds patience(300), pause(20);
     Progress progress;
     std::future<void> done = std::async(std::launch::async, [&] { work(&progress); });
+    if (most && *most < patience && done.wait_for(*most) != std::future_status::ready)
+        progress.cancel();
     if (done.wait_for(patience) != std::future_status::ready)
     {
         WaitBox box;
@@ -104,7 +109,54 @@ void run_beside(const std::function<void(Progress *)> &work)
     }
     done.get();
 }
-} // namespace
+
+std::vector<NumberedRecording> find_recordings(bool waits, std::vector<std::string> &omitted)
+{
+    struct Entry
+    {
+        uint32_t number = 0;
+        std::shared_ptr<const LoadedRecording> loaded;
+        std::shared_ptr<LoadJob> job;
+    };
+    // Others can be attached and detached while somebody waits.
+    std::vector<Entry> entries;
+    Desk &desk = current_desk(int64_t(get_dbctx_id()));
+    const DatabaseImage program = desk.database.describe();
+    for (const std::unique_ptr<Attachment> &attachment : desk.session->attachments())
+        entries.push_back({attachment->number, attachment->loaded, attachment->job});
+    if (entries.empty())
+        omitted.emplace_back("no recording is attached");
+    std::vector<NumberedRecording> result;
+    for (Entry &entry : entries)
+    {
+        // The session takes the result when it answers the next question. That is not for here,
+        // because it could be in the middle of an answer.
+        if (entry.job)
+        {
+            if (waits)
+                run_beside(
+                    [&](Progress *progress)
+                    {
+                        while (!entry.job->wait(std::chrono::milliseconds(10)))
+                            Progress::check(progress);
+                    });
+            entry.loaded = entry.job->wait(std::chrono::milliseconds(0))
+                               ? entry.job->result().loaded
+                               : nullptr;
+        }
+        const std::string name = "recording " + std::to_string(entry.number);
+        if (!entry.loaded)
+            omitted.push_back(name + " is not loaded");
+        else if (!entry.loaded->mapping.is_usable())
+            omitted.push_back(name + ": " + entry.loaded->mapping.problem());
+        // The program was moved while it was loaded.
+        else if (!(entry.loaded->mapping.database() == program))
+            omitted.push_back(name + " belongs to an earlier state of the program");
+        else
+            result.push_back({entry.number, std::move(entry.loaded)});
+    }
+    return result;
+}
 
 std::string ask(const Question &question)
 {
@@ -116,7 +168,9 @@ std::string ask(const Question &question)
     try
     {
         Desk &desk = current_desk(database);
-        const std::string text = answer(*desk.session, desk.database, question, run_beside);
+        const std::string text =
+            answer(*desk.session, desk.database, question,
+                   [](const std::function<void(Progress *)> &work) { run_beside(work); });
         desk.painter->update();
         desk.annotator->update();
         return text;

@@ -80,7 +80,7 @@ class global_const_handler_t
 
     // Recursively inline scalar mop_v values nested inside arithmetic trees.
     // Address, call-target, branch-target, and destination contexts are never
-    // traversed as values.
-    static int simplify_value_operand(mblock_t *blk, mop_t *operand, int depth);
+    // traversed as values. An operand belongs to the instruction at `use`.
+    static int simplify_value_operand(mblock_t *blk, ea_t use, mop_t *operand, int depth);
     static int simplify_value_instruction(mblock_t *blk, minsn_t *ins, int depth);
 };

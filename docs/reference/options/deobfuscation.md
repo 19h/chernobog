@@ -25,6 +25,14 @@ complexity of a function, which this option does not change.
 | `CHERNOBOG_MBA_AFFINE` | off | `1`: also reconstruct affine expressions with Z3 | [MBA](../../specifications/mba/README.md) |
 | `CHERNOBOG_MBA_INPUT_LIMIT` | 64 | `1024` keeps up to 1024 samples of expressions for `chernobog_rule_inputs()`. No other value has an effect | [Matching](../../specifications/mba/matching.md) |
 
+With an [execution recording](../../guides/recordings/README.md), these two change what the
+synthesis [examines first](../../guides/recordings/order.md):
+
+| Variable | Default | Values |
+|---|---|---|
+| `CHERNOBOG_TRACE_PRIORITY` | `off` | `observed`: code that a recording has executed. `disagreements`: where a recording refutes a conclusion. Any other text means `off` |
+| `CHERNOBOG_TRACE_PRIORITY_DETERMINISTIC` | off | Any value but `0`: wait for the recordings, and ignore what was decompiled before, so that the order is always the same |
+
 ## VM-family handlers
 
 | Variable | Default | Values |

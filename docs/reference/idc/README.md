@@ -136,6 +136,7 @@ is not, they fail as described above.
 | `chernobog_trace_modules(recording)` | [Recordings](recordings.md) |
 | `chernobog_trace_notes(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_overlay(recording, options)` | [Recordings](recordings.md) |
+| `chernobog_trace_priority(options)` | [Recordings](recordings.md) |
 | `chernobog_trace_registers(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_select(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_status(recording, options)` | [Recordings](recordings.md) |

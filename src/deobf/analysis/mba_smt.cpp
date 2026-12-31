@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <exception>
 #include <limits>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <unordered_set>
@@ -454,6 +456,7 @@ struct Analysis::Impl
     std::vector<std::pair<size_t, size_t>> prioritized_sites() const
     {
         std::vector<std::pair<size_t, size_t>> sites;
+        std::map<std::pair<size_t, size_t>, unsigned> ranks;
         for (size_t block = 0; block < program.blocks.size(); ++block)
         {
             for (size_t statement = 0; statement < program.blocks[block].statements.size();
@@ -462,13 +465,23 @@ struct Analysis::Impl
                 if (is_rewrite_site(block, statement))
                 {
                     sites.emplace_back(block, statement);
+                    if (const unsigned rank = requested_rank(block, statement))
+                        ranks.emplace(sites.back(), rank);
                 }
             }
         }
 
+        const auto rank_of = [&](const auto &site)
+        {
+            const auto found = ranks.find(site);
+            return found == ranks.end() ? 0 : found->second;
+        };
         std::stable_sort(sites.begin(), sites.end(),
                          [&](const auto &left, const auto &right)
                          {
+                             const unsigned left_rank = rank_of(left), right_rank = rank_of(right);
+                             if (left_rank != right_rank)
+                                 return left_rank < right_rank;
                              const Term &left_value =
                                  program.blocks[left.first].statements[left.second].value;
                              const Term &right_value =
@@ -476,6 +489,18 @@ struct Analysis::Impl
                              return cost(left_value) > cost(right_value);
                          });
         return sites;
+    }
+
+    unsigned requested_rank(size_t block, size_t statement) const
+    {
+        try
+        {
+            return session.options.rank ? session.options.rank(block, statement) : 0;
+        }
+        catch (...)
+        {
+            return 0;
+        }
     }
 
     inline static std::atomic<uint64_t> next_identity{1};
@@ -487,6 +512,56 @@ struct Analysis::Impl
     std::optional<detail::BlockInvariants> invariants;
     bool preparation_attempted = false;
 };
+
+namespace
+{
+// Tells how the examination of a site has ended when it goes out of scope.
+class SiteExamination
+{
+  public:
+    SiteExamination(const Options &options, const Statistics &statistics, size_t block,
+                    size_t statement)
+        : options_(options), statistics_(statistics), block_(block), statement_(statement),
+          unanswered_(count_unanswered()), exceptions_(std::uncaught_exceptions()),
+          started_(std::chrono::steady_clock::now())
+    {
+    }
+    ~SiteExamination()
+    {
+        if (!options_.examined)
+            return;
+        const bool is_answered =
+            count_unanswered() == unanswered_ && std::uncaught_exceptions() == exceptions_;
+        const SiteResult result = is_proved_    ? SiteResult::Proved
+                                  : is_answered ? SiteResult::Unchanged
+                                                : SiteResult::Unresolved;
+        const auto elapsed = std::chrono::steady_clock::now() - started_;
+        try
+        {
+            options_.examined(
+                block_, statement_, result,
+                uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count()));
+        }
+        catch (...)
+        {
+        }
+    }
+    SiteExamination(const SiteExamination &) = delete;
+    SiteExamination &operator=(const SiteExamination &) = delete;
+
+    void set_proved() { is_proved_ = true; }
+
+  private:
+    size_t count_unanswered() const { return statistics_.unknown + statistics_.exhausted; }
+
+    const Options &options_;
+    const Statistics &statistics_;
+    const size_t block_, statement_, unanswered_;
+    const int exceptions_;
+    const std::chrono::steady_clock::time_point started_;
+    bool is_proved_ = false;
+};
+} // namespace
 
 Analysis::Analysis(Program program, Options options)
     : impl_(std::make_unique<Impl>(std::move(program), std::move(options)))
@@ -511,6 +586,8 @@ std::vector<Proposal> Analysis::run(const std::function<bool(const Proposal &)> 
             impl_->session.diagnostic_statement = statement;
             impl_->session.diagnostic_region =
                 diagnostic_region_key(impl_->program.blocks[block].statements[statement].value);
+            SiteExamination examination(impl_->session.options, impl_->statistics, block,
+                                        statement);
             if (!impl_->session.has_budget())
             {
                 impl_->session.record_expiry(RejectReason::BudgetExhaustedPreFlight);
@@ -535,7 +612,10 @@ std::vector<Proposal> Analysis::run(const std::function<bool(const Proposal &)> 
                             Proposal proposal{block, statement, std::move(candidate),
                                               impl_->session.options.snapshot, std::move(proof)};
                             if (!can_emit || can_emit(proposal))
+                            {
+                                examination.set_proved();
                                 return {std::move(proposal)};
+                            }
                             continue;
                         }
                     }
@@ -560,7 +640,10 @@ std::vector<Proposal> Analysis::run(const std::function<bool(const Proposal &)> 
                 Proposal proposal{block, statement, std::move(replacement),
                                   impl_->session.options.snapshot, proof};
                 if (!can_emit || can_emit(proposal))
+                {
+                    examination.set_proved();
                     return {std::move(proposal)};
+                }
             }
         }
     }

@@ -2,6 +2,7 @@
 #include "mba_smt_microcode.hpp"
 #include "../../common/bitvector.h"
 #include "../../trace/ida/conclusions.hpp"
+#include "../../trace/priorities.hpp"
 #include "../analysis/ast.h"
 #include <chrono>
 #include <stdexcept>
@@ -73,6 +74,62 @@ class BudgetCharge
     FunctionBudget &budget_;
     std::chrono::steady_clock::time_point started_;
 };
+
+// ---- The order when recordings have a say in it ----
+
+trace::AddressRange addresses_of(const mblock_t &block)
+{
+    return {uint64_t(block.start), uint64_t(block.end > block.start ? block.end - 1 : block.start)};
+}
+
+unsigned find_rank(const trace::Schedule &schedule, const mblock_t &block,
+                   const minsn_t &instruction)
+{
+    return instruction.ea == BADADDR ? unsigned(trace::PriorityReason::usual)
+                                     : schedule.rank(uint64_t(instruction.ea), addresses_of(block));
+}
+
+trace::CheckResult to_check_result(SiteResult result)
+{
+    switch (result)
+    {
+    case SiteResult::Proved:
+        return trace::CheckResult::proved;
+    case SiteResult::Unchanged:
+        return trace::CheckResult::unchanged;
+    default:
+        return trace::CheckResult::unresolved;
+    }
+}
+
+// Lets the schedule decide what is examined first, and tells it what became of it. The adapter
+// and the schedule must outlive the analysis.
+void follow_schedule(Options &options, trace::Schedule &schedule, const MicrocodeAdapter &adapter)
+{
+    // The block and the instruction of a site.
+    const auto find = [&adapter](size_t block, size_t statement)
+    {
+        const auto found = adapter.originals.find({block, statement});
+        const mblock_t *const owner =
+            adapter.local_block ? adapter.local_block : adapter.mba->get_mblock(int(block));
+        return std::pair<const mblock_t *, const minsn_t *>(
+            owner, found == adapter.originals.end() ? nullptr : found->second);
+    };
+    options.rank = [&schedule, find](size_t block, size_t statement)
+    {
+        const auto [owner, instruction] = find(block, statement);
+        return instruction ? find_rank(schedule, *owner, *instruction)
+                           : unsigned(trace::PriorityReason::usual);
+    };
+    options.examined =
+        [&schedule, find](size_t block, size_t statement, SiteResult result, uint64_t elapsed_ns)
+    {
+        const auto [owner, instruction] = find(block, statement);
+        if (instruction && instruction->ea != BADADDR)
+            schedule.add(uint64_t(instruction->ea), addresses_of(*owner), to_check_result(result),
+                         elapsed_ns);
+    };
+}
 
 bool apply_verified_proposal(MicrocodeAdapter &adapter, Analysis &analysis,
                              const Proposal &proposal, FunctionBudget &budget,
@@ -206,6 +263,8 @@ int simplify_once(mbl_array_t *mba, FunctionBudget &budget, mblock_t *local_bloc
             }
             return context;
         };
+        if (budget.schedule)
+            follow_schedule(options, *budget.schedule, adapter);
 
         const Program snapshot_program = adapter.program;
         Analysis analysis(snapshot_program, options);
@@ -282,6 +341,8 @@ struct LocalCandidate
     mblock_t *block;
     minsn_t *instruction;
     size_t cost;
+    // Smaller ones come first. The same for all without a schedule.
+    unsigned rank = 0;
 };
 
 bool collect_local_candidates(mblock_t *block, minsn_t *instruction, unsigned depth,
@@ -361,9 +422,13 @@ int simplify_local_trees(mbl_array_t *mba, FunctionBudget &budget)
         }
     }
 
-    std::stable_sort(candidates.begin(), candidates.end(),
-                     [](const LocalCandidate &left, const LocalCandidate &right)
-                     { return left.cost > right.cost; });
+    if (budget.schedule)
+        for (LocalCandidate &candidate : candidates)
+            candidate.rank = find_rank(*budget.schedule, *candidate.block, *candidate.instruction);
+    std::stable_sort(
+        candidates.begin(), candidates.end(),
+        [](const LocalCandidate &left, const LocalCandidate &right)
+        { return left.rank != right.rank ? left.rank < right.rank : left.cost > right.cost; });
 
     for (const LocalCandidate &candidate : candidates)
     {
