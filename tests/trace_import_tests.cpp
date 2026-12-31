@@ -322,7 +322,7 @@ void test_writer(uint64_t seed, uint32_t chunk_instructions, size_t instructions
 
     const std::shared_ptr<const Store> store = open(memory);
     const rxt::Recording &recording = store->recording();
-    check(recording.verify(nullptr), name + " verifies");
+    recording.verify();
     check(recording.directory().finished && !recording.is_complete(), name + " ends openly");
     check(store->events() == instructions, name + " has all instructions");
     check(recording.config().properties.size() == 2 && recording.config().architecture.flags == 2,
@@ -343,9 +343,9 @@ void test_writer(uint64_t seed, uint32_t chunk_instructions, size_t instructions
     // Without the directory, the pages in front of it still tell everything.
     size_t cut = size_t(recording.directory().end);
     const rxt::Recording recovered = rxt::Recording::open({memory->data(), cut});
+    recovered.verify();
     check(!recovered.directory().finished &&
-              recovered.directory().identity == recording.directory().identity &&
-              recovered.verify(nullptr),
+              recovered.directory().identity == recording.directory().identity,
           name + " can be recovered");
 }
 
@@ -417,7 +417,7 @@ Imported import_bytes(Bytes bytes)
         bytes, *format, {{"extra", "1"}},
         [&](Bytes part) { memory->insert(memory->end(), part.begin(), part.end()); }, nullptr);
     result.store = open(memory);
-    result.store->recording().verify(nullptr);
+    result.store->recording().verify();
     return result;
 }
 

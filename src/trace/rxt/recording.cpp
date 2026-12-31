@@ -2,7 +2,6 @@
 #include "container.hpp"
 #include "contents.hpp"
 #include "replay.hpp"
-#include "trace/progress.hpp"
 #include <algorithm>
 
 namespace chernobog::trace::rxt
@@ -402,23 +401,26 @@ UsedBytes Recording::used_bytes(const Lane &lane, size_t group, const Index &ind
     return {index, index.decode_spans(load(lane.indexes[group]))};
 }
 
-bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
+void Recording::verify(Progress *progress) const
 {
+    std::vector<Digest> digests(directory_.pages.size());
+    for_each_parallel(digests.size(),
+                      [&](size_t page)
+                      {
+                          Progress::check(progress);
+                          digests[page] = load(directory_.pages[page]).header().digest;
+                      });
     Sha256 identity;
-    for (const PageRef &page : directory_.pages)
-    {
-        const Digest digest = load(page).header().digest;
+    for (const Digest &digest : digests)
         identity.update({digest.data(), digest.size()});
-    }
     if (identity.finish() != directory_.identity)
         fail_invalid("identity of a recording");
-    uint64_t done = 0;
     const AllForms all_forms = this->forms();
     for (size_t position = 0; position < lanes_.size(); ++position)
     {
         const Lane &lane = lanes_[position];
         const Forms &forms = all_forms.lane(position);
-        walk_contents(*this, lane, [](uint64_t, Bytes) {});
+        walk_contents(*this, lane, [&](uint64_t, Bytes) { Progress::check(progress); });
         const std::vector<Index> groups = index(lane);
         UsedBytes used;
         IndexBuilder builder(0);
@@ -450,9 +452,7 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
             builder.add(ChunkFacts::read(chunk));
             if (builder.size() == index_group)
                 derived.push_back(builder.finish());
-            done += chunk.instructions();
-            if (progress && !progress(done))
-                return false;
+            Progress::step(progress, chunk.instructions());
         }
         if (builder.size())
             derived.push_back(builder.finish());
@@ -462,6 +462,5 @@ bool Recording::verify(const std::function<bool(uint64_t)> &progress) const
                          lane.end->forms != forms.size()))
             fail_invalid("lane with the wrong length");
     }
-    return true;
 }
 } // namespace chernobog::trace::rxt

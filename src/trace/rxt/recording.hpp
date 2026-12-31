@@ -1,7 +1,7 @@
 #pragma once
 #include "index.hpp"
 #include "trace/file.hpp"
-#include <functional>
+#include "trace/progress.hpp"
 
 namespace chernobog::trace::rxt
 {
@@ -126,10 +126,9 @@ class Recording
     // Reads a page and checks its digest.
     Page load(const PageRef &page) const;
 
-    // Checks every digest and restores every instruction. `progress` gets the
-    // number of restored instructions and returns whether to go on. Returns
-    // false when it did not.
-    bool verify(const std::function<bool(uint64_t)> &progress) const;
+    // Checks every digest and restores every instruction, which are the steps
+    // of `progress`. Throws Cancelled and FormatError.
+    void verify(Progress *progress = nullptr) const;
 
   private:
     void add_page(const PageRef &page, std::map<uint32_t, Lane> &lanes) const;

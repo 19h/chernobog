@@ -179,15 +179,7 @@ void Store::verify(Progress *progress) const
 {
     if (progress)
         progress->start(events());
-    const bool finished = recording_.verify(
-        [&](uint64_t instructions)
-        {
-            if (progress)
-                progress->advance(instructions - progress->done());
-            return !progress || !progress->is_cancelled();
-        });
-    if (!finished)
-        throw Cancelled();
+    recording_.verify(progress);
     for_each_parallel(segments_.size(),
                       [&](size_t segment)
                       {
@@ -196,7 +188,7 @@ void Store::verify(Progress *progress) const
                           for (const rxt::Event &event : chunk.events())
                               rxt::decode_system_event(event);
                       });
-    history();
+    history(progress);
 }
 
 const History &Store::history(Progress *progress) const

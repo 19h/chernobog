@@ -150,7 +150,8 @@ void test_vector(const std::string &folder, const std::string &line)
         fields >> expected;
         const rxt::Recording recording = rxt::Recording::open(view(file));
         found = hex(rxt::transcript_digest(recording), 32);
-        check(recording.is_complete() && recording.verify(nullptr), "complete: " + line);
+        recording.verify();
+        check(recording.is_complete(), "complete: " + line);
     }
     else if (kind == "cut")
     {
@@ -342,9 +343,23 @@ void test_queries(const std::string &folder)
                 indexed[entry.form] += entry.executions;
         check(executions == indexed, "the index counts executions");
     }
-    int reports = 0;
-    check(!recording.verify([&](uint64_t) { return ++reports < 3; }) && reports == 3,
-          "a check can be cancelled");
+    uint64_t instructions = 0;
+    for (const rxt::Lane &lane : recording.lanes())
+        instructions += lane.end->instructions;
+    Progress progress;
+    recording.verify(&progress);
+    check(progress.done() == instructions, "steps of a check");
+    Progress cancelled;
+    cancelled.cancel();
+    try
+    {
+        recording.verify(&cancelled);
+        check(false, "a check can be cancelled");
+    }
+    catch (const Cancelled &)
+    {
+        check(!cancelled.done(), "a cancelled check goes on");
+    }
 }
 
 // A recording that was made from an incomplete source.
