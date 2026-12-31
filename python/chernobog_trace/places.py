@@ -1,5 +1,7 @@
 """How the database shows recorded code, and where."""
 
+from contextlib import contextmanager
+
 import ida_bytes
 import ida_funcs
 import ida_hexrays
@@ -101,10 +103,16 @@ def read_addresses(text):
     return {name: ":".join("%#x" % address for address in addresses)}
 
 
+def function_at(address):
+    """The start of the function that contains an address, or nothing."""
+    function = None if address is None else ida_funcs.get_func(address)
+    return function.start_ea if function else None
+
+
 def function_start(address):
     """The start of the function that contains an address, or the address itself."""
-    function = ida_funcs.get_func(address)
-    return function.start_ea if function else address
+    function = function_at(address)
+    return address if function is None else function
 
 
 def function_range(address):
@@ -122,9 +130,63 @@ def function_range(address):
     return parts
 
 
+def instruction_place(address):
+    """A text and the options of a filter for one instruction."""
+    return location_text(address) or "%#x" % address, {"address": address}
+
+
+def function_place(address):
+    """The same for the function that contains an address, or nothing."""
+    ranges = function_range(address)
+    return ranges and ("%s (function)" % location_text(function_at(address)), {"address": ranges})
+
+
+def used_by(address):
+    """A title and the options for texts that the function with an address used, or nothing."""
+    start = function_at(address)
+    return None if start is None else (location_text(start), {"function": "%#x" % start})
+
+
+def item_range(address):
+    """The addresses of the instruction or of the data at an address."""
+    return "%#x:%#x" % (address, address + max(ida_bytes.get_item_size(address), 1))
+
+
+def kept_in(address):
+    """A title and the options for texts that the data at an address had."""
+    return location_text(address) or "%#x" % address, {"memory": item_range(address)}
+
+
+def versions_of(address):
+    """A title and the options for every instruction that ran in the memory at an address."""
+    title = "the code at %s" % (location_text(address) or "%#x" % address)
+    return title, {"address": item_range(address)}
+
+
+def typed_text(address):
+    """What somebody can type for an address: its name if IDA finds it by that."""
+    name = name_text(address)
+    return name if name and find_address(name) == address else "%#x" % address
+
+
 # ---- Showing ----
 
+# Whether a window about recordings shows code now. This moves a cursor, but the windows only
+# follow what the user does.
+is_showing_code = False
 
+
+@contextmanager
+def showing_code():
+    global is_showing_code
+    before, is_showing_code = is_showing_code, True
+    try:
+        yield
+    finally:
+        is_showing_code = before
+
+
+@showing_code()
 def show_in_disassembly(address, takes_focus=False):
     flags = ida_kernwin.UIJMP_IDAVIEW
     if takes_focus:
@@ -154,6 +216,7 @@ def cursor_line(view):
     return ida_kernwin.place_t.as_simpleline_place_t(place).n
 
 
+@showing_code()
 def show_in_pseudocode(address, takes_focus=False):
     """Shows the line of the pseudocode to which an address belongs.
 

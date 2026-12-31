@@ -87,8 +87,10 @@ class StateWindow(TraceWindow):
         self.pause.timeout.connect(self.show_chosen)
         self.hub.event_chosen.connect(self.pause.start)
         layout = QtWidgets.QVBoxLayout(self.parent)
-        layout.addLayout(make_row(QtWidgets.QLabel("Go to"), self.place, self.steps, None))
+        title, self.follows_cursor = QtWidgets.QLabel("Go to"), self.make_follow_box()
+        layout.addLayout(make_row(title, self.place, self.steps, None, self.follows_cursor))
         layout.addWidget(self.position)
+        layout.addWidget(self.missed)
         self.add_widgets(layout)
         layout.addWidget(self.message)
 
@@ -103,6 +105,18 @@ class StateWindow(TraceWindow):
         """Shows the event that was chosen in any window."""
         self.is_only_event = True
         self.on_change()
+
+    def follow_cursor(self, spot, row):
+        # Another event would let it load everything a second time.
+        if self.aim(spot):
+            self.pause.start()
+
+    def aim(self, _spot):
+        """Takes what the cursor is on instead of something else of this kind.
+
+        Returns whether anything is different. Most windows only depend on the event.
+        """
+        return False
 
     def refresh(self):
         self.reloads, self.is_only_event = not self.is_only_event, False

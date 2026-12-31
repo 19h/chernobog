@@ -21,6 +21,7 @@ from .places import (
     instruction_text,
     location_text,
     show_in_disassembly,
+    versions_of,
 )
 from .question import ask
 from .state_window import StateWindow
@@ -105,6 +106,17 @@ class CodeWindow(StateWindow):
         """Shows only this code, also what was never changed."""
         self.chosen = (title, options)
         self.on_change()
+
+    def aim(self, spot):
+        """Takes the code under the cursor when only that at an address of the database is shown."""
+        address = spot.data if spot.code is None else spot.code
+        if address is None or not self.chosen or "address" not in self.chosen[1]:
+            return False
+        found = versions_of(address)
+        if found == self.chosen:
+            return False
+        self.chosen = found
+        return True
 
     def clear(self):
         self.chosen = None

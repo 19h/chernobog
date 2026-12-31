@@ -27,7 +27,7 @@ modules. If other bytes ran than the database has, the row shows those bytes.
 | `Esc`, `Ctrl+Enter` | Back to the event before a jump, and forward again |
 | `B`, `Ctrl+C` | Set or change a bookmark, copy the row |
 
-*Follow in* keeps the disassembly, the pseudocode or both at the current event. The
+*Show in* keeps the disassembly, the pseudocode or both at the current event. The
 [windows with registers, memory and values](state.md) share this event with the timeline.
 
 The lists above the rows limit them to a type of event, a thread or process, a module, a
@@ -36,6 +36,41 @@ of events. Navigation stays inside these conditions.
 
 *Bookmarks* opens the marked events beside the rows. They can be exported, and imported for
 the same recording on another computer.
+
+## Follow the cursor
+
+All windows about recordings follow the cursor in the disassembly, the graph and the
+pseudocode. Click on another instruction, or move there with the keys, and they show it.
+*Follow the cursor* in each window, in the *Chernobog* menu and in the context menu of the
+code switches this off and on for all of them. IDA remembers the choice.
+
+An instruction can have run many times. The windows then go to
+
+1. its execution in the same call of the function as the current event: usually the last
+   one before the event for code above it, and the next one for code below;
+2. in another function the nearest execution. After a look into a called function, a click
+   in the caller leads back to the event from which you came.
+
+When the instruction never ran, the windows say so and stay at their event.
+
+Each window keeps the kind of thing it shows:
+
+| Window | When it shows | It goes on with |
+|---|---|---|
+| Timeline | one instruction, one function | the instruction or function under the cursor |
+| | everything, or a range of addresses | the same rows, at the new event |
+| Memory | what the instruction uses, or data of the database | the same for the instruction or data under the cursor |
+| | an address or register that you typed | the same, at the new event |
+| Values | a register or variable | the register or variable under the cursor, else the same register at the new instruction |
+| | destinations, or memory that is read or written | the same at the new instruction |
+| Calls, strings, changed code, comparison | one function or address | the one under the cursor |
+
+The coverage window selects the function under the cursor.
+
+Only what you do in the code counts. When a window shows code there, the others stay as they
+are until you click in it. In very long recordings, *Observed Values* can need a second or two
+for an instruction that ran millions of times, because it reads all of its values. Close it
+when you do not need it.
 
 ## From a shell or a script
 

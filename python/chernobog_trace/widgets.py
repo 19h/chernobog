@@ -4,6 +4,7 @@ import ida_idp
 import ida_kernwin
 from PySide6 import QtCore, QtWidgets
 
+from . import follower
 from .question import TraceError, ask
 from .texts import sentence
 
@@ -158,6 +159,9 @@ class Hub(QtCore.QObject):
     progressed = QtCore.Signal()
     # Another event is the one that all windows show.
     event_chosen = QtCore.Signal()
+    # Whether windows follow the cursor in code, and why they could not, or an empty text.
+    following_changed = QtCore.Signal(bool)
+    cursor_missed = QtCore.Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -168,6 +172,10 @@ class Hub(QtCore.QObject):
         self.selection = None
         # The recording and the number of the event that all windows show, or nothing.
         self.shown_event = None
+        # The type of the window with code whose cursor has chosen it, or nothing. That one
+        # stays where it is.
+        self.cursor = None
+        self.follows_cursor = follower.read_choice()
         # Whether the timeline is open, which also shows the code of this event.
         self.has_timeline = False
         self.widgets = []
@@ -221,11 +229,22 @@ class Hub(QtCore.QObject):
         elif has_progress:
             self.progressed.emit()
 
-    def choose_event(self, number, event):
-        """Makes an event of a recording the one that all windows show."""
+    def choose_event(self, number, event, cursor=None):
+        """Makes an event of a recording the one that all windows show.
+
+        `cursor` is the type of a window with code if its cursor is where this event is.
+        """
         if self.shown_event != (number, event):
-            self.shown_event = (number, event)
+            self.shown_event, self.cursor = (number, event), cursor
             self.event_chosen.emit()
+
+    def switch_following(self, is_wanted):
+        """Switches for all windows whether they follow the cursor in code."""
+        if is_wanted != self.follows_cursor:
+            self.follows_cursor = is_wanted
+            follower.store_choice(is_wanted)
+            self.following_changed.emit(is_wanted)
+            self.cursor_missed.emit("")
 
     def current_event(self):
         """The recording and the event that windows show now, or nothing.
@@ -286,9 +305,28 @@ class TraceWindow(ida_kernwin.PluginForm):
             self.GetWidget(), self.WOPN_PERSIST | self.WOPN_RESTORE | place, neighbor
         )
 
+    def make_follow_box(self):
+        """Switches whether windows follow the cursor. All windows have the same choice."""
+        box = QtWidgets.QCheckBox("Follow the cursor")
+        box.setToolTip("Show what the cursor in the disassembly or the pseudocode is on")
+        box.setChecked(self.hub.follows_cursor)
+        box.clicked.connect(self.hub.switch_following)
+        self.hub.following_changed.connect(box.setChecked)
+        return box
+
+    def follow_cursor(self, spot, row):
+        """Shows what the cursor is on instead of something else of this kind.
+
+        `spot` is a `Spot` of the actions, and `row` the event to which all windows go then, or
+        nothing when the code did not run.
+        """
+
     def OnCreate(self, form):
         self.parent = self.FormToPyQtWidget(form)
         self.message = make_label()
+        # Why the window does not show what the cursor is on.
+        self.missed = make_label()
+        self.hub.cursor_missed.connect(self.missed.setText)
         self.build()
         self.hub.watch(self.parent)
         self.hub.refresh()

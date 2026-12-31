@@ -43,6 +43,17 @@ class Source:
         return self.places[0] if len(self.places) == 1 else {"places": self.places}
 
 
+def next_what(what, register):
+    """What has the value when the cursor moves on: `what` until now, and a register under it.
+
+    Whoever looks at destinations or at memory still wants these, and the moment stays.
+    """
+    if not register or what.startswith(("next", "read", "write")):
+        return what
+    _, mark, moment = what.partition(":")
+    return register + mark + moment
+
+
 def variable_look(variable):
     """How a variable is shown because of its type."""
     if variable["look"] == "number":

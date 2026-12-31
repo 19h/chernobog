@@ -1,5 +1,6 @@
 """The window that shows what ran in its order."""
 
+import ida_kernwin
 from PySide6 import QtCore, QtWidgets
 
 from . import timeline_table as columns
@@ -7,8 +8,9 @@ from .bookmarks import BookmarkPanel
 from .filter_bar import FilterBar
 from .places import (
     database_address,
+    function_place,
     function_range,
-    location_text,
+    instruction_place,
     show_in_disassembly,
     show_in_pseudocode,
 )
@@ -115,7 +117,9 @@ class TimelineWindow(TraceWindow):
         )
         tools.addWidget(self.other_end)
         tools.addStretch(1)
-        tools.addWidget(QtWidgets.QLabel("Follow in"))
+        self.follows_cursor = self.make_follow_box()
+        tools.addWidget(self.follows_cursor)
+        tools.addWidget(QtWidgets.QLabel("Show in"))
         tools.addWidget(self.follows_disassembly)
         tools.addWidget(self.follows_pseudocode)
         tools.addWidget(self.bookmarks_button)
@@ -130,6 +134,7 @@ class TimelineWindow(TraceWindow):
         layout.addLayout(tools)
         layout.addWidget(split, 1)
         layout.addWidget(self.position)
+        layout.addWidget(self.missed)
         layout.addWidget(self.message)
         self.parent.resize(1200, 560)
 
@@ -342,11 +347,16 @@ class TimelineWindow(TraceWindow):
         if address is None or self.is_closed:
             return
         has_focus = self.table.hasFocus()
-        if self.follows_disassembly.isChecked():
+        # Nobody wants the cursor to move away from where it has just been put.
+        origin = self.hub.cursor
+        shows_disassembly = self.follows_disassembly.isChecked()
+        shows_pseudocode = self.follows_pseudocode.isChecked()
+        if shows_disassembly and origin != ida_kernwin.BWN_DISASM:
             show_in_disassembly(address)
-        if self.follows_pseudocode.isChecked() and show_in_pseudocode(address) is None:
-            # Try again later.
-            self.pause.start()
+        if shows_pseudocode and origin != ida_kernwin.BWN_PSEUDOCODE:
+            if show_in_pseudocode(address) is None:
+                # Try again later.
+                self.pause.start()
         # IDA only knows the whole window.
         if has_focus and not self.table.hasFocus():
             self.table.setFocus()
@@ -367,6 +377,34 @@ class TimelineWindow(TraceWindow):
             self.message.setText("This code is not in the database.")
         elif not show(address, True):
             self.message.setText("IDA cannot show this address there.")
+
+    def follow_cursor(self, spot, row):
+        """Shows the executions of what the cursor is on instead of those of other code.
+
+        The other conditions stay. Without such a place, the event is enough.
+        """
+        place = self.place_like(spot) if self.recording else None
+        if place is None or place[1] == self.filter.place:
+            return
+        self.filter.set_place(*place)
+        self.message.setText("")
+        self.is_following = True
+        try:
+            self.open(row["event"] if row else self.table.current[0])
+        finally:
+            self.is_following = False
+        self.pause.start()
+
+    def place_like(self, spot):
+        """What the cursor is on, as the conditions have it now: an instruction or a function."""
+        addresses = self.filter.place.get("address", self.filter.place.get("recorded_address"))
+        if isinstance(addresses, list):
+            return None if spot.function is None else function_place(spot.function)
+        # Whoever has typed a range wants to see just that.
+        is_range = isinstance(addresses, str) and ":" in addresses
+        if addresses is None or is_range or spot.code is None:
+            return None
+        return instruction_place(spot.code)
 
     # ---- Navigation ----
 
@@ -492,13 +530,12 @@ class TimelineWindow(TraceWindow):
                 options["space"] = event["space"]
             self.show_place(event["address"], options)
         else:
-            self.show_place(location_text(address) or "%#x" % address, {"address": address})
+            self.show_place(*instruction_place(address))
 
     def show_function(self, address):
-        ranges = function_range(address)
-        if ranges:
-            start = int(ranges[0].partition(":")[0], 16)
-            self.show_place("%s (function)" % location_text(start), {"address": ranges})
+        place = function_place(address)
+        if place:
+            self.show_place(*place)
 
     # ---- Bookmarks ----
 

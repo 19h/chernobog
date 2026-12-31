@@ -115,6 +115,8 @@ class CoverageWindow(TraceWindow):
         row = QtWidgets.QHBoxLayout()
         row.addWidget(self.wanted, 1)
         row.addWidget(self.shows_all)
+        self.follows_cursor = self.make_follow_box()
+        row.addWidget(self.follows_cursor)
         column.addLayout(row)
         column.addWidget(self.table, 1)
         split = QtWidgets.QSplitter()
@@ -305,6 +307,10 @@ class CoverageWindow(TraceWindow):
         if any(self.hub.find(at)["status"] == "partial" for at in used if self.hub.find(at)):
             text += " · a recording is incomplete, and more can have run"
         self.summary.setText(text)
+
+    def follow_cursor(self, spot, row):
+        """Selects the function under the cursor if it is listed."""
+        self.table.select(spot.function)
 
     def show_function(self, row, is_pseudocode):
         address = address_of(row)

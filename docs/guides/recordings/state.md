@@ -8,8 +8,9 @@ The recording needs registers and memory, which is the default of rax.
 ## The windows
 
 All of them share the current event with the [timeline](timeline.md). When one goes to
-another event, the others follow. `?` is unknown, and **bold** is what the instruction
-itself changed or used.
+another event, the others follow. They also
+[follow the cursor](timeline.md#follow-the-cursor) in the disassembly and the pseudocode.
+`?` is unknown, and **bold** is what the instruction itself changed or used.
 
 | Window | Shows |
 |---|---|

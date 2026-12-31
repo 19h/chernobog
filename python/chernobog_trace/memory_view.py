@@ -63,6 +63,8 @@ class MemoryWindow(StateWindow):
         self.first = 0
         # Bytes between what is named and what is shown.
         self.offset = 0
+        # The text for the address of data that is or was under the cursor.
+        self.under_cursor = ""
         # An event with which others are compared, and its recording.
         self.pinned = None
         # The answer about the allocation that has the first selected byte.
@@ -152,9 +154,30 @@ class MemoryWindow(StateWindow):
 
     def show(self, text, space=AUTOMATIC):
         """Shows the memory that a text stands for."""
+        self.take(text, space)
+        self.show_typed()
+
+    def show_data(self, address):
+        """Shows data of the database, or that at the cursor when windows follow it."""
+        self.show("%#x" % address)
+        self.under_cursor = self.address.text()
+
+    def take(self, text, space=AUTOMATIC):
         self.address.setText(text)
         self.spaces.setCurrentIndex([value for value, _ in SPACES].index(space))
-        self.show_typed()
+
+    def aim(self, spot):
+        """Takes data under the cursor, or else what the instruction uses.
+
+        An address or a register that somebody has typed stays.
+        """
+        text = self.address.text().strip()
+        wanted = "" if spot.data is None else "%#x" % spot.data
+        if text not in ("", self.under_cursor) or text == wanted:
+            return False
+        self.take(wanted)
+        self.under_cursor, self.offset = wanted, 0
+        return True
 
     def show_typed(self):
         self.offset = 0

@@ -33,6 +33,7 @@ from .places import (
     read_addresses,
     show_in_disassembly,
     show_in_pseudocode,
+    typed_text,
 )
 from .question import ask
 from .texts import sentence
@@ -180,7 +181,9 @@ class CompareWindow(TraceWindow):
         row.setStretch(0, 1)
         layout.addLayout(row)
         layout.addWidget(self.tabs)
-        layout.addLayout(make_row(self.place, self.shows_same, self.is_ranked, None))
+        self.follows_cursor = self.make_follow_box()
+        boxes = (self.shows_same, self.is_ranked, None, self.follows_cursor)
+        layout.addLayout(make_row(self.place, *boxes))
         layout.addWidget(self.table, 1)
         row = make_row(self.state, self.more)
         row.setStretch(0, 1)
@@ -224,6 +227,21 @@ class CompareWindow(TraceWindow):
             self.apply()
         else:
             self.open_table("code")
+
+    def follow_cursor(self, spot, row):
+        """Compares the function under the cursor when only one function is compared."""
+        text = self.place.text().strip()
+        if not text or spot.function is None:
+            return
+        try:
+            place = self.read_place(text)
+        except ValueError:
+            return
+        # Whoever has typed a range wants to see just that.
+        if isinstance(place, list) and place != function_range(spot.function):
+            self.place.setText(typed_text(spot.function))
+            if self.name() in WITH_PLACES:
+                self.apply()
 
     def choose_call(self, side, number, invocation):
         """Makes an invocation of a recording one of the sides."""

@@ -55,7 +55,7 @@ for it.
 
 | In | Use |
 |---|---|
-| IDA | *Chernobog > Execution Traces* to [attach](attaching.md) the recording, then the windows below |
+| IDA | *Chernobog > Execution Traces* to [attach](attaching.md) the recording, then the windows below. They [follow the cursor](timeline.md#follow-the-cursor) |
 | A Python script in IDA | The [Python interface](../../reference/python.md) |
 | Any other script in IDA | The [IDC functions](../../reference/idc/recordings.md) |
 | A shell, without IDA | [`chernobog-trace`](../../reference/chernobog-trace.md) |

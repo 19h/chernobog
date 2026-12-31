@@ -119,7 +119,7 @@ def check_layout(form):
 
 def use_window():
     module = view.TraceModule()
-    wanted = [name for name, *_ in view.WINDOWS + view.HERE]
+    wanted = [*(name for name, *_ in view.WINDOWS + view.HERE), view.FOLLOW_ACTION]
     wanted += [view.NOTES_ACTION + mode for mode, *_ in note_modes.MODES]
     require(module.actions == wanted, "the actions: %s" % module.actions)
     require(ida_kernwin.process_ui_action(view.MANAGER_ACTION), "the action does not work")

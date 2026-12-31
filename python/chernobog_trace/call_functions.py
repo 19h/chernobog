@@ -2,14 +2,15 @@
 
 import json
 
-import ida_funcs
 from PySide6 import QtCore, QtWidgets
 
 from .calls import join_places, place_text
 from .places import (
     database_address,
     find_address,
+    function_at,
     function_range,
+    function_start,
     location_text,
     show_in_disassembly,
 )
@@ -31,12 +32,6 @@ from .widgets import (
 # Functions, and places in one of them, that are listed.
 LIMIT = 1000
 COLUMNS = ["Calls", "Places", "Indirect", "First event", "Last event"]
-
-
-def function_at(address):
-    """The start of the function that contains an address, or nothing."""
-    function = None if address is None else ida_funcs.get_func(address)
-    return function.start_ea if function else None
 
 
 def ranges_at(address):
@@ -86,10 +81,15 @@ class FunctionCalls(QtWidgets.QWidget):
     def choose(self, address):
         """Shows the calls of the function with this address."""
         self.follows.setChecked(False)
-        self.function = function_at(address)
-        if self.function is None:
-            self.function = address
+        self.function = function_start(address)
         self.owner.attempt_inside(self.show_state)
+
+    def aim(self, function):
+        """Takes the function under the cursor unless that of the event is shown."""
+        if self.follows.isChecked() or function in (None, self.function):
+            return False
+        self.function = function
+        return True
 
     def show_typed(self):
         address = find_address(self.name.text())

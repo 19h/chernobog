@@ -121,13 +121,23 @@ class FunctionTable(QtWidgets.QTableView):
 
     def show_rows(self, rows):
         """The function that was selected stays selected."""
-        index = self.currentIndex()
-        address = self.functions.shown[index.row()]["address"] if index.isValid() else None
+        address = self.selected()
         self.functions.set_rows(rows)
         self.setColumnHidden(COMPLETED, not any(row["retired"] is not None for row in rows))
         self.setColumnHidden(FIRST, not any("first" in row for row in rows))
-        for number, row in enumerate(self.functions.shown if address else ()):
-            if row["address"] == address:
+        self.select(address)
+
+    def selected(self):
+        """The address of the selected function, or nothing."""
+        index = self.currentIndex()
+        return address_of(self.functions.shown[index.row()]) if index.isValid() else None
+
+    def select(self, address):
+        """Selects the function that begins at an address, if it is shown."""
+        if address in (None, self.selected()):
+            return
+        for number, row in enumerate(self.functions.shown):
+            if address_of(row) == address:
                 self.selectRow(number)
                 break
 

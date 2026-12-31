@@ -328,6 +328,21 @@ class ValueTests(unittest.TestCase):
         text = values.summary_text(self.answer(**nothing, unknown=2), "signed")
         self.assertEqual(text, "Observed 0 times · not recorded 2 times")
 
+    def test_next_what(self):
+        for what, register, wanted in (
+            ("", "eax", "eax"),
+            ("eax", "rbx", "rbx"),
+            ("eax:after", "rbx", "rbx:after"),
+            # The cursor is not on a register.
+            ("eax:after", None, "eax:after"),
+            ("", None, ""),
+            # What an instruction does is wanted, whatever is under the cursor.
+            ("next", "rax", "next"),
+            ("read", "rax", "read"),
+            ("write", "rax", "write"),
+        ):
+            self.assertEqual(values.next_what(what, register), wanted)
+
     def test_missing(self):
         self.assertEqual(values.missing_text(self.answer()), "")
         more = self.answer(distinct=1500, next=2)

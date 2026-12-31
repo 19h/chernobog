@@ -376,6 +376,9 @@ class CallsWindow(StateWindow):
         self.tabs.setCurrentWidget(self.functions)
         self.functions.choose(address)
 
+    def aim(self, spot):
+        return self.functions.aim(spot.function)
+
     def use(self, **options):
         """Chooses the part of the recording that all windows show."""
         self.message.setText("")

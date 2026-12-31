@@ -175,6 +175,7 @@ HERE = (
         "What the recording has about this instruction when it runs next",
     ),
 )
+FOLLOW_ACTION = "chernobog:follow_cursor"
 # Actions for how the pseudocode shows a recording begin like this.
 NOTES_ACTION = "chernobog:notes_"
 # Windows that show code of the database.
@@ -222,7 +223,8 @@ class Menus(ida_kernwin.UI_Hooks):
             return
         for name, *_ in HERE:
             ida_kernwin.attach_action_to_popup(widget, popup, name, PATH)
-        ida_kernwin.attach_action_to_popup(widget, popup, COLORS_ACTION, PATH)
+        for name in (FOLLOW_ACTION, COLORS_ACTION):
+            ida_kernwin.attach_action_to_popup(widget, popup, name, PATH)
         if kind == ida_kernwin.BWN_PSEUDOCODE:
             module.check_notes()
             for name in module.note_actions:
@@ -247,6 +249,7 @@ class TraceModule(ida_idaapi.plugmod_t):
         self.coverage = None
         self.comparison = None
         self.notes = None
+        self.follower = None
         self.actions = []
         self.note_actions = []
         ida_kernwin.create_menu(MENU, "Chernobog", "Help")
@@ -254,6 +257,7 @@ class TraceModule(ida_idaapi.plugmod_t):
             self.add_action(name, title, Action(getattr(self, method)), tip, PATH)
         for name, method, title, tip in HERE:
             self.add_action(name, title, Action(self.run_here, method, is_for_code=True), tip)
+        self.add_following()
         self.add_notes()
         self.menus = Menus(self)
         self.menus.hook()
@@ -273,11 +277,19 @@ class TraceModule(ida_idaapi.plugmod_t):
 
     def find_hub(self):
         if self.hub is None:
+            from chernobog_trace.follower import Follower
             from chernobog_trace.widgets import Hub
 
             self.hub = Hub()
             self.hub.event_chosen.connect(self.find_notes().follow_soon)
+            self.follower = Follower(self.hub, weakref.proxy(self))
         return self.hub
+
+    def open_windows(self):
+        """The windows that show something about recordings now."""
+        windows = (self.timeline, self.registers, self.memory, self.values, self.calls)
+        others = (self.strings, self.code, self.coverage, self.comparison)
+        return [window for window in (*windows, *others) if window and not window.is_closed]
 
     def open_manager(self):
         from chernobog_trace import manager
@@ -299,11 +311,9 @@ class TraceModule(ida_idaapi.plugmod_t):
 
     def show_address(self, address):
         """Shows only the executions of one instruction."""
-        from chernobog_trace.places import location_text
+        from chernobog_trace.places import instruction_place
 
-        window = self.open_timeline()
-        text = location_text(address) or "%#x" % address
-        window.show(place=(text, {"address": address}))
+        self.open_timeline().show(place=instruction_place(address))
 
     def open_coverage(self):
         from chernobog_trace import coverage_view, timeline_view
@@ -350,10 +360,9 @@ class TraceModule(ida_idaapi.plugmod_t):
 
     def show_differences(self, address):
         """Shows what differs in the function with this address."""
-        from chernobog_trace.places import function_start, name_text
+        from chernobog_trace.places import function_start, typed_text
 
-        start = function_start(address)
-        self.open_comparison().show_place(name_text(start) or "%#x" % start)
+        self.open_comparison().show_place(typed_text(function_start(address)))
 
     def open_state(self, window):
         """Shows a window about the current event beside the code."""
@@ -389,6 +398,10 @@ class TraceModule(ida_idaapi.plugmod_t):
         from chernobog_trace.memory import AUTOMATIC, RECORDING
 
         self.open_memory().show(text, RECORDING if is_recorded else AUTOMATIC)
+
+    def show_data(self, address):
+        """Shows the memory of data of the database."""
+        self.open_memory().show_data(address)
 
     def open_values(self):
         from chernobog_trace.values_view import ValuesWindow
@@ -468,6 +481,23 @@ class TraceModule(ida_idaapi.plugmod_t):
 
         CodeActions(self.find_hub(), self).run(method, context)
 
+    # ---- Following the cursor ----
+
+    def add_following(self):
+        from chernobog_trace.follower import read_choice
+
+        tip = "Let the windows about recordings show what the cursor in code is on"
+        handler, flags = Action(self.switch_following), ida_kernwin.ADF_CHECKABLE
+        self.add_action(FOLLOW_ACTION, "Follow the cursor", handler, tip, PATH, flags)
+        self.check_following(read_choice())
+
+    def switch_following(self):
+        hub = self.find_hub()
+        hub.switch_following(not hub.follows_cursor)
+
+    def check_following(self, is_wanted):
+        ida_kernwin.update_action_checked(FOLLOW_ACTION, is_wanted)
+
     # ---- Notes ----
 
     def add_notes(self):
@@ -505,6 +535,8 @@ class TraceModule(ida_idaapi.plugmod_t):
 
     def __del__(self):
         self.menus.unhook()
+        if self.follower is not None:
+            self.follower.close()
         windows = (self.coverage, self.comparison, self.timeline, self.registers, self.memory)
         others = (self.values, self.calls, self.strings, self.code, self.manager)
         for window in (*windows, *others):

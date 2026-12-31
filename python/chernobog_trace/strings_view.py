@@ -4,10 +4,16 @@ import json
 
 from PySide6 import QtCore, QtWidgets
 
-from .call_functions import function_at
 from .calls import place_text
 from .memory import mapping_text
-from .places import database_address, location_text, show_in_disassembly
+from .places import (
+    database_address,
+    function_at,
+    kept_in,
+    location_text,
+    show_in_disassembly,
+    used_by,
+)
 from .question import TraceError, ask
 from .state_window import StateWindow
 from .strings import (
@@ -141,6 +147,19 @@ class StringsWindow(StateWindow):
         self.chosen = (title, options)
         self.scopes.setCurrentIndex(0)
         self.on_change()
+
+    def aim(self, spot):
+        """Takes the function or the data under the cursor when only such texts are shown."""
+        options = self.chosen[1] if self.chosen else {}
+        found = None
+        if "function" in options:
+            found = used_by(spot.function)
+        elif "memory" in options and spot.data is not None:
+            found = kept_in(spot.data)
+        if found in (None, self.chosen):
+            return False
+        self.chosen = found
+        return True
 
     def clear(self):
         self.chosen = None

@@ -51,6 +51,7 @@ The *Chernobog* menu in the menu bar, from `chernobog_trace_view.py`. The
 | Runtime Strings | `chernobog:strings` |
 | Execution Coverage | `chernobog:coverage` |
 | Show or hide coverage colors | `chernobog:coverage_colors` |
+| [Follow the cursor](../guides/recordings/timeline.md#follow-the-cursor), on or off | `chernobog:follow_cursor` |
 | Notes in the pseudocode > None | `chernobog:notes_off` |
 | … > How often lines ran | `chernobog:notes_minimal` |
 | … > Results and values | `chernobog:notes_standard` |

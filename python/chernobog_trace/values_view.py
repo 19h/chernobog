@@ -4,11 +4,11 @@ import json
 
 from PySide6 import QtCore, QtWidgets
 
-from .call_functions import function_at
 from .calls import scope_of
 from .history import Around
 from .places import (
     database_address,
+    function_at,
     function_range,
     location_text,
     read_addresses,
@@ -27,6 +27,7 @@ from .values import (
     format_value,
     group_by_call,
     missing_text,
+    next_what,
     summary_text,
     variable_source,
 )
@@ -142,6 +143,10 @@ class ValuesWindow(StateWindow):
         `place` has its "address" in the database, or its "recorded_address". `function` is
         an address in the function whose variables are offered.
         """
+        self.take_place(place, what, function)
+        self.on_change()
+
+    def take_place(self, place, what, function):
         name, address = next(iter(place.items()))
         text = location_text(int(address, 16)) if name == "address" else ""
         text = text or address
@@ -153,7 +158,6 @@ class ValuesWindow(StateWindow):
         self.source = Source("%s at %s" % (what, text), places) if what else None
         if function is not None and function_range(function):
             self.function, self.variables_of = function, None
-        self.on_change()
 
     def show_typed(self):
         what = self.what.currentText().strip()
@@ -172,10 +176,35 @@ class ValuesWindow(StateWindow):
 
     def show_variable(self, address, name):
         """Shows the values of a variable of the function with this address."""
+        self.take_variable(address, name)
+        self.on_change()
+
+    def take_variable(self, address, name):
         self.function, self.variables_of = address, None
         # Its places are found with those of the others.
         self.source = Source(name, [], variable={"name": name})
-        self.on_change()
+
+    def aim(self, spot):
+        """Takes the variable or register under the cursor, or else the same register there."""
+        chosen = self.source.variable if self.source else None
+        if spot.variable:
+            is_same = chosen is not None and chosen["name"] == spot.variable
+            if is_same and function_at(self.function) == spot.function:
+                return False
+            self.take_variable(spot.function, spot.variable)
+            return True
+        # A variable has no value at a single instruction.
+        if spot.code is None or (chosen and not spot.register):
+            return False
+        what = next_what("" if chosen else self.what.currentText().strip(), spot.register)
+        place = {"address": "%#x" % spot.code, "of": what}
+        if self.source and self.source.places == [place]:
+            return False
+        # The variables of this function are known.
+        is_same = self.function is not None and function_at(self.function) == spot.function
+        function = None if is_same else spot.function
+        self.take_place({"address": place["address"]}, what, function)
+        return True
 
     def read_variables(self):
         """Lists the variables of the function, and finds the chosen one again.
