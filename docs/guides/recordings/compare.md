@@ -9,6 +9,8 @@ parted for the first time.
 Side A is the first recording and side B the second one. Each side can also be a group of
 recordings, or only a part of a recording: a window, a thread, some events or one call.
 
+To check every later run automatically, use a [regression test](regression.md).
+
 ## The window
 
 Attach both recordings, then open *Chernobog > Compare Recordings*, or press *Compare* in

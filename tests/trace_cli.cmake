@@ -903,6 +903,17 @@ expect(
 expect(2 "~--space needs --address" ${calls} --space 0)
 expect(2 "~--site and --site-module need --count" ${calls} --site 1)
 expect(4 "~which instructions follow each other" calls "${FIXTURES}/x86_64.rxt")
+# JSON also tells what is known about all rows.
+expect(
+    0
+    "~^{\"schema\":1,\"count\":25,\"rows\":..\"count\":8,.*,\"next\":1}\n$"
+    calls
+    "${FIXTURES}/pair-a.rxt"
+    --count
+    --limit
+    1
+    --format
+    json)
 
 # Texts
 set(strings strings "${FIXTURES}/strings.rxt")
@@ -936,6 +947,14 @@ expect(
     1)
 expect(0 "~\"text\":\"HOME=/root\"[^\n]*\"complete\":false,\"cut\":false,\"begin\":\"unknown\""
        ${strings} --format jsonl)
+expect(
+    0
+    "~^{\"schema\":1,\"count\":4,\"limited\":false,\"rows\":..*,\"next\":1}\n$"
+    ${strings}
+    --limit
+    1
+    --format
+    json)
 expect(2 "~there is no invocation 6" ${strings} --within 6)
 expect(2 "~utf-7" ${strings} --encoding utf-7)
 expect(2 "~--text does not fit events" events "${FIXTURES}/strings.rxt" --text key)
@@ -1266,6 +1285,86 @@ expect(
     "${WORK}/user.txt"
     --show
     branches)
+# What a recording is expected to have.
+set(baseline --baseline "${WORK}/pair.json")
+set(regression regression "${FIXTURES}/pair-b.rxt" ${baseline})
+expect(0 "" regression "${FIXTURES}/pair-a.rxt" -o "${WORK}/pair.json")
+file(READ "${WORK}/pair.json" text)
+expect(0 "${text}" regression "${FIXTURES}/pair-a.rxt" --format json)
+expect(0 "~^{\"baseline_schema\":1,\"complete\":true,\"all_images\":true,\"calls\":true,"
+       regression "${FIXTURES}/pair-a.rxt")
+expect(
+    0
+    "~\nsame: [0-9]+\nmissing: 0\nnew: 0\nchanged: 0\nundecided: 0\ncount: 0\n$"
+    regression
+    "${FIXTURES}/pair-a.rxt"
+    ${baseline}
+    --exact
+    --count)
+expect(
+    5
+    "what  result   name  offset  end     instructions  expected              found
+end   changed  -     -       -       -             exited 1; guest-exit  exited 4; guest-exit
+code  missing  pair  0x1296  0x1298  1             1                     0
+code  missing  pair  0x130e  0x1311  1             1                     0
+"
+    ${regression})
+expect(5 "~\nmissing: 2\nnew: 0\nchanged: 1\nundecided: 0\ncount: 3\n$" ${regression} --count)
+expect(
+    5
+    "~\ncode +changed +pair +0x11d0 +0x11d4 +2 +5 +4 +268\n.*continue with --from 2\n$"
+    ${regression}
+    --exact
+    --from
+    1
+    --limit
+    1)
+expect(5 "~^{\"schema\":1,\"complete\":true,\"baseline_complete\":true,\"calls_compared\":true,"
+       ${regression} --format json)
+# A part has no end, but the same code.
+expect(
+    0
+    ""
+    regression
+    "${FIXTURES}/pair-a.rxt"
+    --program
+    --events
+    :300
+    -o
+    "${WORK}/part.json")
+expect(
+    0
+    "what  result  name  offset  end  instructions  target_name  target_offset  expected  found  event\n"
+    regression
+    "${FIXTURES}/pair-a.rxt"
+    --baseline
+    "${WORK}/part.json"
+    --events
+    :300)
+expect(5 "~\ncode +new +pair +0x130e +0x1311 +1 +0 +1 +597\n" regression "${FIXTURES}/pair-a.rxt"
+       --baseline "${WORK}/part.json")
+expect(2 "~--baseline: .*pair.c: JSON, character 1" regression "${FIXTURES}/pair-a.rxt" --baseline
+       "${FIXTURES}/pair.c")
+expect(2 "~--baseline: .*pair-claims.json: " regression "${FIXTURES}/pair-a.rxt" --baseline
+       "${FIXTURES}/pair-claims.json")
+expect(3 "~missing.json" regression "${FIXTURES}/pair-a.rxt" --baseline "${WORK}/missing.json")
+expect(2 "~need --baseline" regression "${FIXTURES}/pair-a.rxt" --count)
+expect(2 "~a baseline is always json" regression "${FIXTURES}/pair-a.rxt" --format csv)
+expect(2 "~do not fit --baseline" ${regression} --program)
+expect(2 "~do not fit --count" ${regression} --count --limit 3)
+expect(
+    2
+    "~--program does not fit --module"
+    regression
+    "${FIXTURES}/pair-a.rxt"
+    --program
+    --module
+    0)
+expect(2 "~there is no such module" regression "${FIXTURES}/pair-a.rxt" --module 7)
+expect(4 "~does not tell which image is the program" regression "${FIXTURES}/x86_64.rxt" --program)
+expect(2 "~--baseline does not fit compare" compare "${FIXTURES}/pair-a.rxt"
+       "${FIXTURES}/pair-b.rxt" ${baseline})
+
 # Claims about the program.
 set(claims --claims "${FIXTURES}/pair-claims.json")
 set(consistency consistency "${FIXTURES}/pair-a.rxt" ${claims})

@@ -141,12 +141,7 @@ Value ask_allocations(const Context &context, Options &options)
             }
             place_calls(rows, *loaded, progress);
         });
-    start.set("count", Value::number(rows.count));
-    start.set("bytes", Value::number(rows.bytes));
-    start.set("functions", describe_allocators(*all));
-    // Calls whose address is not known are not in the list.
-    start.set("unplaced", Value::number(all->unplaced_calls()));
-    start.set("limited", Value::boolean(all->is_limited()));
+    set_facts(start, *all, rows);
     return finish_answer(std::move(start), std::move(rows.table));
 }
 } // namespace chernobog::trace

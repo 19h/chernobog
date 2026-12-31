@@ -33,6 +33,7 @@ enum class Command : uint8_t
     coverage,
     compare,
     consistency,
+    regression,
     contexts,
     spaces,
     modules,
@@ -130,6 +131,10 @@ struct Arguments
     std::vector<Verdict> verdicts;
     MappingChoice mapping;
     bool has_all_spaces = false;
+    // The file with what the recording is expected to have, or empty to make one. Whether
+    // everything must have run equally often, and whether only the program is wanted.
+    std::string baseline;
+    bool is_exact = false, is_program = false;
     // Directory of the cache, or empty for the default.
     std::string cache;
     bool no_cache = false;

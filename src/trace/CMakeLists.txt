@@ -97,6 +97,8 @@ add_library(
     allocation_request.cpp
     allocations.cpp
     allocators.cpp
+    baseline.cpp
+    baseline_check.cpp
     bookmark_request.cpp
     bytes.cpp
     cache.cpp
@@ -295,6 +297,10 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.trace_comparison_report
              COMMAND chernobog_trace_comparison_report_tests "${_trace_root}/tests/fixtures/trace"
                      "${CMAKE_CURRENT_BINARY_DIR}/trace-comparison-report-test")
+    add_executable(chernobog_trace_baseline_tests "${_trace_root}/tests/trace_baseline_tests.cpp")
+    target_link_libraries(chernobog_trace_baseline_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_baseline COMMAND chernobog_trace_baseline_tests
+                                                   "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_code_tests "${_trace_root}/tests/trace_code_tests.cpp")
     target_link_libraries(chernobog_trace_code_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_code COMMAND chernobog_trace_code_tests)

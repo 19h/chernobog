@@ -275,9 +275,8 @@ Value ask_strings(const Context &context, Options &options)
                 row.set("others", std::move(list));
             }
         });
-    // Of all rows.
-    start.set("count", Value::number(rows.count));
-    start.set("limited", Value::boolean(rows.all->is_limited() || runs.is_limited));
+    rows.is_limited |= runs.is_limited;
+    set_facts(start, rows);
     start.set("runs", function ? Value::number(runs.count) : Value());
     return finish_answer(std::move(start), std::move(rows.table));
 }

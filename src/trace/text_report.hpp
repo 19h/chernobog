@@ -43,6 +43,8 @@ struct TextRows
     std::vector<std::optional<uint32_t>> spaces;
     // How many are wanted.
     uint64_t count = 0;
+    // Whether some are missing because there were too many.
+    bool is_limited = false;
 };
 
 // Texts in the order of their first events. "event" is the instruction that made a
@@ -51,5 +53,7 @@ struct TextRows
 // UnavailableError when the recording does not have the contents of memory, and
 // Cancelled.
 TextRows describe_texts(const Store &store, const TextOrder &order, Progress *progress = nullptr);
+// Adds what is known about all rows.
+void set_facts(Value &result, const TextRows &rows);
 constexpr size_t default_texts = 100;
 } // namespace chernobog::trace

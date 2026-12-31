@@ -104,6 +104,7 @@ TextRows describe_texts(const Store &store, const TextOrder &order, Progress *pr
 {
     TextRows rows;
     rows.all = &store.texts(progress);
+    rows.is_limited = rows.all->is_limited();
     const std::vector<Text> &list = rows.all->list();
     const std::shared_ptr<const TextUses> uses =
         order.uses == TextChoice() ? nullptr : store.text_uses(order.uses, progress);
@@ -185,5 +186,11 @@ TextRows describe_texts(const Store &store, const TextOrder &order, Progress *pr
     if (order.from < rows.count && rows.count - order.from > rows.texts.size())
         rows.table.next = Value::number(order.from + rows.texts.size());
     return rows;
+}
+
+void set_facts(Value &result, const TextRows &rows)
+{
+    result.set("count", Value::number(rows.count));
+    result.set("limited", Value::boolean(rows.is_limited));
 }
 } // namespace chernobog::trace

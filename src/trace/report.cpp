@@ -46,15 +46,6 @@ const char *name_of(rxt::Profile profile)
     return names[uint8_t(profile) - 1];
 }
 
-const char *name_of(rxt::EndReason reason)
-{
-    constexpr const char *names[] = {"completed",   "end-address",  "instruction-limit",
-                                     "size-limit",  "window-limit", "cancelled",
-                                     "guest-exit",  "failed",       "never-triggered",
-                                     "unsupported", "unknown"};
-    return names[uint8_t(reason) - 1];
-}
-
 const char *name_of(rxt::Outcome outcome)
 {
     constexpr const char *names[] = {"faulted", "partial", "emulated", "rewound"};
@@ -113,7 +104,7 @@ Value describe_lane(const Store &store, uint32_t number)
     row.set("lane", Value::number(number));
     row.set("name", Value::text(lane.name));
     row.set("instructions", Value::number(instructions));
-    row.set("end", lane.end ? Value::text(name_of(lane.end->reason)) : Value());
+    row.set("end", lane.end ? Value::text(trace::name_of(lane.end->reason)) : Value());
     row.set("detail",
             lane.end && !lane.end->detail.empty() ? Value::text(lane.end->detail) : Value());
     row.set("omitted", lane.end && lane.end->omitted ? Value::number(*lane.end->omitted) : Value());
@@ -304,6 +295,15 @@ void put_rows(Table &table, const std::vector<Item> &items, uint64_t Item::*addr
         table.next = Value::address((*item).*address);
 }
 } // namespace
+
+const char *name_of(rxt::EndReason reason)
+{
+    constexpr const char *names[] = {"completed",   "end-address",  "instruction-limit",
+                                     "size-limit",  "window-limit", "cancelled",
+                                     "guest-exit",  "failed",       "never-triggered",
+                                     "unsupported", "unknown"};
+    return names[uint8_t(reason) - 1];
+}
 
 Value Table::value() const
 {

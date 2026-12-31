@@ -32,6 +32,7 @@ struct Table
     Value value() const;
 };
 
+const char *name_of(rxt::EndReason reason);
 // What a recording contains, where it comes from and how it ended.
 Value describe_recording(const OpenTrace &trace);
 // A window counts once when several lanes have a part of it.

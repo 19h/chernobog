@@ -1,4 +1,5 @@
 #include "output.hpp"
+#include "trace/baseline.hpp"
 #include "trace/claim_report.hpp"
 #include "trace/code_report.hpp"
 #include "trace/comparison_report.hpp"
@@ -84,12 +85,50 @@ void print_table(const Table &table, const Arguments &arguments)
              (arguments.before ? "--before " : "--from ") + table.next.plain());
 }
 
+// Only JSON has a place for what is known about all rows.
+void print_table(const StateReport &report, const Arguments &arguments)
+{
+    if (arguments.format == Format::json)
+        print(report.value().json() + '\n');
+    else
+        print_table(report.table, arguments);
+}
+
 void print_count(uint64_t count, const Arguments &arguments)
 {
     Value result = Value::object();
     result.set("schema", Value::number(report_schema));
     result.set("count", Value::number(count));
     print(arguments.format == Format::json ? result.json() + '\n' : std::to_string(count) + '\n');
+}
+
+// Prints a table, or only what is known about all of its rows.
+void print_report(const StateReport &report, const Arguments &arguments)
+{
+    if (!arguments.count)
+    {
+        print_table(report, arguments);
+        return;
+    }
+    Value facts = Value::object();
+    facts.set("schema", Value::number(report_schema));
+    for (const auto &[name, fact] : *report.facts.members())
+        facts.set(name, fact);
+    print(render(facts, arguments.format));
+}
+
+// Prints rows, or only how many there are. `set_facts` adds what is known about all of them.
+template <class SetFacts>
+void print_rows(const Table &table, uint64_t count, const Arguments &arguments, SetFacts set_facts)
+{
+    if (arguments.count)
+    {
+        print_count(count, arguments);
+        return;
+    }
+    StateReport report{Value::object(), table};
+    set_facts(report.facts);
+    print_table(report, arguments);
 }
 
 // Prints the other end of a call.
@@ -189,14 +228,12 @@ int run_state(const Store &store, const Arguments &arguments)
     return success;
 }
 
-Table describe_calls(const Store &store, const Arguments &arguments)
+StateReport describe_calls(const Store &store, const Arguments &arguments)
 {
     const size_t limit =
         size_t(std::min<uint64_t>(arguments.limit.value_or(default_calls), max_rows));
-    if (arguments.at)
-        return describe_calls_around(store, *arguments.at, &progress).table;
-    if (arguments.by)
-        return describe_calls_by(store, *arguments.by, arguments.from, limit, &progress).table;
+    StateReport report;
+    report.facts = Value::object();
     const Filter &filter = arguments.filter;
     if (arguments.count)
     {
@@ -204,13 +241,22 @@ Table describe_calls(const Store &store, const Arguments &arguments)
         choice.filter = choice.targets = filter;
         choice.sites = arguments.sites;
         check_filter(store, choice.sites, &progress);
-        return describe_call_counts(store, count_calls(store, choice, &progress), arguments.from,
-                                    limit, &progress);
+        const std::vector<CallEdge> edges = count_calls(store, choice, &progress);
+        uint64_t count = 0;
+        for (const CallEdge &edge : edges)
+            count += edge.count;
+        report.facts.set("count", Value::number(count));
+        report.table = describe_call_counts(store, edges, arguments.from, limit, &progress);
+        return report;
     }
     const bool has_code = !filter.addresses.empty() || !filter.images.empty();
-    return (has_code ? describe_calls_of(store, filter, arguments.from, limit, &progress)
-                     : describe_first_calls(store, filter, arguments.from, limit, &progress))
-        .table;
+    report.table =
+        (arguments.at   ? describe_calls_around(store, *arguments.at, &progress)
+         : arguments.by ? describe_calls_by(store, *arguments.by, arguments.from, limit, &progress)
+         : has_code     ? describe_calls_of(store, filter, arguments.from, limit, &progress)
+                        : describe_first_calls(store, filter, arguments.from, limit, &progress))
+            .table;
+    return report;
 }
 
 int run_calls(const Store &store, const Arguments &arguments)
@@ -246,11 +292,8 @@ int run_strings(const Store &store, const Arguments &arguments)
         order.uses.parts.emplace().add(invocations.get(*arguments.within));
     }
     const TextRows rows = describe_texts(store, order, &progress);
-    if (arguments.count)
-        print_count(rows.count, arguments);
-    else
-        print_table(rows.table, arguments);
-    if (rows.all->is_limited())
+    print_rows(rows.table, rows.count, arguments, [&](Value &facts) { set_facts(facts, rows); });
+    if (rows.is_limited)
         warn("there are more texts than fit into memory");
     return success;
 }
@@ -284,10 +327,8 @@ int run_allocations(const Store &store, const Arguments &arguments)
     {
         throw UsageError(error.what());
     }
-    if (arguments.count)
-        print_count(rows.count, arguments);
-    else
-        print_table(rows.table, arguments);
+    print_rows(rows.table, rows.count, arguments,
+               [&](Value &facts) { set_facts(facts, *all, rows); });
     if (all->functions().empty())
         warn("no function that allocates memory is known; see --allocator");
     if (all->unplaced_calls())
@@ -311,10 +352,7 @@ int run_code(const Store &store, const Arguments &arguments)
             : size_t(std::min<uint64_t>(arguments.limit.value_or(default_code), max_rows));
     const CodeRows rows =
         describe_code(store, find_versions(store, arguments.filter, &progress), order, &progress);
-    if (arguments.count)
-        print_count(rows.count, arguments);
-    else
-        print_table(rows.table, arguments);
+    print_rows(rows.table, rows.count, arguments, [&](Value &facts) { set_facts(facts, rows); });
     if (!rows.has_writes)
         warn("the recording does not have the memory writes, so only changes between two "
              "executions of an address are known");
@@ -635,7 +673,9 @@ int run_compare(const Arguments &arguments)
                                 &progress);
     if (arguments.show == "images")
     {
-        print_table(describe_images(comparison), arguments);
+        StateReport report{Value::object(), describe_images(comparison)};
+        set_sides(report.facts, comparison, &progress);
+        print_table(report, arguments);
         return success;
     }
     if (arguments.show.empty())
@@ -667,17 +707,95 @@ int run_compare(const Arguments &arguments)
     return success;
 }
 
-ClaimFile read_claims(const std::string &path)
+// Reads a file with JSON that was given with `option`.
+template <class Read> auto read_json(const std::string &path, const std::string &option, Read read)
 {
     const std::shared_ptr<const MappedFile> file = MappedFile::open(std::filesystem::u8path(path));
     try
     {
-        return read_claim_file(file->bytes().text());
+        return read(file->bytes().text());
     }
     catch (const std::invalid_argument &error)
     {
-        throw UsageError("--claims: " + path + ": " + error.what());
+        throw UsageError(option + ": " + path + ": " + error.what());
     }
+}
+
+// The images that a baseline is about, or nothing for all of them.
+std::optional<std::vector<uint32_t>> choose_images(const Store &store, const Arguments &arguments)
+{
+    std::vector<uint32_t> images = arguments.filter.images;
+    if (arguments.is_program)
+    {
+        const std::vector<LoadedImage> &all = store.history(&progress).images();
+        for (uint32_t image = 0; image < all.size(); ++image)
+            if (all[image].module.is_program)
+                images.push_back(image);
+        if (images.empty())
+            throw UnavailableError("the recording does not tell which image is the program "
+                                   "(--module)");
+    }
+    return images.empty() ? std::nullopt : std::optional(std::move(images));
+}
+
+int print_baseline(const Baseline &baseline, const Arguments &arguments)
+{
+    const std::string text = write_baseline(baseline);
+    if (arguments.output.empty())
+        print(text);
+    else
+    {
+        NewFile file(std::filesystem::u8path(arguments.output));
+        file.write({text.data(), text.size()});
+        file.commit();
+    }
+    if (!baseline.is_complete)
+        warn("the recording does not have every instruction that ran, so new code stays undecided "
+             "with this baseline");
+    return success;
+}
+
+// Compares a recording with what is expected, or prints what others are expected to do.
+int run_regression(const Arguments &arguments)
+{
+    std::optional<Baseline> expected;
+    if (!arguments.baseline.empty())
+        expected = read_json(arguments.baseline, "--baseline", read_baseline);
+    const OpenTrace trace = open_file(arguments, arguments.file);
+    Baseline found;
+    {
+        const StatusLine status(progress);
+        try
+        {
+            check_filter(*trace.store, arguments.filter, &progress);
+        }
+        catch (const std::invalid_argument &error)
+        {
+            throw UsageError(error.what());
+        }
+        Filter scope = arguments.filter;
+        scope.images.clear();
+        found =
+            find_baseline(*trace.store, scope, choose_images(*trace.store, arguments), &progress);
+    }
+    if (!expected)
+        return print_baseline(found, arguments);
+
+    BaselineOrder order;
+    order.compares_counts = arguments.is_exact;
+    order.by_name = arguments.by_name;
+    order.from = arguments.from;
+    order.limit =
+        size_t(std::min<uint64_t>(arguments.limit.value_or(default_differences), max_rows));
+    const StateReport report = check_baseline(*expected, found, order);
+    print_report(report, arguments);
+    if (!expected->is_complete || !found.is_complete)
+        warn(std::string(found.is_complete ? "the baseline" : "the recording") +
+             " does not have every instruction that ran, so what is missing there is undecided");
+    if (!*report.facts.find("calls_compared")->get_boolean())
+        warn("calls are not compared, because the recording or that of the baseline does not show "
+             "where execution went on");
+    return is_different(report) ? refuted : success;
 }
 
 // Finds the program of the claims in the recording.
@@ -699,7 +817,7 @@ Mapping map_program(const Store &store, const DatabaseImage &program, const Argu
 
 int run_consistency(const Arguments &arguments)
 {
-    ClaimFile file = read_claims(arguments.claims);
+    ClaimFile file = read_json(arguments.claims, "--claims", read_claim_file);
     OpenTrace trace = open_file(arguments, arguments.file);
     const std::shared_ptr<const Store> store = trace.store;
     Filter scope;
@@ -742,27 +860,14 @@ int run_consistency(const Arguments &arguments)
     }
     // For scripts that only want to know whether something is wrong.
     const bool is_refuted = *report.facts.find(name_of(Verdict::disagreed))->get_number() != 0;
-    if (arguments.format == Format::json && !arguments.count)
-        print(report.value().json() + '\n');
-    else if (arguments.count)
-    {
-        Value counts = Value::object();
-        counts.set("schema", Value::number(report_schema));
-        for (const auto &[name, count] : *report.facts.members())
-            counts.set(name, count);
-        print(render(counts, arguments.format));
-    }
-    else
-    {
-        // People see the most important ones at a glance.
-        if (arguments.format == Format::text)
-            report.table.columns = {"claim",    "kind",        "database_address",
-                                    "says",     "source",      "result",
-                                    "agreeing", "disagreeing", "event",
-                                    "context",  "observed",    "database_observed",
-                                    "expected", "inputs",      "reason"};
-        print_table(report.table, arguments);
-    }
+    // People see the most important ones at a glance.
+    if (arguments.format == Format::text)
+        report.table.columns = {"claim",    "kind",        "database_address",
+                                "says",     "source",      "result",
+                                "agreeing", "disagreeing", "event",
+                                "context",  "observed",    "database_observed",
+                                "expected", "inputs",      "reason"};
+    print_report(report, arguments);
     return is_refuted ? refuted : success;
 }
 
@@ -779,6 +884,8 @@ int run(Arguments arguments)
         return run_compare(arguments);
     if (arguments.command == Command::consistency)
         return run_consistency(arguments);
+    if (arguments.command == Command::regression)
+        return run_regression(arguments);
     const OpenTrace trace = open_file(arguments, arguments.file);
     const Store &store = *trace.store;
     complete(arguments, store);

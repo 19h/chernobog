@@ -162,4 +162,13 @@ CodeRows describe_code(const Store &store, const std::vector<CodeVersion> &versi
         rows.table.next = Value::number(end);
     return rows;
 }
+
+void set_facts(Value &result, const CodeRows &rows)
+{
+    result.set("count", Value::number(rows.count));
+    result.set("instructions", Value::number(rows.instructions));
+    result.set("unplaced", Value::number(rows.unplaced));
+    result.set("has_writes", Value::boolean(rows.has_writes));
+    result.set("has_changes", Value::boolean(rows.has_changes));
+}
 } // namespace chernobog::trace

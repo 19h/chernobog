@@ -77,11 +77,7 @@ Value ask_code(const Context &context, Options &options)
             place_code(rows, *loaded, progress);
         });
     compare_code(rows, order.has_regions, context.database);
-    start.set("count", Value::number(rows.count));
-    start.set("instructions", Value::number(rows.instructions));
-    start.set("unplaced", Value::number(rows.unplaced));
-    start.set("has_writes", Value::boolean(rows.has_writes));
-    start.set("has_changes", Value::boolean(rows.has_changes));
+    set_facts(start, rows);
     return finish_answer(std::move(start), std::move(rows.table));
 }
 } // namespace chernobog::trace

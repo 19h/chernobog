@@ -59,6 +59,7 @@ such part is a *window*.
 | Which strings did it decrypt, read or build? | [Strings](strings.md) |
 | Which code did it unpack, generate or patch? | [Code that changes](code.md) |
 | What was different in the other run, and where first? | [Comparing](compare.md) |
+| Does the program still do what it did last week? | [Regression tests](regression.md) |
 | What happened in these lines of pseudocode? | [Notes in the pseudocode](pseudocode-notes.md) |
 | Is what chernobog and IDA conclude about this code true for the run? | [Checking conclusions](consistency.md) |
 | Can the solver begin with the code that has run? | [What is examined first](order.md) |

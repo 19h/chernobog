@@ -37,7 +37,8 @@ Commands:
   compare              What differs between two recordings, or two parts of one
   consistency          Whether the recording has something that claims about its
                        program exclude
-  contexts            Guest threads or CPUs
+  regression           Whether the recording still does what an earlier one did
+  contexts             Guest threads or CPUs
   spaces               Address spaces: programs that processes ran, or the
                        translation tables that the CPUs of a machine used
   modules              Loaded images, with one row for each time and address
@@ -333,6 +334,30 @@ first one that disagrees, or otherwise the first one that agrees, and `observed`
 had. A claim is never proven by observations, however many agree; `standing` tells whether
 it was proven without them.
 
+Options for regression:
+  --baseline FILE      What is expected: the code that ran, the calls that were made, and
+                       how the threads and processes ended. Without it, the command prints
+                       that of this recording, for later ones.
+  -o, --output OUT     Write it to this file
+  --program            Only the program itself, and none of its libraries,
+  --module N           or only these images; `modules` lists them. It can be repeated.
+                       Both choose what a baseline contains, and so what it is compared with.
+  --exact              Everything must also have run equally often
+  --by-name            Files with the same name are the same image, although they are other
+                       versions of it. This only makes sense when their code is at the same
+                       offsets.
+  --lane, --context, --window, --events
+                       Only this part of the recording. A baseline of a part does not tell how
+                       threads ended.
+  --count              Only how many instructions, calls, images and ends have each result
+  --from, --limit      A part of the list; 100 rows by default
+`what` tells what a row is about: code, for neighbours with the same difference; a call; an
+image; or the end of the threads and processes. `result` is missing, when it was expected but
+did not happen; new, when the baseline does not have it; changed, for another number, end or
+version of a file; or undecided, when the recording that lacks something has left out
+instructions. `event` is the first one that has it. The code of an image is only compared when
+the recording has the same version of the file.
+
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
                        variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
@@ -364,7 +389,8 @@ Exit status:
   2    The command line is wrong
   3    A file or the cache cannot be read or written
   4    The recording does not have what the command or a filter needs
-  5    The recording refutes a claim (consistency)
+  5    The recording refutes a claim (consistency), or it does not do what is expected
+       (regression)
   130  Interrupted
 )";
 
@@ -402,11 +428,11 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 }
 
 // By `Command`.
-constexpr const char *command_names[] = {"inspect",  "stats",  "verify",   "events",  "registers",
-                                         "memory",   "values", "calls",    "strings", "allocations",
-                                         "code",     "export", "coverage", "compare", "consistency",
-                                         "contexts", "spaces", "modules",  "windows", "import",
-                                         "index",    "cache"};
+constexpr const char *command_names[] = {
+    "inspect",  "stats",   "verify",      "events",      "registers", "memory",
+    "values",   "calls",   "strings",     "allocations", "code",      "export",
+    "coverage", "compare", "consistency", "regression",  "contexts",  "spaces",
+    "modules",  "windows", "import",      "index",       "cache"};
 // The tables of `compare`, apart from the summary.
 constexpr const char *comparisons[] = {"images", "code",   "branches", "calls",     "functions",
                                        "values", "memory", "strings",  "consensus", "path"};
@@ -507,6 +533,7 @@ constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
 constexpr unsigned placing = selecting | only(Command::calls) | only(Command::allocations);
 // They can be about a part of the recording.
 constexpr unsigned scoping = placing | only(Command::consistency);
+constexpr unsigned dividing = scoping | only(Command::regression);
 constexpr unsigned everywhere = ~0u;
 constexpr unsigned caching = everywhere & ~only(Command::import);
 constexpr unsigned reading = caching & ~only(Command::index) & ~only(Command::cache);
@@ -545,7 +572,16 @@ const Option options[] = {
     {"--b-call", only(Command::compare), set_side<1>},
     {"--all", only(Command::compare), nullptr, &Arguments::has_same},
     {"--ranked", only(Command::compare), nullptr, &Arguments::is_ranked},
-    {"--by-name", only(Command::compare), nullptr, &Arguments::by_name},
+    {"--by-name", only(Command::compare) | only(Command::regression), nullptr, &Arguments::by_name},
+    {"--baseline", only(Command::regression),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     {
+         if (value.empty())
+             throw UsageError(option + " needs a file");
+         arguments.baseline = value;
+     }},
+    {"--exact", only(Command::regression), nullptr, &Arguments::is_exact},
+    {"--program", only(Command::regression), nullptr, &Arguments::is_program},
     {"--image", only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.image = parse_index(value, option); }},
@@ -653,7 +689,7 @@ const Option options[] = {
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.within = parse_number(value, option); }},
     {"--lifetime", only(Command::strings), nullptr, &Arguments::has_lifetime},
-    {"--module", scoping,
+    {"--module", dividing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.images.push_back(parse_index(value, option)); }},
     {"--space", scoping,
@@ -664,16 +700,16 @@ const Option options[] = {
      { arguments.names.processes.push_back(parse_number(value, option)); }},
     {"--type", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.names.types.push_back(value); }},
-    {"--lane", scoping,
+    {"--lane", dividing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.lane = parse_index(value, option); }},
-    {"--context", scoping,
+    {"--context", dividing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.context = parse_number(value, option); }},
-    {"--window", scoping,
+    {"--window", dividing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.window = parse_number(value, option); }},
-    {"--events", scoping,
+    {"--events", dividing,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
          const std::optional<std::pair<uint64_t, uint64_t>> range = parse_events(value);
@@ -681,7 +717,7 @@ const Option options[] = {
              throw UsageError(option + ": \"" + value + "\" is not a range of events");
          std::tie(arguments.filter.begin, arguments.filter.end) = *range;
      }},
-    {"--from", scoping | only(Command::memory) | only(Command::compare),
+    {"--from", dividing | only(Command::memory) | only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.from = parse_number(value, option); }},
     {"--of", only(Command::values),
@@ -695,13 +731,13 @@ const Option options[] = {
      only(Command::events) | only(Command::coverage) | only(Command::values) |
          only(Command::calls) | only(Command::strings) | only(Command::allocations) |
          only(Command::code) | only(Command::memory) | only(Command::compare) |
-         only(Command::consistency),
+         only(Command::consistency) | only(Command::regression),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
     {"--count",
      only(Command::events) | only(Command::calls) | only(Command::strings) |
          only(Command::allocations) | only(Command::code) | only(Command::compare) |
-         only(Command::consistency),
+         only(Command::consistency) | only(Command::regression),
      nullptr, &Arguments::count},
     {"--return-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
@@ -719,7 +755,7 @@ const Option options[] = {
      { arguments.remove = value; }},
     {"--remove-stale", only(Command::cache), nullptr, &Arguments::remove_stale},
     {"--remove-all", only(Command::cache), nullptr, &Arguments::remove_all},
-    {"--output", only(Command::import) | only(Command::exports),
+    {"--output", only(Command::import) | only(Command::exports) | only(Command::regression),
      [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.output = value; }},
     {"--format", everywhere, [](Arguments &arguments, const std::string &value, const std::string &)
@@ -807,6 +843,25 @@ void check_comparison(const Arguments &arguments)
             throw UsageError("--a-call and --b-call do not fit other options for the same side");
 }
 
+void check_regression(const Arguments &arguments, bool has_format)
+{
+    if (arguments.is_program && !arguments.filter.images.empty())
+        throw UsageError("--program does not fit --module");
+    if (arguments.baseline.empty())
+    {
+        if (arguments.is_exact || arguments.by_name || arguments.count || arguments.from ||
+            arguments.limit)
+            throw UsageError("--exact, --by-name, --count, --from and --limit need --baseline");
+        if (has_format && arguments.format != Format::json)
+            throw UsageError("a baseline is always json");
+        return;
+    }
+    if (arguments.is_program || !arguments.filter.images.empty() || !arguments.output.empty())
+        throw UsageError("--program, --module and -o do not fit --baseline");
+    if (arguments.count && (arguments.from || arguments.limit))
+        throw UsageError("--from and --limit do not fit --count");
+}
+
 void check_combination(const Arguments &arguments, const std::vector<const Option *> &used)
 {
     const Command command = arguments.command;
@@ -864,6 +919,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         if (arguments.has_all_spaces && !arguments.filter.spaces.empty())
             throw UsageError("--all-spaces does not fit --space");
     }
+    if (command == Command::regression)
+        check_regression(arguments, has_format);
     if (arguments.is_changed && arguments.has_unchanged)
         throw UsageError("--changed does not fit --unchanged");
     // Lists whose rows are counted with an option.
@@ -883,14 +940,14 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     const bool is_lines = arguments.format == Format::csv || arguments.format == Format::jsonl;
     if (command == Command::exports && has_format && !is_lines)
         throw UsageError("export prints jsonl or csv");
-    const bool has_rows = ((is_countable || command == Command::events) && !arguments.count) ||
-                          (command == Command::cache && !removals) || command == Command::exports ||
-                          command == Command::coverage || command == Command::contexts ||
-                          command == Command::spaces || command == Command::modules ||
-                          command == Command::windows || command == Command::values ||
-                          command == Command::calls || is_state ||
-                          (command == Command::consistency && !arguments.count) ||
-                          (!arguments.show.empty() && !arguments.count);
+    const bool has_rows =
+        ((is_countable || command == Command::events) && !arguments.count) ||
+        (command == Command::cache && !removals) || command == Command::exports ||
+        command == Command::coverage || command == Command::contexts ||
+        command == Command::spaces || command == Command::modules || command == Command::windows ||
+        command == Command::values || command == Command::calls || is_state ||
+        ((command == Command::consistency || !arguments.baseline.empty()) && !arguments.count) ||
+        (!arguments.show.empty() && !arguments.count);
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");
 }

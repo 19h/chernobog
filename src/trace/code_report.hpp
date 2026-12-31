@@ -39,5 +39,7 @@ struct CodeRows
 // the instruction that ran first, which is at "entry".
 CodeRows describe_code(const Store &store, const std::vector<CodeVersion> &versions,
                        const CodeOrder &order, Progress *progress = nullptr);
+// Adds what is known about all rows.
+void set_facts(Value &result, const CodeRows &rows);
 constexpr size_t default_code = 100;
 } // namespace chernobog::trace

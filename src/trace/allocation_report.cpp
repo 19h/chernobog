@@ -220,6 +220,16 @@ AllocationRows describe_allocation_at(const Store &store, const Allocations &all
     return rows;
 }
 
+void set_facts(Value &result, const Allocations &all, const AllocationRows &rows)
+{
+    result.set("count", Value::number(rows.count));
+    result.set("bytes", Value::number(rows.bytes));
+    result.set("functions", describe_allocators(all));
+    // Calls whose address is not known are not in the list.
+    result.set("unplaced", Value::number(all.unplaced_calls()));
+    result.set("limited", Value::boolean(all.is_limited()));
+}
+
 Value describe_allocators(const Allocations &all)
 {
     Value list = Value::list();

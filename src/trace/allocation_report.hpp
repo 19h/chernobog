@@ -44,6 +44,8 @@ AllocationRows describe_allocations(const Store &store, const Allocations &all,
 AllocationRows describe_allocation_at(const Store &store, const Allocations &all, uint64_t event,
                                       uint64_t address, Progress *progress = nullptr);
 constexpr size_t default_allocations = 100;
+// Adds what is known about all rows.
+void set_facts(Value &result, const Allocations &all, const AllocationRows &rows);
 
 // Whether one of the ranges has a byte of it, when its first byte is at `address`.
 bool has_part_in(const Allocation &allocation, uint64_t address,
