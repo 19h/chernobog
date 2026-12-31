@@ -5,6 +5,7 @@
 #include "../../common/arm64_branch.h"
 #include "../../common/arm64_predicate.h"
 #include "../../common/bitvector.h"
+#include "../../trace/ida/conclusions.hpp"
 #include "../../common/warn_off.h"
 #include <gdl.hpp>
 #include "../../common/warn_on.h"
@@ -16,6 +17,8 @@
 
 #include <map>
 #include <set>
+
+namespace conclusions = chernobog::trace::ida::conclusions;
 
 namespace
 {
@@ -684,10 +687,18 @@ native_opaque_stats_t native_opaque_handler_t::run()
         }
     }
 
-    for (const predicate_proof_t &proof : proofs)
     {
-        if (apply_proof(proof))
-            ++stats.branches_patched;
+        const conclusions::OwnChanges own_changes;
+        std::vector<conclusions::Flow> flows;
+        for (const predicate_proof_t &proof : proofs)
+        {
+            conclusions::read_flow(flows, proof.function_ea, proof.branch_ea,
+                                   {proof.taken ? proof.taken_target : proof.branch_ea + 4},
+                                   "native opaque predicates");
+            if (apply_proof(proof))
+                ++stats.branches_patched;
+        }
+        conclusions::add_flows(std::move(flows));
     }
     deobf::log("[native_opaque] functions=%d blocks=%d conditional=%d "
                "proved=%d patched=%d\n",

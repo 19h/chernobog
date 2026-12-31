@@ -5,12 +5,19 @@
 #include "../../common/warn_on.h"
 #include <optional>
 #include <string>
+#include <vector>
 
 // Questions about the instructions of the current database.
 namespace chernobog::trace::ida
 {
 // Nothing when there is no code.
 std::optional<insn_t> decode(ea_t address);
+// Where the database says that it can go, except to the one behind it.
+std::vector<ea_t> find_targets(const insn_t &instruction);
+// Whether the one behind it can be next, also after a call.
+bool goes_on(const insn_t &instruction);
+// The target that is written in a conditional jump, whatever the references in the database say.
+std::optional<ea_t> read_conditional_target(const insn_t &instruction);
 
 struct ConditionalJump
 {

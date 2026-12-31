@@ -65,15 +65,16 @@ Match match_image(const rxt::Module &module, const DatabaseImage &database)
 CodeMatch compare_code(const rxt::List<uint8_t> &recorded, const std::vector<uint8_t> &database,
                        const std::vector<bool> &is_fixed)
 {
-    if (recorded.empty() || database.size() < recorded.size())
-        return CodeMatch::unknown;
-    CodeMatch match = CodeMatch::same;
-    for (size_t at = 0; at < recorded.size(); ++at)
+    // One byte is enough to see a difference.
+    const bool is_whole = !recorded.empty() && database.size() >= recorded.size();
+    CodeMatch match = is_whole ? CodeMatch::same : CodeMatch::unknown;
+    for (size_t at = 0; at < std::min<size_t>(recorded.size(), database.size()); ++at)
         if (recorded[at] != database[at])
         {
             if (at >= is_fixed.size() || !is_fixed[at])
                 return CodeMatch::different;
-            match = CodeMatch::relocated;
+            if (is_whole)
+                match = CodeMatch::relocated;
         }
     return match;
 }

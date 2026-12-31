@@ -1,6 +1,7 @@
 #include "mba_smt.h"
 #include "mba_smt_microcode.hpp"
 #include "../../common/bitvector.h"
+#include "../../trace/ida/conclusions.hpp"
 #include "../analysis/ast.h"
 #include <chrono>
 #include <stdexcept>
@@ -160,6 +161,7 @@ bool apply_verified_proposal(MicrocodeAdapter &adapter, Analysis &analysis,
         owner = adapter.mba->get_mblock(static_cast<int>(proposal.block));
     }
     owner->mark_lists_dirty();
+    trace::ida::conclusions::add_expression(*owner, *original, "expression rewriting");
     return true;
 }
 

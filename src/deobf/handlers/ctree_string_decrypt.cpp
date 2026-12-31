@@ -7,6 +7,7 @@
 #include "../../common/hexrays_handshake.hpp"
 #include "../../common/ida_memory.h"
 #include "../../hybrid/z3_bridge.hpp"
+#include "../../trace/ida/conclusions.hpp"
 
 //--------------------------------------------------------------------------
 // Platform-specific crypto support
@@ -1348,6 +1349,12 @@ int ctree_string_decrypt_handler_t::run(cfunc_t *cfunc, deobf_ctx_t *ctx,
             addr_to_plaintext.emplace(entry.first, entry.second.c_str());
             ctree_str_debug("[mapping] admitted fact: 0x%llx -> \"%s\"\n",
                             (unsigned long long)entry.first, entry.second.c_str());
+            const bool is_observed = runtime_plaintexts.count(entry.first) != 0;
+            using Basis = chernobog::trace::Claim::Basis;
+            chernobog::trace::ida::conclusions::add_text(
+                cfunc->entry_ea, entry.first, entry.second.c_str(),
+                is_observed ? Basis::observation : Basis::analysis,
+                is_observed ? "strings of an emulated run" : "strings of the pseudocode");
         }
     }
     ctree_str_debug("[ctree_string] Built address->plaintext map with %zu entries\n",

@@ -1,8 +1,11 @@
 #include "bogus_cf.h"
 #include "../analysis/pattern_match.h"
 #include "../analysis/opaque_eval.h"
+#include "../../trace/ida/conclusions.hpp"
 #include <functional>
 #include <optional>
+
+namespace conclusions = chernobog::trace::ida::conclusions;
 
 namespace
 {
@@ -153,6 +156,11 @@ int bogus_cf_handler_t::run(mbl_array_t *mba, deobf_ctx_t *ctx)
     // Find all opaque predicates
     auto opaques = find_opaque_predicates(mba, ctx);
     deobf::log("[bogus_cf] Found %zu opaque predicates\n", opaques.size());
+
+    std::vector<conclusions::Decision> decisions;
+    for (const opaque_info_t &opaque : opaques)
+        decisions.push_back({opaque.block_idx, opaque.live_target});
+    conclusions::add_decisions(*mba, decisions, "bogus control flow");
 
     // Remove dead branches (replace conditional with unconditional)
     total_changes += remove_dead_branches(mba, opaques);

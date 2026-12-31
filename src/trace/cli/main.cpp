@@ -1,4 +1,5 @@
 #include "output.hpp"
+#include "trace/claim_report.hpp"
 #include "trace/code_report.hpp"
 #include "trace/comparison_report.hpp"
 #include "trace/file.hpp"
@@ -30,6 +31,7 @@ enum Status
     usage = 2,
     system_failure = 3,
     unavailable = 4,
+    refuted = 5,
     interrupted = 130
 };
 
@@ -665,6 +667,105 @@ int run_compare(const Arguments &arguments)
     return success;
 }
 
+ClaimFile read_claims(const std::string &path)
+{
+    const std::shared_ptr<const MappedFile> file = MappedFile::open(std::filesystem::u8path(path));
+    try
+    {
+        return read_claim_file(file->bytes().text());
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError("--claims: " + path + ": " + error.what());
+    }
+}
+
+// Finds the program of the claims in the recording.
+Mapping map_program(const Store &store, const DatabaseImage &program, const Arguments &arguments)
+{
+    MappingChoice choice = arguments.mapping;
+    choice.images = arguments.filter.images;
+    choice.spaces = arguments.filter.spaces;
+    choice.wants_all = arguments.has_all_spaces;
+    try
+    {
+        return Mapping(store, program, std::move(choice), &progress);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError(error.what());
+    }
+}
+
+int run_consistency(const Arguments &arguments)
+{
+    ClaimFile file = read_claims(arguments.claims);
+    OpenTrace trace = open_file(arguments, arguments.file);
+    const std::shared_ptr<const Store> store = trace.store;
+    Filter scope;
+    scope.lane = arguments.filter.lane;
+    scope.context = arguments.filter.context;
+    scope.window = arguments.filter.window;
+    scope.begin = arguments.filter.begin;
+    scope.end = arguments.filter.end;
+    try
+    {
+        check_filter(*store, scope, &progress);
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError(error.what());
+    }
+    Mapping mapping = map_program(*store, file.program, arguments);
+    if (mapping.state() == MappingState::ambiguous)
+        throw UnavailableError(mapping.problem() + " (--space or --all-spaces)");
+    if (!mapping.is_usable())
+        throw UnavailableError(mapping.problem() + " (--module or --base)");
+
+    ClaimChoice choice = arguments.claim_choice;
+    choice.addresses = arguments.filter.addresses;
+    const ChosenClaims claims = choose_claims(std::move(file.claims), choice);
+    ClaimOrder order;
+    order.verdicts = arguments.verdicts;
+    for (const Claim &claim : claims.claims)
+        order.texts.push_back(describe(claim));
+    order.from = arguments.from;
+    order.limit = size_t(std::min<uint64_t>(arguments.limit.value_or(default_claims), max_rows));
+    StateReport report;
+    {
+        const StatusLine status(progress);
+        RecordedChecks checks;
+        checks.recording = std::make_shared<const LoadedRecording>(
+            LoadedRecording{"", std::move(trace), std::nullopt, std::move(mapping)});
+        checks.checks = check_claims(*checks.recording, scope, claims.claims, &progress);
+        report = describe_checks(claims, {std::move(checks)}, order, &progress);
+    }
+    // For scripts that only want to know whether something is wrong.
+    const bool is_refuted = *report.facts.find(name_of(Verdict::disagreed))->get_number() != 0;
+    if (arguments.format == Format::json && !arguments.count)
+        print(report.value().json() + '\n');
+    else if (arguments.count)
+    {
+        Value counts = Value::object();
+        counts.set("schema", Value::number(report_schema));
+        for (const auto &[name, count] : *report.facts.members())
+            counts.set(name, count);
+        print(render(counts, arguments.format));
+    }
+    else
+    {
+        // People see the most important ones at a glance.
+        if (arguments.format == Format::text)
+            report.table.columns = {"claim",    "kind",        "database_address",
+                                    "says",     "source",      "result",
+                                    "agreeing", "disagreeing", "event",
+                                    "context",  "observed",    "database_observed",
+                                    "expected", "inputs",      "reason"};
+        print_table(report.table, arguments);
+    }
+    return is_refuted ? refuted : success;
+}
+
 int run(Arguments arguments)
 {
     current_file = arguments.file;
@@ -676,6 +777,8 @@ int run(Arguments arguments)
         return run_cache(arguments);
     if (arguments.command == Command::compare)
         return run_compare(arguments);
+    if (arguments.command == Command::consistency)
+        return run_consistency(arguments);
     const OpenTrace trace = open_file(arguments, arguments.file);
     const Store &store = *trace.store;
     complete(arguments, store);

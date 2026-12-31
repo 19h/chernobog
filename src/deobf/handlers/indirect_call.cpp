@@ -4,6 +4,7 @@
 #include "../analysis/arch_utils.h"
 #include "../../hybrid/z3_bridge.hpp"
 #include "../../common/arm64_branch.h"
+#include "../../trace/ida/conclusions.hpp"
 
 //--------------------------------------------------------------------------
 // File-based debug logging
@@ -154,6 +155,10 @@ int indirect_call_handler_t::run(mbl_array_t *mba, deobf_ctx_t *ctx)
         mblock_t *blk = mba->get_mblock(ic.block_idx);
         if (!blk)
             continue;
+
+        if (ic.is_resolved)
+            chernobog::trace::ida::conclusions::add_targets(*mba, ic.call_insn->ea,
+                                                            {ic.resolved_target}, "indirect calls");
 
         // Try to resolve the call
         if (ic.is_resolved && can_modify)

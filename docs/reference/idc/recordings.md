@@ -138,6 +138,31 @@ The answer has `a_recordings` and `b_recordings`, and the size of both sides in 
 the code of a row. With the types of the database, `values` has the real arguments of a
 function, with `parameter` and `type`, and a readable `text` for each value.
 
+## Check conclusions
+
+`chernobog_trace_consistency(recording, options)` tells whether a recording agrees with what
+the analyses of chernobog and IDA conclude about the program. The
+[guide](../../guides/recordings/consistency.md) explains the results and the kinds of claims.
+
+| Option | Meaning |
+|---|---|
+| `function` | Only claims about these functions: an address or a list. Everything that is known if it is missing |
+| `decompile` | First decompile those of them that chernobog has not seen since their code changed |
+| `claims` | A list of claims to check instead of those of the database |
+| `address`, `kind` | Only claims about these addresses, and of these kinds |
+| `result` | Only claims with this result: `corroborated`, `disagreed`, `incomplete`, `incomparable`, or a list |
+| `with` | More recordings: numbers, names or tags |
+| `events`, `window`, `lane`, `context` | Compare only this part of the recordings |
+| `everything` | Ignore the limits of `chernobog_trace_select` |
+| `export` | Return the claims with their program, for `chernobog-trace consistency`. Needs no recording |
+| `from`, `limit` | As for other rows. The limit is 100 claims if it is missing |
+
+The answer counts the claims with each result. `claims_complete` is false when there were more
+claims than chernobog keeps. A row has the claim (`kind`, `says`, `basis`, `source`), the
+result with its counts, and the first event that decides it with `recording`, `lane`,
+`context`, `window`, `address`, `observed`, and for a calculation `expected` and `inputs`.
+No question changes what the analyses do.
+
 ## Pseudocode and windows
 
 | Function | Options |

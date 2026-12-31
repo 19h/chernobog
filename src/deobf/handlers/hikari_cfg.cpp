@@ -5,6 +5,7 @@
 #include "../analysis/arch_utils.h"
 #include "../../common/arm64_branch.h"
 #include "../../common/ida_memory.h"
+#include "../../trace/ida/conclusions.hpp"
 #include "../../common/warn_off.h"
 #include <fixup.hpp>
 #include "../../common/warn_on.h"
@@ -19,6 +20,8 @@
 #include <limits>
 #include <set>
 #include <tuple>
+
+namespace conclusions = chernobog::trace::ida::conclusions;
 
 namespace
 {
@@ -1024,12 +1027,20 @@ hikari_cfg_stats_t hikari_cfg_handler_t::run()
     stats.recovered_dispatchers = static_cast<int>(proofs.size());
 
     std::map<ea_t, std::array<ea_t, 2>> graph;
-    for (const dispatcher_proof_t &proof : proofs)
     {
-        graph[proof.function_ea] = proof.targets;
-        annotate_dispatcher(proof);
-        if (recovery_mode >= 2 && patch_compact_dispatcher(proof))
-            ++stats.patched_dispatchers;
+        const conclusions::OwnChanges own_changes;
+        std::vector<conclusions::Flow> flows;
+        for (const dispatcher_proof_t &proof : proofs)
+        {
+            graph[proof.function_ea] = proof.targets;
+            conclusions::read_flow(flows, proof.function_ea, proof.branch_ea,
+                                   {proof.targets.begin(), proof.targets.end()},
+                                   "native dispatchers");
+            annotate_dispatcher(proof);
+            if (recovery_mode >= 2 && patch_compact_dispatcher(proof))
+                ++stats.patched_dispatchers;
+        }
+        conclusions::add_flows(std::move(flows));
     }
 
     size_t generic_attempts = 0;

@@ -2,9 +2,12 @@
 #include "../../common/ida_memory.h"
 #include "../../common/string_recovery.h"
 #include "../../hybrid/z3_bridge.hpp"
+#include "../../trace/ida/conclusions.hpp"
 
 #include <cstdarg>
 #include <cstring>
+
+namespace conclusions = chernobog::trace::ida::conclusions;
 
 namespace
 {
@@ -591,7 +594,12 @@ int string_decrypt_handler_t::run(mbl_array_t *mba, deobf_ctx_t *ctx)
         const bool readable =
             chernobog::ida_memory::read_exact(current.data(), current.size(), destination);
         if (!readable || current != initializer.output)
+        {
+            const conclusions::OwnChanges own_changes;
             patch_bytes(destination, initializer.output.data(), initializer.output.size());
+        }
+        conclusions::add_text(ctx->func_ea, destination, initializer.text.utf8.c_str(),
+                              chernobog::trace::Claim::Basis::analysis, "static strings", true);
         std::vector<uint8_t> materialized(initializer.output.size());
         if (chernobog::ida_memory::read_exact(materialized.data(), materialized.size(),
                                               destination) &&
@@ -658,6 +666,10 @@ int string_decrypt_handler_t::run(mbl_array_t *mba, deobf_ctx_t *ctx)
 
         // Store in context
         ctx->decrypted_strings[str.encrypted_addr] = decrypted;
+        conclusions::add_text(
+            ctx->func_ea,
+            str.decrypt_space_addr != BADADDR ? str.decrypt_space_addr : str.encrypted_addr,
+            decrypted.c_str(), chernobog::trace::Claim::Basis::analysis, "static strings", true);
 
         // Annotate in IDA
         annotate_string(str, decrypted);

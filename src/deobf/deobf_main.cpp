@@ -34,6 +34,7 @@
 #include "../hybrid/z3_bridge.hpp"
 #include "../hybrid/solver_inspection.hpp"
 #include "../plugin/runtime_settings.h"
+#include "../trace/ida/conclusions.hpp"
 
 #include <optional>
 #include <array>
@@ -145,6 +146,7 @@ void chernobog_begin_mba_tracking(mbl_array_t *mba)
     budget.snapshot = {state->mba_generations[mba], 0};
     budget.limit_ms = budget.profile == chernobog::mba_smt::Profile::Deep ? 30000 : 1000;
     chernobog::hybrid::solver_inspection_begin(uint64_t(mba->entry_ea));
+    chernobog::trace::ida::conclusions::begin(mba->entry_ea);
 }
 
 chernobog::mba_smt::FunctionBudget *chernobog_generation_budget(mba_t *mba)

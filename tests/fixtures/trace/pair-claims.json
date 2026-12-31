@@ -1,0 +1,76 @@
+{
+  "claim_schema": 1,
+  "program": {
+    "name": "pair",
+    "format": "elf",
+    "architectures": ["x86-64"],
+    "base": "0x200000",
+    "size": "0x3000",
+    "identity": "23cadc30a40a0bad50f0a1c8f57b1813f6fcd330",
+    "digest": "5f97349ed88698691137d35b08911faa11906e6fd05d5ba49c5af7b51f11376a"
+  },
+  "claims": [
+    {"kind": "flow", "address": "0x2012e0", "code": "75 ee", "values": "0x2012d0",
+     "basis": "proof", "source": "test", "detail": "the loop never ends"},
+    {"kind": "flow", "address": "0x201283", "code": "7f 13", "values": "0x201285",
+     "basis": "analysis", "source": "test", "detail": "no text has more than 10 characters"},
+    {"kind": "flow", "address": "0x20124c", "values": ["0x2011d0", "0x2011d8"],
+     "basis": "analysis", "source": "test"},
+    {"kind": "flow", "address": "0x20124c", "values": ["0x2011d0"],
+     "basis": "analysis", "source": "test"},
+    {"kind": "value", "address": "0x2011e0", "of": "eax:after", "values": "0xffffffff",
+     "basis": "proof", "source": "test"},
+    {"kind": "value", "address": "0x2012b6", "of": "rsi:after", "values": "0x2023b0",
+     "addresses": true, "basis": "proof", "source": "test"},
+    {"kind": "value", "address": "0x201291", "of": "eax:after", "values": 0, "mask": "0xfffffffe",
+     "basis": "proof", "source": "test"},
+    {"kind": "value", "address": "0x201279", "of": "eax", "values": [0, 3, 10],
+     "basis": "observation", "source": "test"},
+    {"kind": "value", "address": "0x2012d3", "of": "read[0x2001b6,1]", "values": "0x78",
+     "basis": "analysis", "source": "test"},
+    {"kind": "equal", "address": "0x2011db", "of": "eax:after",
+     "inputs": [{"name": "x", "address": "0x2011d8", "of": "edi"},
+                {"name": "y", "address": "0x2011db", "of": "esi"}],
+     "term": {"op": "subtract", "bits": 32, "operands": [
+       {"op": "or", "bits": 32, "operands": [
+         {"op": "multiply", "bits": 32, "operands": [
+           {"op": "input", "bits": 32, "input": 0}, {"op": "number", "bits": 32, "value": 5}]},
+         {"op": "input", "bits": 32, "input": 1}]},
+       {"op": "and", "bits": 32, "operands": [
+         {"op": "multiply", "bits": 32, "operands": [
+           {"op": "input", "bits": 32, "input": 0}, {"op": "number", "bits": 32, "value": 5}]},
+         {"op": "input", "bits": 32, "input": 1}]}]},
+     "basis": "proof", "source": "test", "detail": "another way to write 5 * x ^ y"},
+    {"kind": "equal", "address": "0x2011db", "of": "eax:after",
+     "inputs": [{"name": "x", "address": "0x2011d8", "of": "edi"},
+                {"name": "y", "of": "esi"}],
+     "term": {"op": "add", "bits": 32, "operands": [
+       {"op": "shift-left", "bits": 32, "operands": [
+         {"op": "input", "bits": 32, "input": 0}, {"op": "number", "bits": 8, "value": 2}]},
+       {"op": "input", "bits": 32, "input": 1}]},
+     "basis": "analysis", "source": "test"},
+    {"kind": "memory", "address": "0x2001b4", "bytes": "74 65 78 74 20 00",
+     "basis": "proof", "source": "test"},
+    {"kind": "memory", "address": "0x2023a0", "bytes": "00 00 00 00",
+     "basis": "analysis", "source": "test", "detail": "a table that is never written"},
+    {"kind": "text", "address": "0x2023b0", "text": "text abc 0\n",
+     "basis": "observation", "source": "test"},
+    {"kind": "text", "address": "0x2023b0", "text": "text xyz 0\n",
+     "basis": "observation", "source": "test"},
+    {"kind": "text", "text": "another text", "basis": "observation", "source": "test"},
+    {"kind": "unreached", "address": "0x201296", "last": "0x201297",
+     "basis": "analysis", "source": "test"},
+    {"kind": "unreached", "address": "0x201264", "last": "0x201266",
+     "basis": "analysis", "source": "test"},
+    {"kind": "no-return", "address": "0x2011c7", "basis": "analysis", "source": "test"},
+    {"kind": "no-return", "address": "0x201274", "basis": "analysis", "source": "test"},
+    {"kind": "value", "address": "0x201279", "code": "89 f0", "of": "eax", "values": 1,
+     "basis": "proof", "source": "test", "detail": "about another version of the program"},
+    {"kind": "value", "address": "0x201279", "of": "xmm0", "values": 0,
+     "basis": "proof", "source": "test"},
+    {"kind": "value", "address": "0x2011d0", "of": "read", "values": 0,
+     "basis": "proof", "source": "test"},
+    {"kind": "flow", "address": "0x300000", "values": "0x300002",
+     "basis": "proof", "source": "test"}
+  ]
+}

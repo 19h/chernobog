@@ -34,12 +34,15 @@
 #include "../ida_analysis/forwarder_inline.hpp"
 #include "../ida_analysis/native_engine.hpp"
 #include "../hybrid/solver_inspection.hpp"
+#include "../trace/ida/conclusions.hpp"
 #include "../vm/ida_native_trace.hpp"
 
 #include <map>
 #include <set>
 #include <cstdio>
 #include <memory>
+
+namespace conclusions = chernobog::trace::ida::conclusions;
 
 // Debug file logging for batch mode where msg() might not be visible
 // Using raw syscalls to bypass IDA's file wrappers
@@ -107,6 +110,7 @@ struct chernobog_plugmod_t final : public plugmod_t, public chernobog::idc::Host
     bool components_initialized = false;
     bool ui_hooked = false;
     bool idb_hooked = false;
+    bool idp_hooked = false;
     bool idc_installed = false;
     bool first_hexrays_callback = true;
     bool hikari_cfg_attempted = false;
@@ -974,6 +978,7 @@ void chernobog_plugmod_t::clear_processing_state()
     hikari_cfg_attempted = false;
     native_opaque_attempted = false;
     chernobog_clear_all_tracking();
+    conclusions::forget_all();
     if (hybrid_session)
         hybrid_session->clear();
     if (early_hexrays)
@@ -1314,6 +1319,10 @@ static ssize_t idaapi idb_callback(void *ud, int event_id, va_list arguments)
     chernobog_plugmod_t *self = static_cast<chernobog_plugmod_t *>(ud);
     if (self != nullptr && get_dbctx_id() == self->database_id)
     {
+        va_list copy;
+        va_copy(copy, arguments);
+        conclusions::on_database_event(event_id, copy);
+        va_end(copy);
         if (self->ida_analysis)
             self->ida_analysis->on_database_event(event_id, arguments);
         if (event_id == idb_event::closebase)
@@ -1336,6 +1345,16 @@ static ssize_t idaapi idb_callback(void *ud, int event_id, va_list arguments)
     return 0;
 }
 
+static ssize_t idaapi idp_callback(void *ud, int event_id, va_list)
+{
+    const chernobog_plugmod_t *self = static_cast<chernobog_plugmod_t *>(ud);
+    // Going back does not tell what it changes.
+    if (event_id == processor_t::ev_ending_undo && self != nullptr &&
+        get_dbctx_id() == self->database_id)
+        conclusions::forget_all();
+    return 0;
+}
+
 chernobog_plugmod_t::chernobog_plugmod_t()
 {
     database_id = get_dbctx_id();
@@ -1345,12 +1364,15 @@ chernobog_plugmod_t::chernobog_plugmod_t()
     ida_analysis.reset(new chernobog::ida_analysis::NativeAnalysisEngine());
     hybrid_session.reset(new chernobog::hybrid::Session(static_cast<int64_t>(get_dbctx_id())));
 
+    conclusions::open(database_id, *ida_analysis);
+
     idb_hooked = hook_to_notification_point(HT_IDB, idb_callback, this);
+    idp_hooked = hook_to_notification_point(HT_IDP, idp_callback, this);
     ui_hooked = hook_to_notification_point(HT_UI, ui_callback, this);
-    if (!idb_hooked || !ui_hooked)
+    if (!idb_hooked || !idp_hooked || !ui_hooked)
     {
-        debug_log("[chernobog] Hook registration failed: IDB=%d UI=%d\n", idb_hooked ? 1 : 0,
-                  ui_hooked ? 1 : 0);
+        debug_log("[chernobog] Hook registration failed: IDB=%d IDP=%d UI=%d\n", idb_hooked ? 1 : 0,
+                  idp_hooked ? 1 : 0, ui_hooked ? 1 : 0);
     }
 
     // The IDC surface is bound before activation so a batch script can drive
@@ -1386,11 +1408,14 @@ chernobog_plugmod_t::~chernobog_plugmod_t()
     }
     if (idb_hooked)
         unhook_from_notification_point(HT_IDB, idb_callback, this);
+    if (idp_hooked)
+        unhook_from_notification_point(HT_IDP, idp_callback, this);
     if (ui_hooked)
         unhook_from_notification_point(HT_UI, ui_callback, this);
 
     deactivate();
     clear_processing_state();
+    conclusions::close(database_id);
     hybrid_session.reset();
     debug_log("[chernobog] Per-IDB plugmod destroyed\n");
 }

@@ -1,6 +1,7 @@
 #include "report.hpp"
 #include "coverage.hpp"
 #include "options.hpp"
+#include "program_report.hpp"
 #include "report_parts.hpp"
 #include <algorithm>
 #include <map>
@@ -39,13 +40,6 @@ constexpr CapabilityName capability_names[] = {
     {Capability::checkpoints, "checkpoints"},
 };
 
-const char *name_of(rxt::Isa isa)
-{
-    constexpr const char *names[] = {"x86-64",   "aarch64", "aarch32", "riscv64",
-                                     "cortex-m", "hexagon", "ebpf"};
-    return names[uint8_t(isa) - 1];
-}
-
 const char *name_of(rxt::Profile profile)
 {
     constexpr const char *names[] = {"coverage", "instructions", "standard", "full"};
@@ -65,13 +59,6 @@ const char *name_of(rxt::Outcome outcome)
 {
     constexpr const char *names[] = {"faulted", "partial", "emulated", "rewound"};
     return names[uint8_t(outcome) - 1];
-}
-
-Value describe_format(rxt::ImageFormat format)
-{
-    constexpr const char *names[] = {nullptr, "elf", "mach-o", "pe", "dyld-cache"};
-    const char *name = names[uint8_t(format)];
-    return name ? Value::text(name) : Value();
 }
 
 // Whether one or more programs were recorded, or a whole system.
@@ -687,7 +674,6 @@ Value describe_mapping(const Store &store, const Mapping &mapping)
 {
     constexpr const char *states[] = {"unmapped", "ambiguous", "manual", "verified", "stale"};
     const History &history = store.history();
-    const DatabaseImage &database = mapping.database();
     const auto list = [](const std::vector<uint32_t> &numbers)
     {
         Value items = Value::list();
@@ -695,17 +681,6 @@ Value describe_mapping(const Store &store, const Mapping &mapping)
             items.push(Value::number(number));
         return items;
     };
-    Value image = Value::object();
-    image.set("name", Value::text(database.name));
-    image.set("format", describe_format(database.format));
-    image.set("base", Value::address(database.base));
-    image.set("size", Value::address(database.size));
-    image.set("identity", database.identity.empty()
-                              ? Value()
-                              : Value::bytes({database.identity.data(), database.identity.size()}));
-    image.set("digest",
-              database.digest ? Value::bytes({database.digest->data(), sizeof(Digest)}) : Value());
-
     Value spaces = Value::list();
     for (size_t at = 0; at < mapping.candidates().size(); ++at)
     {
@@ -735,7 +710,7 @@ Value describe_mapping(const Store &store, const Mapping &mapping)
     value.set("address", mapping.choice().base ? Value::address(*mapping.choice().base) : Value());
     value.set("modules", list(mapping.images()));
     value.set("spaces", std::move(spaces));
-    value.set("database", std::move(image));
+    value.set("database", describe_program(mapping.database()));
     return value;
 }
 

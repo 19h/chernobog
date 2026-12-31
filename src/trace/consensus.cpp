@@ -5,7 +5,8 @@ namespace chernobog::trace
 {
 const char *name_of(Standing standing)
 {
-    constexpr const char *names[] = {"unknown", "observed", "consensus", "variable"};
+    constexpr const char *names[] = {"unknown",  "observed", "consensus",
+                                     "variable", "proven",   "contradicted"};
     return names[size_t(standing)];
 }
 

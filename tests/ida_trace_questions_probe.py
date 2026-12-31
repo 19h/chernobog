@@ -34,6 +34,8 @@ def ask(name, arguments, options):
 
 
 def place(value):
+    if isinstance(value, list):
+        return [place(item) for item in value]
     if isinstance(value, str) and value.startswith("@"):
         return "0x%x" % (ida_nalt.get_imagebase() + int(value[1:], 16))
     return value

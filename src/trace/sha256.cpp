@@ -192,4 +192,30 @@ std::string to_hex(Bytes bytes)
     }
     return text;
 }
+
+std::optional<std::vector<uint8_t>> from_hex(const std::string &text)
+{
+    const auto digit = [](char character)
+    {
+        const char lower = char(character | 0x20);
+        return character >= '0' && character <= '9' ? character - '0'
+               : lower >= 'a' && lower <= 'f'       ? lower - 'a' + 10
+                                                    : -1;
+    };
+    std::vector<uint8_t> bytes;
+    for (size_t at = 0; at < text.size();)
+    {
+        if (text[at] == ' ')
+        {
+            ++at;
+            continue;
+        }
+        const int high = digit(text[at]), low = at + 1 < text.size() ? digit(text[at + 1]) : -1;
+        if (high < 0 || low < 0)
+            return std::nullopt;
+        bytes.push_back(uint8_t(high << 4 | low));
+        at += 2;
+    }
+    return bytes;
+}
 } // namespace chernobog::trace

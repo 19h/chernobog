@@ -1,6 +1,7 @@
 #include "global_const.h"
 #include "../analysis/arch_utils.h"
 #include "../../common/ida_memory.h"
+#include "../../trace/ida/conclusions.hpp"
 #include "../../common/warn_off.h"
 #include <fixup.hpp>
 #include "../../common/warn_on.h"
@@ -265,7 +266,11 @@ int global_const_handler_t::simplify_value_operand(mblock_t *blk, mop_t *operand
 
     operand->make_number(*value, size);
     if (blk)
+    {
+        chernobog::trace::ida::conclusions::add_memory(*blk->mba, address, *value, size,
+                                                       "global constants");
         blk->mark_lists_dirty();
+    }
     return 1;
 }
 
@@ -905,6 +910,9 @@ int global_const_handler_t::replace_with_constant(mblock_t *blk, minsn_t *ins,
 
     if (!ins)
         return 0;
+    if (blk)
+        chernobog::trace::ida::conclusions::add_memory(*blk->mba, gc.gv_addr, gc.value, gc.size,
+                                                       "global constants");
 
     // Transform: mov dst, gv  ->  mov dst, immediate
     // Or:        ldx dst, seg, gv -> mov dst, immediate

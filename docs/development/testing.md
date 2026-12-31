@@ -107,6 +107,10 @@ python3 tests/trace_acceptance.py --rax DIRECTORY --tool build-trace/chernobog-t
 
 `DIRECTORY` has `rax` and `rax-user`. The last two options add the check inside IDA.
 
+`tests/trace_claims_acceptance.py` takes the same options and needs all of them. It
+decompiles a small obfuscated program, checks what chernobog concludes against a recording of
+it, and changes the database to see that no old conclusion is left.
+
 ## Measurements and archives
 
 | Scripts | Do |

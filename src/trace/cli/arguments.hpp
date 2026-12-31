@@ -1,5 +1,6 @@
 #pragma once
 #include "trace/allocation_report.hpp"
+#include "trace/claim_checks.hpp"
 #include "trace/options.hpp"
 #include "trace/text_report.hpp"
 #include <array>
@@ -31,6 +32,7 @@ enum class Command : uint8_t
     exports,
     coverage,
     compare,
+    consistency,
     contexts,
     spaces,
     modules,
@@ -121,6 +123,13 @@ struct Arguments
     std::optional<uint32_t> image;
     // Whether files with the same name are taken for the same image.
     bool by_name = false;
+    // The file with claims, and which of them are wanted. `mapping` tells where their
+    // program is in the recording.
+    std::string claims;
+    ClaimChoice claim_choice;
+    std::vector<Verdict> verdicts;
+    MappingChoice mapping;
+    bool has_all_spaces = false;
     // Directory of the cache, or empty for the default.
     std::string cache;
     bool no_cache = false;

@@ -54,6 +54,9 @@ struct Prototype
     bool is_variadic = false;
 };
 
+// See claims.hpp.
+struct ClaimCollection;
+
 // The database that a session belongs to. Only the thread that asks calls it.
 class DatabaseReader
 {
@@ -71,6 +74,11 @@ class DatabaseReader
     // What the decompiler shows for the function that has an address. Throws
     // UnavailableError with the reason when there is nothing.
     virtual FunctionText read_text(uint64_t address);
+    // What analyses of the database conclude about its code, without recordings: about the
+    // functions that have these addresses, or about all of them. Analyses that need the
+    // decompiler can be run before that for functions that they have not seen yet. Throws
+    // UnavailableError when there is no decompiler for that.
+    virtual ClaimCollection claims(const std::vector<uint64_t> &functions, bool decompiles);
 };
 
 // Compares code with the database, which is read in larger pieces and must not

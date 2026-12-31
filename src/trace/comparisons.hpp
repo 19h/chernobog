@@ -25,6 +25,11 @@ struct SidesOrder
     // Whether images with equal file names are the same.
     bool by_name = false;
 };
+// The recording with this number, or the active one for zero, and then those that "with"
+// names by their numbers, tags or names. Throws a RequestError when one cannot be used now,
+// and std::invalid_argument.
+std::vector<const Attachment *> read_recordings(const Session &session, uint64_t recording,
+                                                Options &options);
 // Reads "against", "with", "by_name", "everything", and options for the parts, which begin
 // with "a_" or "b_". `recording` is the number of the first one, or zero for the active one.
 // Throws a RequestError when a recording cannot be used now, and std::invalid_argument.

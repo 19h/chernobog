@@ -7,6 +7,7 @@
 #include "../analysis/z3_solver.h"
 #include "../../common/bitvector.h"
 #include "../../common/z3_utils.h"
+#include "../../trace/ida/conclusions.hpp"
 #include "../rules/rule_verifier.h"
 #include "../rules/rules_predicate.h"
 #include <functional>
@@ -737,6 +738,8 @@ int mba_simplify_handler_t::try_simplify_instruction(mblock_t *blk, minsn_t *ins
     int changes = 0;
     for (auto *node : order)
         changes += try_simplify_node(blk, node, ins);
+    if (changes > 0)
+        chernobog::trace::ida::conclusions::add_expression(*blk, *ins, "expression rewriting");
     return changes;
 }
 

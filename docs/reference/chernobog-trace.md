@@ -35,6 +35,7 @@ plugin build also makes this program. To build it alone, see
 | `code` | Code that the program made or changed, and what wrote it |
 | `coverage` | Addresses that ran, with counts |
 | `compare` | What differs between two recordings, groups of them, or parts of one |
+| `consistency` | Whether the recording agrees with the claims in the file that `--claims` names |
 | `contexts` | Threads or CPUs of the guest |
 | `spaces` | Address spaces |
 | `modules` | Loaded images |
@@ -50,8 +51,9 @@ The rows of `events` and the counts of `coverage` are explained in
 `allocations` in [state](../guides/recordings/state.md), those of `calls` in
 [calls](../guides/recordings/calls.md), those of `strings` in
 [strings](../guides/recordings/strings.md), those of `code` in
-[code that changes](../guides/recordings/code.md), and those of `compare` in
-[comparing](../guides/recordings/compare.md).
+[code that changes](../guides/recordings/code.md), those of `compare` in
+[comparing](../guides/recordings/compare.md), and those of `consistency` in
+[checking conclusions](../guides/recordings/consistency.md).
 
 ## Filters
 
@@ -106,6 +108,7 @@ is never empty for this reason.
 | 2 | Wrong command line |
 | 3 | A file or the cache cannot be read or written |
 | 4 | The recording does not have what the command or a filter needs |
+| 5 | The recording refutes a claim. Only `consistency` ends with it, after printing its rows |
 | 130 | Interrupted |
 
 ## Cache

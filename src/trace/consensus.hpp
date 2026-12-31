@@ -13,7 +13,12 @@ enum class Standing : uint8_t
     observed,
     // All that tell it agree.
     consensus,
-    variable
+    variable,
+    // Only for claims, see claims.hpp: a proof procedure has established it, without
+    // recordings.
+    proven,
+    // A recording has refuted it.
+    contradicted
 };
 const char *name_of(Standing standing);
 Standing find_standing(const Agreement &agreement);

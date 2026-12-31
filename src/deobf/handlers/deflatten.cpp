@@ -5,6 +5,7 @@
 #include "../analysis/opaque_eval.h"
 #include "../analysis/z3_solver.h"
 #include "../../common/compat.h"
+#include "../../trace/ida/conclusions.hpp"
 #include <algorithm> // for std::find
 #include <limits>
 
@@ -2389,6 +2390,7 @@ int deflatten_handler_t::reconstruct_cfg_z3(mbl_array_t *mba, const std::vector<
     if (changes > 0)
     {
         deobf::log("[deflatten] Redirected %d branches\n", changes);
+        chernobog::trace::ida::conclusions::specialize(mba->entry_ea);
 
         // Mark microcode as modified - need to rebuild CFG info
         mba->mark_chains_dirty();

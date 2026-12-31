@@ -17,6 +17,9 @@ An observation never becomes a proof, no matter how many runs agree. It can do t
 opposite: a run with a complete context that contradicts a claim stops the change. A
 query that ends with *unknown*, or in a time limit, counts as no proof.
 
+An attached recording has no influence at all on these decisions. Where it disagrees with
+one, you can [see it](../guides/recordings/consistency.md), and nothing else happens.
+
 Every proof has a model with limits of its own. For example, most of them assume that
 code does not modify itself, and that no other thread changes the memory in question. The
 section *Proof and assumptions* of each [specification](../specifications/README.md)

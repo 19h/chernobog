@@ -2,6 +2,7 @@
 
 #include "../analysis/z3_solver.h"
 #include "../../common/compat.h"
+#include "../../trace/ida/conclusions.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -2686,6 +2687,7 @@ int run(mbl_array_t *mba, const pattern_match::flatten_info_t &pattern, deobf_ct
         mba->verify(true);
         ctx->branches_simplified += changes;
         transaction.commit();
+        chernobog::trace::ida::conclusions::specialize(mba->entry_ea);
         // Return the exact mutation count to the owning optblock pass. Hex-
         // Rays will rebuild chains and prune the retired acyclic blocks in
         // its normal lifecycle. An unreachable dispatcher SCC left intact can

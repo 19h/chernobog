@@ -106,6 +106,10 @@ add_library(
     call_values.cpp
     call_walk.cpp
     calls.cpp
+    claim_checks.cpp
+    claim_report.cpp
+    claim_request.cpp
+    claims.cpp
     code_report.cpp
     code_request.cpp
     code_source.cpp
@@ -135,6 +139,7 @@ add_library(
     invocations.cpp
     json.cpp
     kinds.cpp
+    ledger.cpp
     mapping.cpp
     memory_search.cpp
     memory_uses.cpp
@@ -151,6 +156,7 @@ add_library(
     overlay_request.cpp
     place_counts.cpp
     program_code.cpp
+    program_report.cpp
     progress.cpp
     query.cpp
     register_part.cpp
@@ -167,6 +173,7 @@ add_library(
     store.cpp
     strands.cpp
     summary.cpp
+    terms.cpp
     text_finder.cpp
     text_report.cpp
     text_request.cpp
@@ -289,6 +296,16 @@ if(BUILD_TESTING)
     add_executable(chernobog_trace_code_tests "${_trace_root}/tests/trace_code_tests.cpp")
     target_link_libraries(chernobog_trace_code_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_code COMMAND chernobog_trace_code_tests)
+    add_executable(chernobog_trace_claim_tests "${_trace_root}/tests/trace_claim_tests.cpp")
+    target_link_libraries(chernobog_trace_claim_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_claim COMMAND chernobog_trace_claim_tests
+                                                "${_trace_root}/tests/fixtures/trace")
+    add_executable(chernobog_trace_claim_report_tests
+                   "${_trace_root}/tests/trace_claim_report_tests.cpp")
+    target_link_libraries(chernobog_trace_claim_report_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_claim_report
+             COMMAND chernobog_trace_claim_report_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-claim-report-test")
     add_executable(chernobog_trace_code_report_tests
                    "${_trace_root}/tests/trace_code_report_tests.cpp")
     target_link_libraries(chernobog_trace_code_report_tests PRIVATE chernobog::trace)

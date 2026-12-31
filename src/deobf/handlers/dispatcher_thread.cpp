@@ -2,6 +2,7 @@
 
 #include "../analysis/opaque_eval.h"
 #include "../../common/bitvector.h"
+#include "../../trace/ida/conclusions.hpp"
 
 #include <map>
 #include <optional>
@@ -530,6 +531,9 @@ int run(mbl_array_t *mba)
         if (current == 0)
             break;
     }
+    // From here on, a dispatcher only stands for the paths that still lead to it.
+    if (changes > 0)
+        chernobog::trace::ida::conclusions::specialize(mba->entry_ea);
     return changes;
 }
 } // namespace dispatcher_thread

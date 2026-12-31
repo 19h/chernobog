@@ -6,6 +6,7 @@
 #include <memory>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,16 @@ struct NativeConditionInspection
     uint64_t function = 0;
     size_t heads_examined = 0, condition_sites = 0, omitted = 0;
     std::vector<std::map<std::string, std::string>> records;
+};
+
+// What a current proof says about every execution of an instruction. Proofs that only hold in
+// the context of one call have none.
+struct NativeConclusion
+{
+    uint64_t site = 0;
+    // Where execution goes on after it, or the byte that it writes.
+    std::optional<uint64_t> target, written;
+    std::string text;
 };
 
 struct NativeAnalysisStats
@@ -83,6 +94,8 @@ class NativeAnalysisEngine
     void on_database_event(int event, va_list arguments);
     const NativeAnalysisStats &stats() const;
     NativeInspection inspect(uint64_t function_start) const;
+    // Of one function, or of the whole database. Read-only, like the inspection.
+    std::vector<NativeConclusion> conclusions(std::optional<uint64_t> function_start) const;
     NativeConditionInspection inspect_conditions(uint64_t function_start) const;
     StreamInspection inspect_stream(uint64_t root) const;
     X86RegionInspection inspect_region(uint64_t root, bool candidate_decode = false) const;

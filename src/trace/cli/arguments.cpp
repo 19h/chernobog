@@ -35,7 +35,9 @@ Commands:
   export [-o OUT]      All events, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   compare              What differs between two recordings, or two parts of one
-  contexts             Guest threads or CPUs
+  consistency          Whether the recording has something that claims about its
+                       program exclude
+  contexts            Guest threads or CPUs
   spaces               Address spaces: programs that processes ran, or the
                        translation tables that the CPUs of a machine used
   modules              Loaded images, with one row for each time and address
@@ -300,6 +302,37 @@ is image+offset, one in other memory just `memory`. With more than 64 different 
 only their range and whether all are the same is known. Consensus is no proof: another
 execution can differ.
 
+Options for consistency:
+  --claims FILE        The claims, as the plugin writes them with the program that they
+                       are about. It must be given.
+  --address A[:B]      Only claims about these addresses of the program
+  --kind KIND          Only this kind of claims: flow, where execution goes on after an
+                       instruction; value, which values something has there; equal, how
+                       a result is calculated; memory, what is read somewhere; text;
+                       unreached, for code that never runs; or no-return, for a call.
+                       It can be repeated.
+  --result RESULT      Only claims with this result. It can be repeated.
+                       corroborated   some observations agree, and none disagrees
+                       disagreed      an observation is not what the claim says
+                       incomplete     the recording does not decide it
+                       incomparable   the recording is about something else, such as
+                                      other code at the address, or it lacks this kind
+                                      of data
+  --lane, --context, --window, --events
+                       Compare only this part of the recording
+  --base A, --module N Where the first byte of the program was, or which image it is,
+                       when the recording does not show that. The program is then taken
+                       for the right one.
+  --space N, --all-spaces
+                       Compare only this address space, or all that ran the program
+  --count              Only how many claims have each result
+  --from, --limit      A part of the list; 100 claims by default
+A row tells how many observations agree and disagree, and how many the recording does not
+have (`unknown`), did nothing of this kind (`absent`) or were `other_code`. `event` is the
+first one that disagrees, or otherwise the first one that agrees, and `observed` is what it
+had. A claim is never proven by observations, however many agree; `standing` tells whether
+it was proven without them.
+
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
                        variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
@@ -331,6 +364,7 @@ Exit status:
   2    The command line is wrong
   3    A file or the cache cannot be read or written
   4    The recording does not have what the command or a filter needs
+  5    The recording refutes a claim (consistency)
   130  Interrupted
 )";
 
@@ -368,10 +402,11 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 }
 
 // By `Command`.
-constexpr const char *command_names[] = {
-    "inspect",  "stats",   "verify",      "events",  "registers", "memory",   "values",
-    "calls",    "strings", "allocations", "code",    "export",    "coverage", "compare",
-    "contexts", "spaces",  "modules",     "windows", "import",    "index",    "cache"};
+constexpr const char *command_names[] = {"inspect",  "stats",  "verify",   "events",  "registers",
+                                         "memory",   "values", "calls",    "strings", "allocations",
+                                         "code",     "export", "coverage", "compare", "consistency",
+                                         "contexts", "spaces", "modules",  "windows", "import",
+                                         "index",    "cache"};
 // The tables of `compare`, apart from the summary.
 constexpr const char *comparisons[] = {"images", "code",   "branches", "calls",     "functions",
                                        "values", "memory", "strings",  "consensus", "path"};
@@ -470,6 +505,8 @@ constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
                                only(Command::strings) | only(Command::code);
 // They have a filter for code and for parts of the recording.
 constexpr unsigned placing = selecting | only(Command::calls) | only(Command::allocations);
+// They can be about a part of the recording.
+constexpr unsigned scoping = placing | only(Command::consistency);
 constexpr unsigned everywhere = ~0u;
 constexpr unsigned caching = everywhere & ~only(Command::import);
 constexpr unsigned reading = caching & ~only(Command::index) & ~only(Command::cache);
@@ -512,7 +549,31 @@ const Option options[] = {
     {"--image", only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.image = parse_index(value, option); }},
-    {"--address", placing | only(Command::memory) | only(Command::compare),
+    {"--claims", only(Command::consistency),
+     [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.claims = value; }},
+    {"--kind", only(Command::consistency),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     {
+         const std::optional<Claim::Kind> kind = find_claim_kind(value);
+         if (!kind)
+             throw UsageError(option + ": \"" + value + "\" is no kind of claims");
+         arguments.claim_choice.kinds.push_back(*kind);
+     }},
+    {"--result", only(Command::consistency),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     {
+         const std::optional<Verdict> verdict = find_verdict(value);
+         if (!verdict)
+             throw UsageError(option + ": \"" + value +
+                              "\" is not corroborated, disagreed, incomplete or incomparable");
+         arguments.verdicts.push_back(*verdict);
+     }},
+    {"--base", only(Command::consistency),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.mapping.base = parse_number(value, option); }},
+    {"--all-spaces", only(Command::consistency), nullptr, &Arguments::has_all_spaces},
+    {"--address", scoping | only(Command::memory) | only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
          arguments.filter.addresses.push_back(parse_address(value, option));
@@ -592,10 +653,10 @@ const Option options[] = {
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.within = parse_number(value, option); }},
     {"--lifetime", only(Command::strings), nullptr, &Arguments::has_lifetime},
-    {"--module", placing,
+    {"--module", scoping,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.images.push_back(parse_index(value, option)); }},
-    {"--space", placing,
+    {"--space", scoping,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.spaces.push_back(parse_index(value, option)); }},
     {"--process", placing,
@@ -603,16 +664,16 @@ const Option options[] = {
      { arguments.names.processes.push_back(parse_number(value, option)); }},
     {"--type", selecting, [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.names.types.push_back(value); }},
-    {"--lane", placing,
+    {"--lane", scoping,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.lane = parse_index(value, option); }},
-    {"--context", placing,
+    {"--context", scoping,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.context = parse_number(value, option); }},
-    {"--window", placing,
+    {"--window", scoping,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.window = parse_number(value, option); }},
-    {"--events", placing,
+    {"--events", scoping,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
          const std::optional<std::pair<uint64_t, uint64_t>> range = parse_events(value);
@@ -620,7 +681,7 @@ const Option options[] = {
              throw UsageError(option + ": \"" + value + "\" is not a range of events");
          std::tie(arguments.filter.begin, arguments.filter.end) = *range;
      }},
-    {"--from", placing | only(Command::memory) | only(Command::compare),
+    {"--from", scoping | only(Command::memory) | only(Command::compare),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.from = parse_number(value, option); }},
     {"--of", only(Command::values),
@@ -633,12 +694,14 @@ const Option options[] = {
     {"--limit",
      only(Command::events) | only(Command::coverage) | only(Command::values) |
          only(Command::calls) | only(Command::strings) | only(Command::allocations) |
-         only(Command::code) | only(Command::memory) | only(Command::compare),
+         only(Command::code) | only(Command::memory) | only(Command::compare) |
+         only(Command::consistency),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
     {"--count",
      only(Command::events) | only(Command::calls) | only(Command::strings) |
-         only(Command::allocations) | only(Command::code) | only(Command::compare),
+         only(Command::allocations) | only(Command::code) | only(Command::compare) |
+         only(Command::consistency),
      nullptr, &Arguments::count},
     {"--return-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
@@ -790,6 +853,17 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         check_allocations(arguments, used);
     if (command == Command::compare)
         check_comparison(arguments);
+    if (command == Command::consistency)
+    {
+        if (arguments.claims.empty())
+            throw UsageError("consistency needs --claims with the file that has them");
+        if (arguments.count && (arguments.from || arguments.limit || !arguments.verdicts.empty()))
+            throw UsageError("--from, --limit and --result do not fit --count");
+        if (arguments.mapping.base && !arguments.filter.images.empty())
+            throw UsageError("--base does not fit --module");
+        if (arguments.has_all_spaces && !arguments.filter.spaces.empty())
+            throw UsageError("--all-spaces does not fit --space");
+    }
     if (arguments.is_changed && arguments.has_unchanged)
         throw UsageError("--changed does not fit --unchanged");
     // Lists whose rows are counted with an option.
@@ -815,6 +889,7 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
                           command == Command::spaces || command == Command::modules ||
                           command == Command::windows || command == Command::values ||
                           command == Command::calls || is_state ||
+                          (command == Command::consistency && !arguments.count) ||
                           (!arguments.show.empty() && !arguments.count);
     if (!has_rows && is_lines)
         throw UsageError("this command prints text or json");

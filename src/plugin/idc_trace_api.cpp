@@ -160,6 +160,11 @@ error_t idaapi idc_trace_compare(idc_value_t *arguments, idc_value_t *result)
     return ask_about("compare", arguments, true, result);
 }
 
+error_t idaapi idc_trace_consistency(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("consistency", arguments, true, result);
+}
+
 error_t idaapi idc_trace_variables(idc_value_t *arguments, idc_value_t *result)
 {
     return ask_about("variables", arguments, true, result);
@@ -250,6 +255,9 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_compare", idc_trace_compare, args_recording_options,
      "chernobog_trace_compare(recording, options)",
      "What differs between recordings, or between groups or parts of them", true},
+    {"chernobog_trace_consistency", idc_trace_consistency, args_recording_options,
+     "chernobog_trace_consistency(recording, options)",
+     "Whether recordings agree with what analyses conclude about the program", true},
     {"chernobog_trace_variables", idc_trace_variables, args_recording_options,
      "chernobog_trace_variables(recording, options)",
      "The variables of a decompiled function, and where their values can be observed", true},

@@ -13,34 +13,10 @@ namespace chernobog::trace::ida
 {
 namespace
 {
-// Where an instruction can go, except to the one behind it.
-struct Targets
-{
-    size_t count = 0;
-    ea_t first = BADADDR;
-};
-
-Targets find_targets(const insn_t &instruction)
-{
-    Targets targets;
-    xrefblk_t reference;
-    for (bool is_found = reference.first_from(instruction.ea, XREF_FAR); is_found;
-         is_found = reference.next_from())
-        if (reference.iscode)
-        {
-            if (!targets.count++)
-                targets.first = reference.to;
-        }
-    return targets;
-}
+// The processor module for ARM stores the condition of an instruction in its member `segpref`.
+constexpr int always = 14;
 
 ea_t next_of(const insn_t &instruction) { return instruction.ea + instruction.size; }
-
-bool goes_on(const insn_t &instruction)
-{
-    const flags64_t flags = get_flags(next_of(instruction));
-    return is_code(flags) && is_flow(flags);
-}
 
 // The number of a register that is an operand, or -1.
 int find_operand_register(const op_t &operand)
@@ -94,15 +70,50 @@ std::optional<insn_t> decode(ea_t address)
     return instruction;
 }
 
+std::vector<ea_t> find_targets(const insn_t &instruction)
+{
+    std::vector<ea_t> targets;
+    xrefblk_t reference;
+    for (bool is_found = reference.first_from(instruction.ea, XREF_FAR); is_found;
+         is_found = reference.next_from())
+        if (reference.iscode)
+            targets.push_back(reference.to);
+    return targets;
+}
+
+bool goes_on(const insn_t &instruction)
+{
+    const flags64_t flags = get_flags(next_of(instruction));
+    return is_code(flags) && is_flow(flags);
+}
+
+std::optional<ea_t> read_conditional_target(const insn_t &instruction)
+{
+    const uint16 type = instruction.itype;
+    const bool is_conditional =
+        PH.id == PLFM_386 ? insn_jcc(instruction)
+        : PH.id == PLFM_ARM
+            ? (type == ARM_b && (instruction.segpref & 15) < always) || type == ARM_cbz ||
+                  type == ARM_cbnz || type == ARM_tbz || type == ARM_tbnz
+            : PH.id == PLFM_RISCV && ((type >= RISCV_beq && type <= RISCV_bgeu) ||
+                                      (type >= RISCV_beqz && type <= RISCV_bgtz));
+    if (!is_conditional)
+        return std::nullopt;
+    for (const op_t &operand : instruction.ops)
+        if (operand.type == o_near)
+            return map_code_ea(instruction, operand);
+    return std::nullopt;
+}
+
 std::optional<ConditionalJump> read_conditional_jump(const insn_t &instruction)
 {
     if (is_call_insn(instruction) || !goes_on(instruction))
         return std::nullopt;
-    const Targets targets = find_targets(instruction);
+    const std::vector<ea_t> targets = find_targets(instruction);
     const ea_t next = next_of(instruction);
-    if (targets.count != 1 || targets.first == next)
+    if (targets.size() != 1 || targets.front() == next)
         return std::nullopt;
-    return ConditionalJump{instruction.ea, targets.first, next};
+    return ConditionalJump{instruction.ea, targets.front(), next};
 }
 
 std::optional<ea_t> find_successor(const insn_t &instruction)
@@ -111,11 +122,11 @@ std::optional<ea_t> find_successor(const insn_t &instruction)
     ea_t successor = next_of(instruction);
     if (!is_call_insn(instruction))
     {
-        const Targets targets = find_targets(instruction);
-        if (targets.count > (has_next ? 0u : 1u) || (!has_next && !targets.count))
+        const std::vector<ea_t> targets = find_targets(instruction);
+        if (targets.size() != (has_next ? 0 : 1))
             return std::nullopt;
         if (!has_next)
-            successor = targets.first;
+            successor = targets.front();
     }
     else if (!has_next)
         return std::nullopt;
@@ -127,8 +138,6 @@ std::optional<ea_t> find_successor(const insn_t &instruction)
 
 bool is_predicated(const insn_t &instruction)
 {
-    // The processor module stores the condition there.
-    constexpr int always = 14;
     return PH.id == PLFM_ARM && !inf_is_64bit() && (instruction.segpref & 15) != always;
 }
 

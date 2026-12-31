@@ -2,6 +2,7 @@
 #include "allocation_request.hpp"
 #include "bookmark_request.hpp"
 #include "call_request.hpp"
+#include "claim_request.hpp"
 #include "code_request.hpp"
 #include "comparison_request.hpp"
 #include "comparisons.hpp"
@@ -525,6 +526,7 @@ const std::map<std::string, Handler> handlers = {
     {"allocations", ask_allocations},
     {"code", ask_code},
     {"compare", ask_compare},
+    {"consistency", ask_consistency},
 };
 
 } // namespace

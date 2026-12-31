@@ -1674,6 +1674,50 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
         return result;
     }
 
+    std::vector<NativeConclusion> conclusions(std::optional<uint64_t> function_start) const
+    {
+        std::vector<NativeConclusion> result;
+        func_t *function = function_start ? get_func(ea_t(*function_start)) : nullptr;
+        if (get_dbctx_id() != owner_database || closing_database || replaying_undo ||
+            pending_ownership_recovery || native_mutation_depth != 0 || !config.enabled ||
+            (function_start && (function == nullptr || function->start_ea != *function_start)))
+            return result;
+        for (const auto &[source, proof] : native_proofs)
+        {
+            NativeConclusion conclusion;
+            conclusion.site = proof.site;
+            conclusion.text = proof.conclusion;
+            insn_t instruction;
+            switch (proof.kind)
+            {
+            case NativeProof::Kind::StackStub:
+            case NativeProof::Kind::StackTransfer:
+                conclusion.target = proof.intended_edge
+                                        ? std::optional<uint64_t>(proof.intended_edge->target)
+                                        : proof.value;
+                break;
+            case NativeProof::Kind::Condition:
+                if (proof.intended_edge)
+                    conclusion.target = proof.intended_edge->target;
+                else if (decode_insn(&instruction, proof.site) > 0)
+                {
+                    // A conditional move only tells whether it moves something.
+                    const auto condition = x86_condition(instruction.itype);
+                    if (condition && condition->use == X86ConditionUse::set_byte)
+                        conclusion.written = proof.value;
+                }
+                break;
+            default:
+                break;
+            }
+            if ((conclusion.target || conclusion.written) &&
+                (function == nullptr || func_contains(function, proof.site)) &&
+                proof.publication != 0 && proof_is_fresh(proof) && current_proof_conclusion(proof))
+                result.push_back(std::move(conclusion));
+        }
+        return result;
+    }
+
     NativeConditionInspection inspect_conditions(uint64_t function_start) const
     {
         NativeConditionInspection result;
@@ -4006,6 +4050,12 @@ const NativeAnalysisStats &NativeAnalysisEngine::stats() const
 NativeInspection NativeAnalysisEngine::inspect(uint64_t function_start) const
 {
     return impl_ != nullptr ? impl_->inspect(function_start) : NativeInspection{};
+}
+
+std::vector<NativeConclusion>
+NativeAnalysisEngine::conclusions(std::optional<uint64_t> function_start) const
+{
+    return impl_ != nullptr ? impl_->conclusions(function_start) : std::vector<NativeConclusion>{};
 }
 
 NativeConditionInspection NativeAnalysisEngine::inspect_conditions(uint64_t function_start) const

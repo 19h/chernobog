@@ -1,6 +1,8 @@
 #pragma once
 #include "bytes.hpp"
 #include <array>
+#include <optional>
+#include <vector>
 
 namespace chernobog::trace
 {
@@ -22,4 +24,6 @@ class Sha256
 };
 
 std::string to_hex(Bytes bytes);
+// Reads what `to_hex` makes, also with spaces between bytes. Nothing for other text.
+std::optional<std::vector<uint8_t>> from_hex(const std::string &text);
 } // namespace chernobog::trace

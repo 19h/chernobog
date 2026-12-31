@@ -1,4 +1,5 @@
 #include "program_code.hpp"
+#include "claims.hpp"
 #include <algorithm>
 
 namespace chernobog::trace
@@ -21,6 +22,8 @@ FunctionText DatabaseReader::read_text(uint64_t)
 {
     throw UnavailableError("there is no decompiler");
 }
+
+ClaimCollection DatabaseReader::claims(const std::vector<uint64_t> &, bool) { return {}; }
 
 CodeMatch CodeComparer::compare(uint64_t address, const rxt::Form &form)
 {

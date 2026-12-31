@@ -275,13 +275,16 @@ class Lab:
         return path
 
     def ask(self, command, path, *options, status=0):
-        """The answer of chernobog-trace, or its message for another status than 0."""
+        """The answer of chernobog-trace, or its message when there is none.
+
+        With the status 5, the answer is that a claim is wrong.
+        """
         parts = [self.arguments.tool, command, path, "--format", "json", "--no-cache", *options]
         result = subprocess.run([str(part) for part in parts], capture_output=True, timeout=60)
         name = " ".join([command, *map(str, options)])
         message = result.stderr.decode()
         equal(result.returncode, status, "the status of %s\n%s" % (name, message))
-        if status:
+        if status not in (0, 5):
             require(not result.stdout, "an answer without what it needs: " + name)
             return message
         return json.loads(result.stdout)
@@ -664,13 +667,15 @@ def check_letters(lab, run):
         equal(lab.ask("strings", run.path, "--within", str(inside))["rows"], [], "no texts")
 
 
-def run_ida(lab, program, probe, setting, name):
-    """Runs a probe in IDA with a program."""
+def run_ida(lab, program, probe, setting, name, variables=None):
+    """Runs a probe in IDA with a program. `variables` are more of the environment."""
     tests = Path(__file__).resolve().parent
     output = lab.place / ("ida-" + name)
     command = [sys.executable, "-B", tests / "run_ida_smoke.py"]
     command += ["--ida", lab.arguments.idat, "--plugin", lab.arguments.plugin]
     command += ["--output-dir", output, "--set", "CHERNOBOG_TRACE_PROBE=%s" % setting]
+    for variable in (variables or {}).items():
+        command += ["--set", "%s=%s" % variable]
     command += [program.path, tests / probe]
     result = subprocess.run([str(part) for part in command], capture_output=True, timeout=300)
     log = output / "ida.log"

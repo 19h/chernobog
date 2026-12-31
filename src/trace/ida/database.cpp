@@ -1,8 +1,10 @@
 #include "database.hpp"
+#include "conclusions.hpp"
 #include "decompiler.hpp"
 #include "function_reader.hpp"
 #include "prototype_reader.hpp"
 #include "../identity.hpp"
+#include "../value_text.hpp"
 #include "../../common/warn_off.h"
 #include <pro.h>
 #include <bytes.hpp>
@@ -16,6 +18,7 @@
 #include <segment.hpp>
 #include "../../common/warn_on.h"
 #include <algorithm>
+#include <set>
 
 namespace chernobog::trace::ida
 {
@@ -186,6 +189,28 @@ FunctionText CurrentDatabase::read_text(uint64_t address)
         throw UnavailableError(std::string("the decompiler failed: ") + failure.desc().c_str());
     text->get_pseudocode();
     return read_function(*text);
+}
+
+ClaimCollection CurrentDatabase::claims(const std::vector<uint64_t> &functions, bool decompiles)
+{
+    // Any address of a function stands for it.
+    std::set<uint64_t> starts;
+    for (const uint64_t address : functions)
+    {
+        func_t *function = get_func(ea_t(address));
+        if (function == nullptr)
+            throw UnavailableError("there is no function at " + hexadecimal(address));
+        if (!starts.insert(uint64_t(function->start_ea)).second || !decompiles ||
+            conclusions::has(function->start_ea))
+            continue;
+        if (!init_hexrays_plugin())
+            throw UnavailableError("there is no decompiler for this program");
+        // A text that the decompiler still has would not tell anything.
+        hexrays_failure_t failure;
+        if (::decompile(function, &failure, DECOMP_NO_WAIT | DECOMP_NO_CACHE) == nullptr)
+            throw UnavailableError(std::string("the decompiler failed: ") + failure.desc().c_str());
+    }
+    return conclusions::find({starts.begin(), starts.end()});
 }
 
 std::string CurrentDatabase::path()

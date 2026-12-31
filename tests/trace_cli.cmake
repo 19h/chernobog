@@ -1266,6 +1266,90 @@ expect(
     "${WORK}/user.txt"
     --show
     branches)
+# Claims about the program.
+set(claims --claims "${FIXTURES}/pair-claims.json")
+set(consistency consistency "${FIXTURES}/pair-a.rxt" ${claims})
+expect(5 "schema: 1\ncorroborated: 11\ndisagreed: 7\nincomplete: 3\nincomparable: 3\ncount: 24\n"
+       ${consistency} --count)
+expect(
+    5
+    "{\"schema\":1,\"corroborated\":1,\"disagreed\":2,\"incomplete\":0,\"incomparable\":1,\"count\":4}\n"
+    ${consistency}
+    --count
+    --kind
+    flow
+    --kind
+    text
+    --address
+    0x2012e0
+    --address
+    0x2023b0:0x2023b1
+    --address
+    0x300000
+    --format
+    json)
+expect(5
+       "~\n1 +flow +0x201283 .* corroborated +3 +0 +69 .*\n.* x=0xcf y=0x72 .*text first text 1.x0a"
+       ${consistency})
+expect(
+    5
+    "~\nchernobog-trace: there is more. continue with --from 3\n$"
+    ${consistency}
+    --result
+    disagreed
+    --from
+    1
+    --limit
+    2)
+# Nothing is refuted when the claims are about something that did not happen.
+expect(
+    0
+    "~\"incomplete\":1,.*\"reason\":\"it did not run, which does not show that it never does\""
+    ${consistency}
+    --address
+    0x201264
+    --format
+    json)
+expect(
+    0
+    "~incomplete: 1\n"
+    ${consistency}
+    --address
+    0x2012e0
+    --window
+    5
+    --count)
+expect(
+    0
+    "~corroborated: 1\n"
+    ${consistency}
+    --kind
+    flow
+    --address
+    0x2012e0
+    --events
+    :270
+    --count)
+expect(4 "~the program was; choose an address .--module or --base." consistency
+       "${FIXTURES}/x86_64.rxt" ${claims})
+expect(5 "~corroborated: 11\n" ${consistency} --base 0x200000 --count)
+expect(2 "~consistency needs --claims" consistency "${FIXTURES}/pair-a.rxt")
+expect(2 "~pair.c: JSON, character 1" consistency "${FIXTURES}/pair-a.rxt" --claims
+       "${FIXTURES}/pair.c")
+expect(3 "~missing.json" consistency "${FIXTURES}/pair-a.rxt" --claims "${WORK}/missing.json")
+expect(2 "~\"branch\" is no kind of claims" ${consistency} --kind branch)
+expect(2 "~\"wrong\" is not corroborated, " ${consistency} --result wrong)
+expect(2 "~do not fit --count" ${consistency} --count --limit 3)
+expect(
+    2
+    "~--base does not fit --module"
+    ${consistency}
+    --base
+    0
+    --module
+    0)
+expect(2 "~there is no such lane" ${consistency} --lane 7)
+expect(2 "~--claims does not fit events" events "${FIXTURES}/pair-a.rxt" ${claims})
 expect(1 "~other.txt: " compare "${FIXTURES}/pair-a.rxt" "${WORK}/other.txt")
 expect(2 "~a file is missing" compare "${FIXTURES}/pair-a.rxt")
 expect(2 "~pair-b.rxt: there is no invocation 99" ${pair} --b-call 99)

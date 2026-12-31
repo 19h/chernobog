@@ -6,6 +6,7 @@
 #include "../../common/arm64e.h"
 #include "../../common/bitvector.h"
 #include "../../common/ida_memory.h"
+#include "../../trace/ida/conclusions.hpp"
 #include "../../common/warn_off.h"
 #include <intel.hpp>
 #include "../../common/warn_on.h"
@@ -14,6 +15,8 @@
 #include <gdl.hpp>
 #include <frame.hpp>
 #include <fixup.hpp>
+
+namespace conclusions = chernobog::trace::ida::conclusions;
 
 namespace
 {
@@ -1144,6 +1147,7 @@ int resolve_ijmp(mbl_array_t *mba, mblock_t *src, deobf_ctx_t *ctx,
         discover_snapshot_projection(mba, src, address);
         return 0;
     }
+    conclusions::add_targets(*mba, ijmp->ea, finite->targets, "indirect branches");
     qstring comment;
     if (finite->targets.size() == 2)
         comment.sprnt("DEOBF: conditional indirect targets: false=%a, true=%a",
@@ -1276,6 +1280,8 @@ int indirect_branch_handler_t::run(mbl_array_t *mba, deobf_ctx_t *ctx)
                     chernobog::evaluate_finite_targets(blk->tail->l, blk->tail, blk);
                 if (finite && !finite->condition.empty())
                 {
+                    conclusions::add_targets(*mba, blk->tail->ea, finite->targets,
+                                             "indirect branches");
                     qstring comment;
                     comment.sprnt("DEOBF: discovered indirect destinations at %a", blk->tail->ea);
                     if (record_projection(mba, blk->tail->ea, *finite, comment))
@@ -1316,6 +1322,7 @@ int indirect_branch_handler_t::run(mbl_array_t *mba, deobf_ctx_t *ctx)
                                                                    arch::is_x86_64());
             if (finite && (finite->targets.size() == 1 || !finite->condition.empty()))
             {
+                conclusions::add_targets(*mba, blk->tail->ea, finite->targets, "indirect branches");
                 qstring comment;
                 if (finite->targets.size() == 1)
                     comment.sprnt("DEOBF: exact continuation target -> %a",

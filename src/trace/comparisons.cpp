@@ -64,12 +64,19 @@ Filter find_part(const Store &store, uint64_t number, Progress *progress)
 }
 } // namespace
 
+std::vector<const Attachment *> read_recordings(const Session &session, uint64_t recording,
+                                                Options &options)
+{
+    std::vector<const Attachment *> attachments = {&find_loaded(session, recording)};
+    for (const Value &wanted : options.items("with"))
+        add_recordings(session, wanted, attachments);
+    return attachments;
+}
+
 SidesOrder read_sides(const Session &session, uint64_t recording, Options &options)
 {
     std::array<std::vector<const Attachment *>, 2> attachments;
-    attachments[0].push_back(&find_loaded(session, recording));
-    for (const Value &wanted : options.items("with"))
-        add_recordings(session, wanted, attachments[0]);
+    attachments[0] = read_recordings(session, recording, options);
     for (const Value &wanted : options.items("against"))
         add_recordings(session, wanted, attachments[1]);
     if (attachments[1].empty())

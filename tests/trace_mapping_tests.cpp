@@ -453,6 +453,7 @@ void test_code()
           "code with an address");
     check(compare_code(recorded, moved, {false, true, true, true}) == CodeMatch::different,
           "a change next to an address");
+    check(compare_code(recorded, {0x90}) == CodeMatch::different, "the begin of other code");
     check(compare_code(recorded, {0xa1, 0x00}) == CodeMatch::unknown &&
               compare_code({}, moved) == CodeMatch::unknown,
           "missing code");
@@ -466,15 +467,16 @@ void test_report(const std::string &folder)
     choice.spaces = {2};
     const Mapping mapping(recording.store, first_program(), choice);
     const std::string digest(64, '1');
-    check(describe_mapping(recording.store, mapping).json() ==
-              "{\"state\":\"verified\",\"match\":\"digest\",\"problem\":null,\"address\":null,"
-              "\"modules\":[0,4],\"spaces\":[{\"space\":0,\"process\":100,\"root\":null,"
-              "\"modules\":[0],\"instructions\":16,\"selected\":false},{\"space\":2,"
-              "\"process\":102,\"root\":null,\"modules\":[4],\"instructions\":2,"
-              "\"selected\":true}],\"database\":{\"name\":\"first\",\"format\":\"elf\","
-              "\"base\":\"0x0\",\"size\":\"0x4000\",\"identity\":null,\"digest\":\"" +
-                  digest + "\"}}",
-          "the description of a mapping");
+    check(
+        describe_mapping(recording.store, mapping).json() ==
+            "{\"state\":\"verified\",\"match\":\"digest\",\"problem\":null,\"address\":null,"
+            "\"modules\":[0,4],\"spaces\":[{\"space\":0,\"process\":100,\"root\":null,"
+            "\"modules\":[0],\"instructions\":16,\"selected\":false},{\"space\":2,"
+            "\"process\":102,\"root\":null,\"modules\":[4],\"instructions\":2,"
+            "\"selected\":true}],\"database\":{\"name\":\"first\",\"format\":\"elf\","
+            "\"architectures\":[\"x86-64\"],\"base\":\"0x0\",\"size\":\"0x4000\",\"identity\":null,\"digest\":\"" +
+                digest + "\"}}",
+        "the description of a mapping");
 }
 } // namespace
 
