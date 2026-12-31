@@ -114,6 +114,7 @@ pseudocode. [Limits](docs/reference/limits.md) lists the budgets, and
 - **Reference** — [Actions](docs/reference/actions.md) ·
   [Options](docs/reference/options/README.md) ·
   [IDC functions](docs/reference/idc/README.md) ·
+  [Python interface](docs/reference/python.md) ·
   [`chernobog-trace`](docs/reference/chernobog-trace.md) ·
   [Scripts](docs/reference/scripts.md) ·
   [Limits](docs/reference/limits.md)

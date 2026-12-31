@@ -28,10 +28,14 @@ removes it.
 From a script:
 
 ```python
-number = trace("import", "/path/to/run.rxt")["recording"]
-trace("status", number, wait=60000)["mapping"]          # 'verified'
-trace("select", number, events="5000:9000")             # use only this part
+from chernobog_trace import TraceSession
+
+recording = TraceSession.current().attach("/path/to/run.rxt")
+recording.mapping                              # 'verified'
+recording.select(events=range(5000, 9000))     # use only this part
 ```
+
+The [Python interface](../../reference/python.md) has all functions of a recording.
 
 ## The place of the program
 

@@ -9,7 +9,7 @@ own, see the [scripting guide](../guides/scripting.md).
 |---|---|---|
 | `idc/chernobog_report.idc` | IDA, `idat` | Find obfuscated functions in a database, and deobfuscate some of them |
 | `python/chernobog_evidence.py` | IDA with a graphical interface | The [evidence workspace](../guides/evidence-workspace.md) |
-| `python/chernobog_trace_view.py`, `python/chernobog_trace/` | IDA with a graphical interface | The [windows for recordings](../guides/recordings/README.md) |
+| `python/chernobog_trace_view.py`, `python/chernobog_trace/` | IDA with a graphical interface | The [windows for recordings](../guides/recordings/README.md). The package also has the [Python interface](python.md), which needs no graphical interface |
 | `python/chernobog_temporal_strings.py` | IDA with a graphical interface | Strings that native runs read |
 | `python/chernobog_stream_repair.py` | Python outside of IDA | Repair overlapping code in a copy of a database |
 | `tools/decode_strings.py` | Python outside of IDA | Decode strings in a C file from the decompiler |

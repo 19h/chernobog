@@ -30,8 +30,9 @@ static main()
 
 ## IDAPython
 
-There is no Python module. IDAPython calls the functions through the IDC interpreter. This
-helper turns the result into a Python value, and an object into a dictionary:
+For [recordings](#recordings) there is a Python package. All other functions are called
+through the IDC interpreter. This helper turns the result into a Python value, and an object
+into a dictionary:
 
 ```python
 import json
@@ -71,7 +72,7 @@ def chernobog(name, *arguments):
 `idc.eval_idc()` is not enough. It raises `NotImplementedError` when the result is an
 object, and it returns the text `IDC_FAILURE: ...` where the helper raises an exception.
 
-The examples below use the helper.
+The next three examples use the helper.
 
 ### Find and deobfuscate
 
@@ -137,26 +138,29 @@ An option applies to all later calls in the process. A few are read only once, f
 
 ### Recordings
 
-The functions for recordings take their options as JSON and answer in JSON:
-
 ```python
-def trace(name, *arguments, **options):
-    if options:
-        arguments += (json.dumps(options),)
-    answer = json.loads(chernobog("trace_" + name, *arguments))
-    if "error" in answer:
-        raise RuntimeError(answer["error"]["message"])
-    return answer
+from chernobog_trace import TraceSession
 
-
-def executed(path):
-    recording = trace("import", path)["recording"]
-    trace("status", recording, wait=60000)
-    return trace("coverage", recording, limit=1000000)["rows"]
+recording = TraceSession.current().attach("run.rxt")
+for function in recording.coverage().functions():
+    print(hex(function.address), function.covered, "of", function.size, "bytes ran")
 ```
 
-`coverage` fails when chernobog does not know where the program is in the recording. See
-[recording functions](../reference/idc/recordings.md#conventions).
+The [reference](../reference/python.md) has all objects of the package, and how to show
+progress and cancel. A question fails when chernobog does not know where the program is in the
+recording; see [recording functions](../reference/idc/recordings.md#conventions).
+
+The [guides about recordings](recordings/README.md) ask short questions with `trace`. This is
+a function of the same package. It calls the IDC function `chernobog_trace_NAME` with options
+as keywords, and gives its answer as a dictionary:
+
+```python
+from chernobog_trace import ask as trace
+
+trace("events", 0, address=here(), limit=10)["rows"]
+```
+
+`0` is the active recording.
 
 ## Without a window
 

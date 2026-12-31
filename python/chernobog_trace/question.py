@@ -1,4 +1,4 @@
-"""Questions to the Chernobog plugin."""
+"""Questions to the plugin, as Python functions."""
 
 import json
 
@@ -14,6 +14,56 @@ class TraceError(RuntimeError):
         self.code = code
 
 
+class InvalidQuestion(TraceError, ValueError):
+    """An option is wrong or missing."""
+
+
+class NoRecording(TraceError, LookupError):
+    """There is no such recording in this database."""
+
+
+class NotLoaded(TraceError):
+    """The recording is still being loaded."""
+
+
+class TraceCancelled(TraceError):
+    """The question was cancelled, by the user or by a progress callback."""
+
+
+class Unavailable(TraceError):
+    """The recording has nothing about this, such as values of registers."""
+
+
+class NotMapped(TraceError):
+    """The recording has no program that belongs to this database for certain."""
+
+
+class DamagedRecording(TraceError):
+    """The file is not a recording, or a part of it is damaged."""
+
+
+class PluginMissing(TraceError):
+    """The Chernobog plugin is not loaded in this database."""
+
+
+KINDS = {
+    "invalid": InvalidQuestion,
+    "no-recording": NoRecording,
+    "loading": NotLoaded,
+    "cancelled": TraceCancelled,
+    "unavailable": Unavailable,
+    "unmapped": NotMapped,
+    "ambiguous": NotMapped,
+    "stale": NotMapped,
+    "damaged": DamagedRecording,
+    "missing": PluginMissing,
+}
+
+
+def make_error(code, message):
+    return KINDS.get(code, TraceError)(code, message)
+
+
 def ask(name, /, *arguments, **options):
     """The answer of chernobog_trace_NAME, with its options as keywords."""
     # IDC does not know all escapes of JSON, but takes other characters as they are.
@@ -24,8 +74,8 @@ def ask(name, /, *arguments, **options):
     expression = "chernobog_trace_%s(%s)" % (name, ", ".join(texts))
     error = ida_expr.eval_idc_expr(value, ida_idaapi.BADADDR, expression)
     if error or value.vtype != ida_expr.VT_STR:
-        raise TraceError("missing", "the Chernobog plugin is not loaded in this database")
+        raise make_error("missing", "the Chernobog plugin is not loaded in this database")
     answer = json.loads(value.c_str())
     if "error" in answer:
-        raise TraceError(answer["error"]["code"], answer["error"]["message"])
+        raise make_error(answer["error"]["code"], answer["error"]["message"])
     return answer

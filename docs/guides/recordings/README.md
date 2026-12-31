@@ -44,7 +44,8 @@ such part is a *window*.
 | In | Use |
 |---|---|
 | IDA | *Chernobog > Execution Traces* to [attach](attaching.md) the recording, then the windows below |
-| A script | [Recording functions](../../reference/idc/recordings.md) with the [`trace` helper](../scripting.md#recordings) |
+| A Python script in IDA | The [Python interface](../../reference/python.md) |
+| Any other script in IDA | The [IDC functions](../../reference/idc/recordings.md) |
 | A shell, without IDA | [`chernobog-trace`](../../reference/chernobog-trace.md) |
 
 ## By question

@@ -11,7 +11,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 # The package imports them, but nothing here asks the plugin.
-for name in ("ida_expr", "ida_idaapi"):
+for name in ("ida_expr", "ida_ida", "ida_idaapi"):
     sys.modules[name] = types.ModuleType(name)
 
 from chernobog_trace import history, memory, registers, units, values  # noqa: E402

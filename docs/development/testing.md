@@ -37,6 +37,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.trace_boundary` | No code that proves something uses a recording |
 | `chernobog.trace_cli` | `chernobog-trace` |
 | `chernobog.trace_timeline`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows`, `chernobog.trace_evidence_window` | Python part of the windows, without IDA |
+| `chernobog.trace_python` | [Python interface](../reference/python.md), without IDA |
 | `chernobog.ida_runner`, `chernobog.vmp_corpus` | The runner below, and rules for test corpora |
 
 The recording tests can be built without the rest:
@@ -113,6 +114,15 @@ decompiles two small obfuscated programs and checks what chernobog concludes aga
 recordings of them. It lets a recording choose what the solver
 [examines first](../guides/recordings/order.md), and calculates for many other values whether
 the results are right. Then it changes the database to see that no old conclusion is left.
+
+`tests/trace_interfaces_acceptance.py` asks `chernobog-trace`, the IDC functions and the
+Python interface the same questions. Their rows, facts and refusals must be equal. It takes a
+program and one or two recordings of it, or records one itself with `--rax`:
+
+```sh
+python3 tests/trace_interfaces_acceptance.py --tool build-trace/chernobog-trace \
+    --idat "$CHERNOBOG_IDAT" --plugin "$CHERNOBOG_PLUGIN" PROGRAM a.rxt b.rxt
+```
 
 ## Measurements and archives
 

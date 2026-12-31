@@ -4,7 +4,8 @@
 
 Questions about execution recordings (`.rxt`) that are attached to the database. The
 [guide](../../guides/recordings/README.md) explains the results with examples;
-[`chernobog-trace`](../chernobog-trace.md) answers the same questions without IDA.
+[`chernobog-trace`](../chernobog-trace.md) answers the same questions without IDA, and the
+[Python interface](../python.md) turns the answers into objects.
 
 ## Conventions
 
