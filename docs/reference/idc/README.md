@@ -2,8 +2,8 @@
 
 # IDC functions
 
-chernobog registers 112 IDC functions. They cover everything the menus do, and much that
-has no menu. IDAPython calls them through the IDC interpreter: the
+The IDC functions of chernobog cover everything the menus do, and much that has no menu.
+IDAPython calls them through the IDC interpreter: the
 [scripting guide](../../guides/scripting.md) has a helper for that.
 
 | Page | Functions |

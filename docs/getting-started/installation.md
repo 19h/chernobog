@@ -7,7 +7,7 @@ The Hex-Rays decompiler is required.
 
 ## From a release
 
-The [releases](https://github.com/19h/chernobog/releases) have one file for each platform.
+The [releases](https://github.com/19h/chernobog/releases) have the plugin for each platform.
 Copy it to the `plugins` directory of your IDA user directory and call it `chernobog`:
 
 | Platform | File of the release | Copy to |
@@ -20,6 +20,13 @@ If you set `IDAUSR`, use the `plugins` directory there. Z3 and rax are linked in
 plugin. The Linux x86-64 binary of release 6.5.0 needs glibc 2.38 and the libstdc++ of
 GCC 13 or later. On an older system, [build](building.md) the plugin.
 
+Releases after 6.5.0 have two more kinds of files:
+
+| File of the release | For |
+|---|---|
+| `chernobog_python.zip` | The windows and the [Python interface](../reference/python.md). Extract it into the `plugins` directory |
+| `chernobog-trace_PLATFORM.tar.gz`, for Windows `.exe` | [`chernobog-trace`](../reference/chernobog-trace.md), which reads recordings without IDA. Put it anywhere |
+
 This documentation describes the current source, which has more than release 6.5.0. In
 particular, that release cannot open [execution recordings](../guides/recordings/README.md).
 
@@ -30,7 +37,8 @@ make install
 ```
 
 builds the plugin, copies the newest binary it finds to `~/.idapro/plugins`, and adds the
-windows. On macOS it also signs the copy with an ad-hoc signature.
+windows. On macOS it also signs the copy with an ad-hoc signature. `chernobog-trace` goes to
+`~/.local/bin`, or to the directory that you give with `make install TOOL_DIR=DIRECTORY`.
 
 Without `make`, copy these files into the `plugins` directory:
 
@@ -40,8 +48,8 @@ Without `make`, copy these files into the `plugins` directory:
 | `python/chernobog_evidence.py` | [Evidence windows](../guides/evidence-workspace.md) |
 | `python/chernobog_trace_view.py` and the directory `python/chernobog_trace/` | [Windows for recordings](../guides/recordings/README.md) |
 
-The plugin works without the Python files. For a release binary, take them from the tag
-of the same release: 6.5.0 has only `chernobog_evidence.py`.
+The plugin works without the Python files. They must come from the same version as the
+plugin: for release 6.5.0, take `chernobog_evidence.py` from its tag.
 
 Keep one copy of the plugin. Two files with different names in the `plugins` directory are
 two plugins that install the same hooks.
@@ -51,7 +59,7 @@ two plugins that install the same hooks.
 Open a database. The Output window says
 
 ```text
-[chernobog] 112 IDC functions registered; run chernobog_help() for the list
+[chernobog] 117 IDC functions registered; run chernobog_help() for the list
 ...
 [chernobog] MBA rule registry initialized: 108 registered, 108 verified, 0 rejected, 108 patterns
 ...

@@ -15,6 +15,9 @@ NPROC = $(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
 # IDA SDK cmake outputs to bin/plugins (or src/bin/plugins for GitHub SDK structure)
 IDASDK_PLUGINS = $(IDASDK)/bin/plugins
 IDASDK_PLUGINS_SRC = $(IDASDK)/src/bin/plugins
+# Where install puts chernobog-trace, which works without IDA
+TOOL_DIR ?= $(HOME)/.local/bin
+TOOL_NAME = chernobog-trace$(if $(filter Linux Darwin,$(HOST_OS)),,.exe)
 # install copies the newest plugin. CHERNOBOG_PLUGIN_OUTPUT_DIR builds land in
 # build/local-plugins and must beat a stale copy left in the SDK plugin directory.
 ifeq ($(HOST_OS),Darwin)
@@ -147,6 +150,9 @@ endif
 	@cp python/chernobog_evidence.py python/chernobog_trace_view.py ~/.idapro/plugins/
 	@mkdir -p ~/.idapro/plugins/chernobog_trace
 	@cp python/chernobog_trace/*.py ~/.idapro/plugins/chernobog_trace/
+	@echo "Installing $(TOOL_DIR)/$(TOOL_NAME)"
+	@mkdir -p "$(TOOL_DIR)"
+	@install -m 755 "$(BUILD_DIR)/src/trace/$(TOOL_NAME)" "$(TOOL_DIR)/$(TOOL_NAME)"
 	@echo "Done!"
 
 help:
@@ -166,7 +172,8 @@ help:
 	@echo "  configure-windows-clang - Configure Windows x64 cross-build"
 	@echo "  build-windows-clang     - Build Windows x64 with clang-cl + xwin"
 	@echo "  clean     - Remove build directory"
-	@echo "  install   - Build and install to ~/.idapro/plugins"
+	@echo "  install   - Build and install to ~/.idapro/plugins, and chernobog-trace to TOOL_DIR"
+	@echo "              (default: ~/.local/bin)"
 	@echo ""
 	@echo "Requirements:"
 	@echo "  - IDA SDK (set IDASDK environment variable)"

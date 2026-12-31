@@ -296,7 +296,7 @@ jobs:
       - name: Build (Windows MSVC)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: cmake --build build --config Release --target chernobog chernobog_program_model_tests chernobog_evidence_tests chernobog_analysis_prefix_tests chernobog_mba_smt_tests chernobog_mba_smt_context_tests chernobog_mba_cobra_tests chernobog_mba_cobra_budget_tests chernobog_mba_cobra_fault_tests chernobog_mba_cobra_header_tests chernobog_mba_cobra_sdk_bridge chernobog_mba_cobra_runtime_fixture chernobog_mba_d810_sdk_bridge chernobog_mba_d810_runtime_fixture --parallel $env:NUMBER_OF_PROCESSORS
+        run: cmake --build build --config Release --target chernobog chernobog_trace_cli chernobog_program_model_tests chernobog_evidence_tests chernobog_analysis_prefix_tests chernobog_mba_smt_tests chernobog_mba_smt_context_tests chernobog_mba_cobra_tests chernobog_mba_cobra_budget_tests chernobog_mba_cobra_fault_tests chernobog_mba_cobra_header_tests chernobog_mba_cobra_sdk_bridge chernobog_mba_cobra_runtime_fixture chernobog_mba_d810_sdk_bridge chernobog_mba_d810_runtime_fixture --parallel $env:NUMBER_OF_PROCESSORS
 
       - name: Test analysis (Windows)
         if: runner.os == 'Windows'
@@ -482,6 +482,24 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           Copy-Item -LiteralPath "${{ steps.find_plugin_windows.outputs.plugin_file }}" -Destination "artifacts/chernobog${{ matrix.ida_suffix }}_${{ matrix.name }}.${{ steps.find_plugin_windows.outputs.extension }}"
+
+      # An archive, because a downloaded file is not executable.
+      - name: Add chernobog-trace to the artifact (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          build/src/trace/chernobog-trace --version
+          tar -C build/src/trace -czf "artifacts/chernobog-trace_${{ matrix.name }}.tar.gz" chernobog-trace
+
+      - name: Add chernobog-trace to the artifact (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tool = "build/src/trace/Release/chernobog-trace.exe"
+          & $tool --version
+          if ($LASTEXITCODE -ne 0) {
+            throw "chernobog-trace does not run"
+          }
+          Copy-Item -LiteralPath $tool -Destination "artifacts/chernobog-trace_${{ matrix.name }}.exe"
 
       - name: Prepare SDK acceptance bundle
         shell: bash
@@ -726,6 +744,9 @@ jobs:
       contents: write
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
@@ -735,8 +756,11 @@ jobs:
       - name: Prepare release files
         run: |
           mkdir -p release
-          # Copy all built plugin files
-          find artifacts -type f \( -name "*.dylib" -o -name "*.so" -o -name "*.dll" \) -exec cp {} release/ \;
+          # Copy all built plugin files and tools
+          find artifacts -type f \( -name "*.dylib" -o -name "*.so" -o -name "*.dll" -o -name "chernobog-trace_*" \) -exec cp {} release/ \;
+          # The windows and the Python interface
+          git archive --format=zip -o release/chernobog_python.zip HEAD:python \
+            chernobog_evidence.py chernobog_trace_view.py chernobog_trace
           ls -la release/
 
       - name: Create Release
