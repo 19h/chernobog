@@ -10,6 +10,10 @@ class Shadow
 {
   public:
     Shadow();
+    // Without these, a vector of `unique_ptr` claims that it can be copied, and
+    // containers of a class with a shadow can try it when they grow.
+    Shadow(Shadow &&) = default;
+    Shadow &operator=(Shadow &&) = default;
 
     void clear();
     // The `size` bytes at `address`, one to eight, when all are known.

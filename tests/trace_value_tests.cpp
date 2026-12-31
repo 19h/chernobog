@@ -410,6 +410,10 @@ class Program
             writer_.unknown_access(is_write, address, random_.below(3) ? size : 100);
     }
 
+    // Otherwise a vector of programs copies them on systems whose maps can throw when
+    // they are moved, which does not compile.
+    static_assert(!std::is_copy_constructible_v<rxt::LaneWriter>, "writers only move");
+
     rxt::LaneWriter writer_;
     Random random_;
     std::vector<uint64_t> payload_;
