@@ -17,7 +17,9 @@ struct Assumption
         outside,
         // The pointer was calculated from the object with a number that can be anything, and
         // still points into it.
-        inside
+        inside,
+        // A call leaves this place in the object alone. The pointer is the memory after it.
+        kept
     };
 
     Kind kind = Kind::outside;
@@ -25,10 +27,27 @@ struct Assumption
     Term object = nullptr;
     // An address without the number that is added to it.
     Term pointer = nullptr;
-    // What has to hold for each use, one bit each. All of them follow from the assumption.
-    std::vector<Term> conditions;
+    struct Condition
+    {
+        // One bit.
+        Term term = nullptr;
+        // As in `Ranges`. It has to hold only there, because it was used only there.
+        uint32_t place = Ranges::everywhere;
+    };
+    // What has to hold for each use. All of them follow from the assumption.
+    std::vector<Condition> conditions;
 };
 const char *name_of(Assumption::Kind kind);
+
+// An address in an object.
+struct Location
+{
+    Term object = nullptr;
+    // The distance to the address of the object.
+    Range distance;
+    // Whether all bytes are in the object, and whether none is.
+    bool is_inside = false, is_outside = false;
+};
 
 class Regions
 {
@@ -48,10 +67,16 @@ class Regions
     // The objects whose address a term can have, or can have been calculated from. For memory,
     // those that can be found in it.
     std::set<Term, IsOlder> find_origins(Term term);
+    // Where an address is when it is that of an object and a number. `ranges` can tell more
+    // about the number at the place where the address is used.
+    std::optional<Location> locate(Term address, uint32_t size, Ranges *ranges = nullptr);
 
     // Whether two places have no byte in common. It can add an assumption.
-    bool are_apart(Term a, uint32_t size_a, Term b, uint32_t size_b);
+    bool are_apart(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges *ranges = nullptr);
+    // Whether a place belongs to the function alone. It can add an assumption.
+    bool is_private(Term address, uint32_t size, Ranges *ranges = nullptr);
 
+    void assume(Assumption::Kind kind, Term object, Term pointer, Assumption::Condition condition);
     const std::vector<Assumption> &assumptions() const { return assumptions_; }
     Ranges &ranges() { return ranges_; }
 
@@ -61,25 +86,18 @@ class Regions
         Term address = nullptr;
         uint64_t before = 0, after = 0;
     };
-    // An address in an object.
-    struct Based
-    {
-        const Object *object = nullptr;
-        // Whether all bytes are in the object, and whether none is.
-        bool is_inside = false, is_outside = false;
-    };
     // One bit for each object. The last one stands for all others.
     using Origins = uint64_t;
     // Two addresses with the numbers of their bytes.
     using Places = std::pair<std::pair<Term, uint32_t>, std::pair<Term, uint32_t>>;
 
     Sum split(Term address) const;
-    Based find_object(Term address, uint32_t size);
+    const Object &object_at(Term address) const;
     Origins origins_of(Term term);
     Origins find(Term term);
-    Origins bit_of(const Object *object) const;
-    bool decide(Term a, uint32_t size_a, Term b, uint32_t size_b);
-    void assume(Assumption::Kind kind, const Object &object, Term pointer, Term condition);
+    Origins bit_of(Term object) const;
+    bool decide(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges &ranges);
+    Term make_inside(Term address, uint32_t size, const Object &object);
 
     Terms &terms_;
     Ranges ranges_;

@@ -28,8 +28,7 @@ Term find_constant(Terms &t, Term address, uint32_t bits)
     if (!t.read_constant || address->op != Op::add || address->of.size() != 2 ||
         address->of[0]->op != Op::address || address->of[1]->op != Op::number)
         return nullptr;
-    const std::optional<Number> value = t.read_constant(address->of[1]->value, bits);
-    return value ? t.number(*value) : nullptr;
+    return t.read_constant(address->of[1]->value, bits);
 }
 } // namespace
 
@@ -41,8 +40,16 @@ Term simplify_load(Terms &t, Term n)
     if (const Term constant = find_constant(t, address, n->bits))
         return constant;
     Term at = memory;
-    while (at->op == Op::store)
+    for (;;)
     {
+        if (at->op == Op::memory && t.find_older)
+            if (const Term older = t.find_older(at, address, size))
+            {
+                at = older;
+                continue;
+            }
+        if (at->op != Op::store)
+            break;
         const Term place = at->of[1], value = at->of[2];
         const uint32_t stored = value->bits / 8u;
         const Distance from = measure(t, address, place);

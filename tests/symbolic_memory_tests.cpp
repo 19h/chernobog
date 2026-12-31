@@ -197,8 +197,8 @@ class MemoryTest
         Evaluation evaluation(terms_, inputs);
         bool is_right = true;
         for (const Assumption &each : assumptions)
-            for (Term condition : each.conditions)
-                is_right = is_right && !evaluation.value_of(condition).is_zero();
+            for (const Assumption::Condition &condition : each.conditions)
+                is_right = is_right && !evaluation.value_of(condition.term).is_zero();
         bool is_same = true;
         for (const Pair &each : values_)
             is_same =
@@ -230,8 +230,8 @@ class MemoryTest
         limits.milliseconds = 2000;
         Question question(terms_, limits, random_.happens(2));
         for (const Assumption &each : assumptions)
-            for (Term condition : each.conditions)
-                question.require(condition);
+            for (const Assumption::Condition &condition : each.conditions)
+                question.require(condition.term);
         question.require(keep(Op::bit_not, 1, {keep(Op::equal, 1, {value.simple, value.plain})}));
         const Answer answer = question.ask();
         check(answer != Answer::possible,

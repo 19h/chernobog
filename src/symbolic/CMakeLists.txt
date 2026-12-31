@@ -7,6 +7,11 @@ target_include_directories(chernobog_symbolic_core PUBLIC "${CMAKE_CURRENT_SOURC
 # What functions calculate, as terms, and questions about them for Z3.
 add_library(
     chernobog_symbolic_terms STATIC
+    explore/explorer.cpp
+    explore/graph.cpp
+    explore/model.cpp
+    explore/model_machine.cpp
+    memory/changes.cpp
     memory/regions.cpp
     memory/resolve.cpp
     memory/rules.cpp
@@ -51,6 +56,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_symbolic_helper_tests PRIVATE chernobog::symbolic)
     add_test(NAME chernobog.symbolic_helpers COMMAND chernobog_symbolic_helper_tests)
     find_package(Threads REQUIRED)
+    add_executable(chernobog_symbolic_explore_tests "${_symbolic_tests}/symbolic_explore_tests.cpp")
+    target_link_libraries(chernobog_symbolic_explore_tests PRIVATE chernobog_symbolic_terms
+                                                                   Threads::Threads)
+    add_test(NAME chernobog.symbolic_explore COMMAND chernobog_symbolic_explore_tests)
     add_executable(chernobog_symbolic_memory_tests "${_symbolic_tests}/symbolic_memory_tests.cpp")
     target_link_libraries(chernobog_symbolic_memory_tests PRIVATE chernobog_symbolic_terms
                                                                   Threads::Threads)

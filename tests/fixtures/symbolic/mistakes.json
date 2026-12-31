@@ -1,0 +1,275 @@
+[
+  {
+    "name": "a loop variable that one way leaves alone is not compared",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "(head.registers.count(found->place.offset) != 0 ||",
+    "new": "(false ||",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a stored address is not given away",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "if (!origins.empty() && (!write.own || is_escaped(*write.own)))",
+    "new": "if (false)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an argument is not given away",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "        for (Term argument : arguments)\n            escape(argument);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a given address reaches only one byte",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            add(object, from, 0);\n        }",
+    "new": "            add(object, from, std::min<int64_t>(from + 1, 0));\n        }",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a call leaves memory of others alone",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "change.has_everything_else = change.is_call = true;",
+    "new": "change.is_call = true;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a call does not write below the stack pointer",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "        add(model_->stack, -frame, top);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop does not change memory at an address that varies",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                    add(own, *write.own);\n                else\n                    has_everything_else = true;",
+    "new": "                    add(own, *write.own);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an address counts as fixed although the loop changes it",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "found != model_->defined_in.end() && loop.count(found->second) != 0)\n                return false;",
+    "new": "found != model_->defined_in.end() && loop.count(found->second) > 1)\n                return false;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what a round stores through a pointer does not reach the frame",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                for (const Change::Place &place : write.reached)\n                    add(reached, place);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value whose address was given away counts as a saved register",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                    !is_given(object, *find_lowest(saved.address), saved.size) &&",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a condition of one node is checked in all",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "tells ? open[number] : Ranges::everywhere);",
+    "new": "Ranges::everywhere);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop with several entries is taken for one with a single entry",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                is_irregular[to] = has_any = true;",
+    "new": "                is_irregular[to] = false;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a node that only an edge back leads to stays out",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                if (!model_->nodes[edge.target].is_reached && edge.goes_back &&",
+    "new": "                if (false && !model_->nodes[edge.target].is_reached && edge.goes_back &&",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the step of a round is not compared again",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            if (known && known->kind == Variable::Kind::rounds && distance &&\n                distance->low() == known->step)",
+    "new": "            if (known && known->kind == Variable::Kind::rounds)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the width of a variable does not grow",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            shape.width = std::max(shape.width, known->width);",
+    "new": "            shape.width = known->width;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the lowest bits of a variable stay zero",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            shape.aligned = std::min(shape.aligned, known->aligned);",
+    "new": "            shape.aligned = known->aligned;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the first width of a variable is that of the first round",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "shape.width = std::max(find_width(old), find_width(end));",
+    "new": "shape.width = find_width(old);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable has no origin",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "        model_->regions.add_origin(variable.term, find_objects(shape.origins));",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "memory of a loop has no pointers",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            model_->regions.add_origin(memory, find_objects(head.memory_origins));",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the result of a call has no origin",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                model_->regions.add_origin(result, origins);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "one round less than there can be",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "std::optional<uint64_t>(most + 1)",
+    "new": "std::optional<uint64_t>(most)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a limit of rounds is not checked again",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "else if (head.limit && (!limit || *limit > *head.limit))",
+    "new": "else if (false)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the last way wins where ways meet",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "result = result ? t_.choose(edge.condition, here, result) : here;",
+    "new": "result = here;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "registers that differ are not merged",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            if (is_live(node, place))\n",
+    "new": "            if (is_live(node, place) && place.offset != 8)\n",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "memory is that of the first way",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "[&](uint32_t other) { return end_of(other).memory != first.memory; }))",
+    "new": "[&](uint32_t) { return false; }))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the default of a table is any other number and the last ones",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "others.insert(others.end(), none.begin(), none.end());",
+    "new": "others = none;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the other side of a branch has the same condition",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "add(block.targets.at(1).block, t_.bit_not(value));",
+    "new": "add(block.targets.at(1).block, value);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a load passes a loop that writes there",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "            { return regions_.are_apart(address, size, place.address, place.size, ranges); }))",
+    "new": "            { return place.size > 8 || regions_.are_apart(address, size, place.address, place.size, ranges); }))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a call that writes to the frame refutes nothing",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "    if (change.has_everything_else)\n",
+    "new": "    if (false)\n",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a given address passes a change of everything else",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "if (change.has_everything_else && !regions_.is_private(address, size, ranges))",
+    "new": "if (false)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an address in the frame is there without an assumption",
+    "file": "src/symbolic/memory/regions.cpp",
+    "old": "    if (!location->is_inside)\n        assume(",
+    "new": "    if (false)\n        assume(",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "answers under conditions are kept for other places",
+    "file": "src/symbolic/memory/regions.cpp",
+    "old": "    if (ranges)\n        return decide(a, size_a, b, size_b, *ranges);",
+    "new": "    if (ranges)\n        return decide(a, size_a, b, size_b, *ranges) && (answers_[{{a, size_a}, {b, size_b}}] = true);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what is read later counts as unused",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                now[at] |= live[target.block][at];",
+    "new": "                now[at] = live[target.block][at];",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a condition of another place is learned as its opposite",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "        learn(operand(0), !holds);",
+    "new": "        learn(operand(0), holds);",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "one alternative counts as true",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "holds == (condition->op == Op::bit_and))",
+    "new": "holds)",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "below is at most",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "limit_moved(operand(0), 0, most(right) - 1);",
+    "new": "limit_moved(operand(0), 0, most(right) - (most(right) > 1 ? 2 : 1));",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a comparison with a sign is one without",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "condition->op == Op::less ? uint64_t(1) << (bits - 1) : 0;",
+    "new": "0;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "an excluded number in the middle ends the range",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "                    else if (value == found.last())\n                        --found.length;",
+    "new": "                    else if (found.contains(value))\n                        --found.length;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "two pieces are cut to one",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "            return shorter(a, b);\n        return {a.bits, b.start,",
+    "new": "            return {a.bits, b.start, a.length - from};\n        return {a.bits, b.start,",
+    "tests": ["chernobog_symbolic_term_tests"]
+  }
+]

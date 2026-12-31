@@ -1,7 +1,7 @@
 #pragma once
 #include "rules.hpp"
 
-// Between which numbers a term is, for every input.
+// Between which numbers a term is, for every input or under conditions.
 namespace chernobog::symbolic
 {
 // The numbers from `start` to `start + length`. After the largest number comes 0, so that a
@@ -28,17 +28,38 @@ Range add(const Range &a, const Range &b);
 Range multiply(const Range &a, uint64_t factor);
 // The shortest range that has both.
 Range unite(const Range &a, const Range &b);
+// A range with all numbers that are in both. It can have others, too.
+Range intersect(const Range &a, const Range &b);
 
 class Ranges
 {
   public:
+    static constexpr uint32_t everywhere = ~uint32_t(0);
+
+    Ranges() = default;
+    // Under conditions that hold, of one bit each, and those of `other`. They can hold only in
+    // one place of a function, which has this number.
+    explicit Ranges(const std::vector<Term> &conditions, const Ranges *other = nullptr,
+                    uint32_t place = everywhere);
+
+    uint32_t place() const { return place_; }
     // For terms with up to 64 bits.
     Range range_of(Term term);
     Range range_of(const Sum &sum);
+    // Only makes room. The conditions stay.
+    void forget() { known_ = {}; }
 
   private:
+    // Beyond this many terms, only the bits of a term tell its range.
+    static constexpr size_t most_known = 4000;
+    void learn(Term condition, bool holds);
+    void limit(Term term, const Range &range);
     Range find(Term term);
 
+    uint32_t place_ = everywhere;
     std::unordered_map<Term, Range> known_;
+    // What the conditions tell.
+    std::unordered_map<Term, Range> limits_;
+    std::unordered_map<Term, std::vector<uint64_t>> excluded_;
 };
 } // namespace chernobog::symbolic

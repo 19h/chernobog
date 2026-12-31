@@ -469,10 +469,10 @@ class RandomWorld : public World
     RandomInputs &inputs_;
 };
 
-class NoCalls : public Calls
+class NoCalls : public Effects
 {
   public:
-    void call(const Call &, Term, const std::vector<Term> &, State &) override {}
+    void call(uint32_t, State &, const Call &, Term, const std::vector<Term> &) override {}
 };
 
 constexpr uint32_t register_count = 8;
@@ -715,12 +715,8 @@ void test_forms()
           "places that are apart");
     // Read-only memory.
     Terms constant;
-    constant.read_constant = [](uint64_t address, uint32_t bits) -> std::optional<Number>
-    {
-        if (address != 0x2000)
-            return std::nullopt;
-        return Number(bits, 77);
-    };
+    constant.read_constant = [&](uint64_t address, uint32_t bits)
+    { return address == 0x2000 ? constant.number(bits, 77) : nullptr; };
     check(constant.load(constant.memory("memory"), constant.address(64, 0x2000), 32) ==
               constant.number(32, 77),
           "a constant of the program");
@@ -762,8 +758,11 @@ void test_ranges()
         {
             const Range b = make(two);
             const Range sum = add(a, b), either = unite(a, b), product = multiply(a, two);
+            const Range both = intersect(a, b);
+            check(both.length <= std::min(a.length, b.length), "the length of intersect");
             for (uint32_t x = 0; x < 16; ++x)
             {
+                check(!a.contains(x) || !b.contains(x) || both.contains(x), "intersect");
                 check((!a.contains(x) && !b.contains(x)) || either.contains(x), "unite");
                 check(!a.contains(x) || product.contains((x * two) & 15), "multiply");
                 for (uint32_t y = 0; y < 16; ++y)
@@ -775,6 +774,94 @@ void test_ranges()
             check(a.is_within(b.start, b.length) == is_within, "is_within");
         }
     }
+}
+
+// Ranges under conditions, for all values of two inputs with few bits.
+void test_conditions(size_t count)
+{
+    constexpr uint32_t bits = 5;
+    size_t shorter = 0, checked = 0;
+    Random random{77};
+    for (size_t number = 0; number < count; ++number)
+    {
+        Terms t;
+        const Term inputs[] = {t.input("x", bits), t.input("y", bits)};
+        const auto take = [&]() -> Term
+        {
+            if (random.happens(3))
+                return t.number(bits, random.next());
+            const Term input = inputs[random.below(2)];
+            switch (random.below(4))
+            {
+            case 0:
+                return t.add(input, random.next() % 32);
+            case 1:
+                return t.multiply(input, t.number(bits, random.below(5)));
+            default:
+                return input;
+            }
+        };
+        const auto compare = [&]
+        {
+            static const Op ops[] = {Op::equal, Op::below, Op::less};
+            const Term found = t.make(ops[random.below(3)], 1, {take(), take()});
+            return random.happens(2) ? t.bit_not(found) : found;
+        };
+        std::vector<Term> first, second;
+        for (uint32_t at = random.below(3); at-- != 0;)
+            first.push_back(compare());
+        for (uint32_t at = 1 + random.below(3); at-- != 0;)
+            second.push_back(random.happens(4)   ? t.bit_or(compare(), compare())
+                             : random.happens(4) ? t.bit_and(compare(), compare())
+                                                 : compare());
+        // Those that come later add to those that are known.
+        const Ranges before(first);
+        Ranges ranges(second, &before), none;
+        std::vector<Term> terms{inputs[0],
+                                inputs[1],
+                                take(),
+                                t.add(take(), take()),
+                                compare(),
+                                t.resize(take(), 9),
+                                t.resize_signed(take(), 9),
+                                t.choose(compare(), take(), take())};
+        std::vector<Range> found;
+        for (Term term : terms)
+        {
+            found.push_back(ranges.range_of(term));
+            shorter += found.back().length < none.range_of(term).length;
+        }
+        std::vector<Term> conditions(first);
+        conditions.insert(conditions.end(), second.begin(), second.end());
+        for (uint32_t x = 0; x < 32; ++x)
+            for (uint32_t y = 0; y < 32; ++y)
+            {
+                class Two : public RandomInputs
+                {
+                  public:
+                    Two(uint32_t x, uint32_t y) : RandomInputs(1), x_(x), y_(y) {}
+                    Number input(const std::string &name, uint32_t size) override
+                    {
+                        return Number(size, name == "x" ? x_ : y_);
+                    }
+
+                  private:
+                    uint32_t x_, y_;
+                } environment(x, y);
+                Evaluation evaluation(t, environment);
+                if (std::any_of(conditions.begin(), conditions.end(),
+                                [&](Term each) { return evaluation.value_of(each).is_zero(); }))
+                    continue;
+                ++checked;
+                for (size_t at = 0; at < terms.size(); ++at)
+                    check(found[at].contains(evaluation.value_of(terms[at]).low()),
+                          "the range of " + to_text(t, terms[at]) + " under " +
+                              to_text(t, conditions.back()) + " and others");
+            }
+    }
+    std::printf("ranges under conditions: %zu of %zu became shorter, for %zu pairs of numbers\n",
+                shorter, count * 8, checked);
+    check(shorter > count, "conditions make ranges shorter");
 }
 
 // Questions whose answers are known, with less and less to work with. An answer can be missing,
@@ -877,6 +964,7 @@ int main(int count, char **arguments)
     const bool is_long = has("--long");
     test_forms();
     test_ranges();
+    test_conditions(is_long ? 30000 : 3000);
     test_limits();
     test_wrong_solutions();
     test_programs(1, is_long ? 4000 : 400);

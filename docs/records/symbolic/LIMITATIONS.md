@@ -8,16 +8,17 @@ limitation that the [experiment](FEASIBILITY.md) ran into, or that follows from 
 A row is **solved** when a test of this repository shows it, and when that test fails without
 the solution. Until then it is **open**. The status names the test. "Steps" stands for the
 [translation of single instructions](TRANSLATION.md), and "terms" for the
-[calculation with them](../../specifications/symbolic/terms.md): that part is solved, and the
-part for whole functions is open.
+[calculation with them](../../specifications/symbolic/terms.md). "Models" stands for
+[whole functions](../../specifications/symbolic/models.md), before they are compared with
+recordings and shown. The part that is named is solved, and the rest of the row is open.
 
 | # | Limitation | Solution | Shown by | Status |
 |---|---|---|---|---|
 | L1 | A value that was the same in every recorded call was taken as a constant | Everything but read-only memory is an input. Only the user can fix a value, and the result says so | `mixed` keeps `bias`. Formulas hold for recordings that were not used | open |
 | L2 | Inputs that leave the recorded paths were not noticed | Every edge of the code stays unless it is proved impossible. Each path tells whether it was recorded, proved, or is unknown | `mixed` has all three paths | open |
 | L3 | An instruction without a translation ended the analysis, for 72 of 126 functions | Every operation of the microcode has a rule. One without an exact meaning becomes a named operation with its inputs and effects | A test for every operation and kind of operand. No refusal in the corpus | steps: `chernobog.symbolic_rules`, `chernobog.symbolic_helpers`, [TRANSLATION](TRANSLATION.md) |
-| L4 | Loops were repeated as often as they ran, up to 64 bytes | Execution is cut at each loop head, and loops stay loops. Facts about them are proved by induction | `digest` in at most 10 lines for every size. Nested loops | open |
-| L5 | Calls were always followed | A call is an effect with a target, arguments, a result and changed memory. A small callee can be inserted on request | Functions with calls, recursion, tail calls, and calls that do not return | open |
+| L4 | Loops were repeated as often as they ran, up to 64 bytes | Execution is cut at each loop head, and loops stay loops. Facts about them are proved by induction | `digest` in at most 10 lines for every size. Nested loops | models: `chernobog.symbolic_explore` |
+| L5 | Calls were always followed | A call is an effect with a target, arguments, a result and changed memory. A small callee can be inserted on request | Functions with calls, recursion, tail calls, and calls that do not return | models: `chernobog.symbolic_explore` |
 | L6 | Only x86-64 | Translation from microcode, for x86-64, i386, AArch64, ARM, Thumb and RV64 | The same programs and a corpus for each | open |
 | L7 | Values from outside, such as those of `cpuid`, a clock or the system, were assumed | Each execution has a new, named value. Comparisons take the recorded one | `handle_intel` agrees with its recordings | open |
 | L8 | An address that depends on an input was fixed to the recorded one | Memory has regions with offsets: the frame, globals, what a pointer refers to. Whether two overlap is proved or stays a condition | Copies with and without overlap, at new addresses | terms: `chernobog.symbolic_memory` |

@@ -36,6 +36,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.trace_format`, `chernobog.trace_query`, `chernobog.trace_history`, `chernobog.trace_state`, `chernobog.trace_machine`, `chernobog.trace_value`, `chernobog.trace_note`, `chernobog.trace_flow`, `chernobog.trace_call`, `chernobog.trace_call_report`, `chernobog.trace_text`, `chernobog.trace_text_report`, `chernobog.trace_allocation`, `chernobog.trace_allocation_report`, `chernobog.trace_code`, `chernobog.trace_code_report`, `chernobog.trace_comparison`, `chernobog.trace_compared_value`, `chernobog.trace_comparison_report`, `chernobog.trace_claim`, `chernobog.trace_claim_report`, `chernobog.trace_baseline`, `chernobog.trace_priority`, `chernobog.trace_mapping`, `chernobog.trace_overlay`, `chernobog.trace_import`, `chernobog.trace_cache`, `chernobog.trace_session`, `chernobog.trace_symbols` | [Recordings](../guides/recordings/README.md): library |
 | `chernobog.symbolic_code`, `chernobog.symbolic_helpers`, `chernobog.symbolic_rules`, `chernobog.symbolic_translation` | [Steps of functions](../specifications/symbolic/steps.md): numbers and text, helper functions, every micro operation, stored functions against recordings, also with mistakes |
 | `chernobog.symbolic_terms`, `chernobog.symbolic_memory` | [Terms](../specifications/symbolic/terms.md): Z3 proves the rules, random programs, places that can be the same, questions with too little memory, solutions that are none |
+| `chernobog.symbolic_explore` | [Models of functions](../specifications/symbolic/models.md): random functions with loops, a frame and calls are executed next to their models |
 | `chernobog.trace_boundary` | No code that proves something uses a recording, and none that changes the program uses formulas. The headers of the reader can be used with those of IDA |
 | `chernobog.trace_cli` | `chernobog-trace` |
 | `chernobog.trace_timeline`, `chernobog.trace_cursor`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows`, `chernobog.trace_evidence_window` | Python part of the windows, without IDA |
@@ -187,6 +188,17 @@ python3 tests/symbolic_instructions.py --compare processor.bin rax.bin
 
 Flags that the processor leaves undefined differ, and so do `shldw` and `shrdw` by more than
 16 bits. The program needs AVX2, BMI2, ADX and SHA.
+
+### Mistakes on purpose
+
+`tests/symbolic_mistakes.py` changes one place of `src/symbolic/` at a time, as
+`tests/fixtures/symbolic/mistakes.json` describes, and runs the test that has to notice it. It
+fails when a test still passes. The sources stay as they are. The build directory needs
+Ninja, `compile_commands.json` and the finished tests:
+
+```sh
+python3 tests/symbolic_mistakes.py build
+```
 
 ## Measurements and archives
 

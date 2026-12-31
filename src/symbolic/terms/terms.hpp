@@ -136,8 +136,10 @@ class Terms
     // Whether two places in memory have no byte in common for a reason that their addresses
     // alone do not tell. The sizes are in bytes.
     std::function<bool(Term a, uint32_t size_a, Term b, uint32_t size_b)> are_apart;
-    // The bytes of memory that never changes, at an address of the database.
-    std::function<std::optional<Number>(uint64_t address, uint32_t bits)> read_constant;
+    // For a state of memory without stores: an older one that has the same bytes at a place.
+    std::function<Term(Term memory, Term address, uint32_t size)> find_older;
+    // For memory that never changes, at an address of the database: a number, or an address.
+    std::function<Term(uint64_t address, uint32_t bits)> read_constant;
     // Whether nothing is simplified.
     bool is_plain = false;
 
@@ -175,4 +177,8 @@ Number calculate_term(Op op, uint32_t bits, uint64_t value, const std::vector<Nu
 // For tests and messages, such as "(add rdi 5)". Terms that occur several times are written as
 // often.
 std::string to_text(const Terms &terms, Term term);
+// The same with other texts for the operands. Those of a term can be much longer than the
+// number of its nodes, because it can have the same one many times.
+std::string to_text(const Terms &terms, Term term,
+                    const std::function<std::string(Term)> &write_operand);
 } // namespace chernobog::symbolic

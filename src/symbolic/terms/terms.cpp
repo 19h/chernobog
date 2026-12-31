@@ -367,6 +367,12 @@ Number calculate_term(Op op, uint32_t bits, uint64_t value, const std::vector<Nu
 
 std::string to_text(const Terms &terms, Term term)
 {
+    return to_text(terms, term, [&](Term operand) { return to_text(terms, operand); });
+}
+
+std::string to_text(const Terms &terms, Term term,
+                    const std::function<std::string(Term)> &write_operand)
+{
     if (term->op == Op::number)
         return "0x" + terms.number_of(term).to_text();
     if (term->op == Op::input || term->op == Op::memory)
@@ -380,7 +386,7 @@ std::string to_text(const Terms &terms, Term term)
         term->op == Op::load || term->op == Op::named || term->op == Op::address)
         text += ":" + std::to_string(term->bits);
     for (Term operand : term->of)
-        text += " " + to_text(terms, operand);
+        text += " " + write_operand(operand);
     return text + ")";
 }
 } // namespace chernobog::symbolic

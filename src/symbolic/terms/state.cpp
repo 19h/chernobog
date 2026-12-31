@@ -3,28 +3,36 @@
 
 namespace chernobog::symbolic
 {
-State::State(Terms &terms, const Code &code)
-    : memory(terms.memory("memory")), terms_(&terms), bytes_(code.register_bytes)
+std::vector<const Register *> list_large_registers(const Code &code)
 {
-    std::vector<const Register *> registers;
+    std::vector<const Register *> registers, found;
     for (const Register &each : code.registers)
         registers.push_back(&each);
-    // The largest one of those that share bytes gives them their name.
     std::stable_sort(registers.begin(), registers.end(), [](const Register *a, const Register *b)
                      { return a->place.size > b->place.size; });
+    std::vector<bool> is_used(code.register_bytes, false);
     for (const Register *each : registers)
     {
-        const Place &place = each->place;
-        const auto first = bytes_.begin() + place.offset;
-        if (std::any_of(first, first + place.size, [](const Byte &byte) { return byte.term; }))
+        const auto first = is_used.begin() + each->place.offset;
+        if (std::find(first, first + each->place.size, true) != first + each->place.size)
             continue;
-        const std::string name =
-            each->name.empty() ? "register" + std::to_string(place.offset) : each->name;
-        write(place.offset, terms.input(name, place.size * 8));
+        std::fill_n(first, each->place.size, true);
+        found.push_back(each);
     }
-    for (uint32_t at = 0; at < bytes_.size(); ++at)
-        if (!bytes_[at].term)
-            bytes_[at] = {terms.input("register" + std::to_string(at), 8), 0};
+    return found;
+}
+
+State::State(Terms &terms, const Code &code)
+    : memory(terms.memory("memory")), terms_(&terms), parts_((code.register_bytes + 63) / 64)
+{
+    const auto empty = std::make_shared<Bytes>();
+    std::fill(parts_.begin(), parts_.end(), empty);
+    for (const Register *each : list_large_registers(code))
+    {
+        const std::string name =
+            each->name.empty() ? "register" + std::to_string(each->place.offset) : each->name;
+        write(each->place.offset, terms.input(name, each->place.size * 8));
+    }
 }
 
 Term State::read(Place place) const
@@ -34,11 +42,18 @@ Term State::read(Place place) const
     {
         // As many bytes of the same term as there are.
         uint32_t start = end - 1;
-        const Byte last = bytes_.at(start);
-        while (start != place.offset && bytes_[start - 1].term == last.term &&
-               bytes_[start - 1].at + 1 == bytes_[start].at)
+        const Byte last = at(start);
+        if (!last.term)
+        {
+            // No register of the code.
+            parts.push_back(terms_->input("register" + std::to_string(start), 8));
+            end = start;
+            continue;
+        }
+        while (start != place.offset && at(start - 1).term == last.term &&
+               at(start - 1).at + 1 == at(start).at)
             --start;
-        const uint32_t from = bytes_[start].at, size = end - start;
+        const uint32_t from = at(start).at, size = end - start;
         parts.push_back(from == 0 && size * 8 == last.term->bits
                             ? last.term
                             : terms_->extract(last.term, from * 8, size * 8));
@@ -49,26 +64,56 @@ Term State::read(Place place) const
 
 void State::write(uint32_t offset, Term value)
 {
-    for (uint32_t at = 0; at < value->bits / 8u; ++at)
-        bytes_.at(offset + at) = {value, at};
+    for (uint32_t number = 0; number < value->bits / 8u; ++number)
+    {
+        std::shared_ptr<Bytes> &part = parts_.at((offset + number) / 64);
+        if (part.use_count() != 1)
+            part = std::make_shared<Bytes>(*part);
+        (*part)[(offset + number) % 64] = {value, number};
+    }
 }
 
-void State::forget(Place place, const std::string &name)
+bool State::shares(Place place, const State &other) const
 {
-    // No number has more bits.
-    for (uint32_t at = 0; at < place.size; at += Number::most_bits / 8)
-        write(place.offset + at,
-              terms_->new_input(name, std::min(place.size - at, Number::most_bits / 8) * 8));
+    for (uint32_t number = place.offset; number < place.end(); ++number)
+    {
+        if (parts_.at(number / 64) == other.parts_.at(number / 64))
+        {
+            number |= 63;
+            continue;
+        }
+        const Byte &one = at(number), &two = other.at(number);
+        if (one.term != two.term || one.at != two.at)
+            return false;
+    }
+    return true;
+}
+
+Term Effects::load(uint32_t, State &state, Term address, uint32_t bits)
+{
+    return state.terms().load(state.memory, address, bits);
+}
+
+void Effects::store(uint32_t, State &state, Term address, Term value)
+{
+    state.memory = state.terms().store(state.memory, address, value);
+}
+
+Term Effects::invent(uint32_t, State &state, const std::string &name, uint32_t bits)
+{
+    return state.terms().new_input(name, bits);
 }
 
 void StepTerms::run(uint32_t from, uint32_t to)
 {
     for (uint32_t at = from; at < to; ++at)
-        run(block_.steps[at], values_[at]);
+        run_one(at);
 }
 
-void StepTerms::run(const Step &step, Term &result)
+void StepTerms::run_one(uint32_t number)
 {
+    const Step &step = block_.steps[number];
+    Term &result = values_[number];
     Terms &terms = state_.terms();
     std::vector<Term> of;
     for (uint32_t operand : step.of)
@@ -86,16 +131,16 @@ void StepTerms::run(const Step &step, Term &result)
         result = state_.read({uint32_t(step.value), step.bits / 8u});
         break;
     case Op::undefined:
-        result = terms.new_input("undefined", step.bits);
+        result = effects_.invent(number, state_, "undefined", step.bits);
         break;
     case Op::load:
-        result = terms.load(state_.memory, of[0], step.bits);
+        result = effects_.load(number, state_, of[0], step.bits);
         break;
     case Op::write:
         state_.write(uint32_t(step.value), of[0]);
         break;
     case Op::store:
-        state_.memory = terms.store(state_.memory, of[0], of[1]);
+        effects_.store(number, state_, of[0], of[1]);
         break;
     case Op::named:
     {
@@ -106,14 +151,16 @@ void StepTerms::run(const Step &step, Term &result)
         break;
     }
     case Op::outside:
-        result = terms.new_input(code_.names.at(size_t(step.value)).name, step.bits);
+        result =
+            effects_.invent(number, state_, code_.names.at(size_t(step.value)).name, step.bits);
         break;
     case Op::call:
     {
         const Call &call = code_.calls.at(size_t(step.value));
         for (const Call::Argument &argument : call.arguments)
             of.push_back(values_[argument.value]);
-        calls_.call(call, call.target == Step::none ? nullptr : values_[call.target], of, state_);
+        effects_.call(number, state_, call,
+                      call.target == Step::none ? nullptr : values_[call.target], of);
         break;
     }
     default:

@@ -16,6 +16,7 @@ a family.
 | [Virtualized code](vm/README.md) | Handlers of virtual machines, captures, WARBIRD |
 | [Steps of a function](symbolic/steps.md) | What every instruction does, for formulas of whole functions. It changes nothing |
 | [Terms](symbolic/terms.md) | What a function calculates, for every input, and questions about it for Z3 |
+| [Models of functions](symbolic/models.md) | A whole function as terms, with its ways, loops, calls and memory |
 
 Every chapter uses the words *proved*, *observed*, *assumed* and *unverified* in the sense
 of the [documentation policy](../documentation-policy.md#claims).

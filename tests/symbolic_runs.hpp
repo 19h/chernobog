@@ -1,0 +1,548 @@
+#pragma once
+#include "symbolic/code/machine.hpp"
+#include "symbolic/explore/graph.hpp"
+#include "symbolic/explore/model_machine.hpp"
+#include "symbolic_random.hpp"
+
+#include <algorithm>
+
+// Compares the model of a function with its code. Both are executed with the same random
+// inputs. After every block, all registers and all memory have to be the same.
+namespace symbolic_tests
+{
+// Where the program is while it runs.
+constexpr uint64_t moved = 0x400000;
+
+// The code for both sides. What the processor leaves undefined gets its value by name, so that
+// the machine knows it as well. For the machine, each block is an instruction of its own.
+struct Subject
+{
+    explicit Subject(Code original) : code(std::move(original))
+    {
+        code.names.push_back({"undefined", {}});
+        for (Block &block : code.blocks)
+            for (Step &step : block.steps)
+                if (step.op == Op::undefined)
+                {
+                    step.op = Op::outside;
+                    step.value = code.names.size() - 1;
+                }
+        single = code;
+        for (uint32_t number = 0; number < single.blocks.size(); ++number)
+            // Everything belongs to a second instruction, so that a block that leads to itself
+            // is no instruction that repeats itself.
+            single.blocks[number].marks = {{number * uint64_t(2), 1, 0},
+                                           {number * uint64_t(2) + 1, 1, 0}};
+        registers = list_large_registers(code);
+        live = find_live_bytes(code);
+    }
+    Subject(const Subject &) = delete;
+    Subject &operator=(const Subject &) = delete;
+
+    Place stack() const { return {code.stack_pointer, code.address_bits / 8}; }
+
+    Code code, single;
+    std::vector<const Register *> registers;
+    std::vector<std::vector<bool>> live;
+    // What another function writes at once to an address that it knows.
+    uint32_t written_bytes = 8;
+};
+
+// The registers at the start, and memory that often has pointers.
+class Inputs : public RandomInputs
+{
+  public:
+    Inputs(const Subject &subject, uint64_t seed)
+        : RandomInputs(seed), subject_(subject), random_{mix(seed + 1)}
+    {
+        const uint32_t bits = subject.code.address_bits;
+        behaves = random_.happens(2);
+        stack = (random_.next() & 0x7ffffff0) + bits / 8;
+        size_t count = 0;
+        for (const Register *each : subject.registers)
+        {
+            const uint32_t size = each->place.size * 8;
+            if (each->place == subject.stack())
+                registers.push_back(Number(bits, stack));
+            else if (size != bits)
+                // One byte is most likely a flag.
+                registers.push_back(size == 8 ? Number(8, random_.below(2)) : random_.number(size));
+            else
+            {
+                const bool is_pointer = count++ < 2 || random_.happens(3);
+                registers.push_back(Number(bits, is_pointer           ? pointer()
+                                                 : random_.happens(2) ? random_.below(12)
+                                                                      : random_.next()));
+                if (is_pointer)
+                    pointers_.push_back(registers.back().low());
+            }
+        }
+        if (pointers_.empty())
+            pointers_.push_back(pointer());
+    }
+
+    uint64_t pointer()
+    {
+        switch (behaves ? 1 + random_.below(7) : random_.below(8))
+        {
+        case 0:
+            // Into the frame, which an assumption excludes.
+            return stack - random_.below(80);
+        case 1:
+            // Not too close, because pointers are changed a little.
+            return stack + (behaves ? 0x1000 : subject_.code.address_bits / 8) + random_.below(80);
+        case 2:
+            return moved + 0x8000 + random_.below(40);
+        default:
+            return 0x10000000 + random_.below(3) * 0x1000 + random_.below(40);
+        }
+    }
+
+    uint8_t byte(const std::string &memory, uint64_t address) override
+    {
+        const uint64_t place = hash(memory) + address / 8;
+        if (mix(place) % 2 == 0)
+            return mix(place) % 4 == 0 ? uint8_t(address % 8 == 0 ? mix(place + 1) % 20 : 0)
+                                       : RandomInputs::byte(memory, address);
+        const uint64_t value = pointers_[mix(place + 1) % pointers_.size()] + mix(place + 2) % 24;
+        return uint8_t(value >> address % 8 * 8);
+    }
+    uint64_t locate(uint64_t address) override { return address + moved; }
+
+    // What the block that is executed as this one gets from outside. Blocks and steps are not
+    // part of it, because the machine does not tell them.
+    Number invent(const std::string &name, size_t visit, uint32_t bits)
+    {
+        return input(name.substr(0, name.rfind('@')) + ":" + std::to_string(visit), bits);
+    }
+
+    // Nothing from outside has an address in the frame that the function did not give away.
+    // Then only the function itself can refute an assumption, with a number that leads out of
+    // the frame.
+    bool behaves;
+    uint64_t stack;
+    // In the order of `Subject::registers`.
+    std::vector<Number> registers;
+
+  private:
+    const Subject &subject_;
+    Random random_;
+    std::vector<uint64_t> pointers_;
+};
+
+class FirstMemory : public Snapshot
+{
+  public:
+    explicit FirstMemory(Inputs &inputs) : Snapshot(nullptr), inputs_(inputs) {}
+    uint8_t read(uint64_t address) const override { return inputs_.byte("memory", address); }
+
+  private:
+    Inputs &inputs_;
+};
+
+// What was executed step by step.
+struct Trace
+{
+    struct Visit
+    {
+        uint32_t block = 0;
+        std::vector<MaybeNumber> registers;
+        Snapshot::Pointer memory;
+    };
+    struct Called
+    {
+        std::vector<MaybeNumber> arguments;
+        // All registers afterwards.
+        RegisterFile registers;
+        std::vector<std::pair<uint64_t, uint8_t>> writes;
+    };
+    std::vector<Visit> visits;
+    std::vector<Called> calls;
+    // The address to which the function returns or jumps in the end.
+    std::optional<uint64_t> next;
+    // It ends in the last visit, or a number was not known there.
+    bool has_stopped = false, is_unknown = false;
+};
+
+class Direct : public World
+{
+  public:
+    Direct(const Subject &subject, Inputs &inputs, Trace &trace, Random random)
+        : memory(std::make_shared<Snapshot>(std::make_shared<FirstMemory>(inputs))),
+          subject_(subject), inputs_(inputs), trace_(trace), random_(random)
+    {
+    }
+
+    MaybeNumber load(const MaybeNumber &address, uint32_t bits) override
+    {
+        if (!address)
+            return std::nullopt;
+        uint8_t bytes[Number::most_bits / 8];
+        for (uint32_t at = 0; at < bits / 8; ++at)
+            bytes[at] = memory->read(shorten(address->low() + at));
+        return Number::from_bytes(bytes, bits / 8);
+    }
+    void store(const MaybeNumber &address, const MaybeNumber &value, uint32_t bits) override
+    {
+        if (!address || !value)
+        {
+            trace_.is_unknown = true;
+            return;
+        }
+        for (uint32_t at = 0; at < bits / 8; ++at)
+            memory->write(shorten(address->low() + at), uint8_t(extract(*value, at * 8, 8).low()));
+        // The function can do that itself, with an address that came back from a call.
+        const uint64_t distance = shorten(inputs_.stack - address->low());
+        if (distance < bits / 8 || shorten(0 - distance) < subject_.code.address_bits / 8)
+            inputs_.behaves = false;
+        // Others can find what is not in the frame.
+        if (bits == subject_.code.address_bits && distance - 1 >= 0x1000)
+            pointers_.push_back(value->low());
+    }
+    void call(const Call &call, const MaybeNumber &, const std::vector<MaybeNumber> &arguments,
+              RegisterFile &registers) override
+    {
+        Trace::Called called{arguments, registers, {}};
+        const uint32_t bytes = subject_.code.address_bits / 8;
+        const uint64_t stack = registers.read(subject_.stack())->low();
+        const auto write = [&](uint64_t address, uint64_t value, uint32_t size = 8)
+        {
+            for (uint32_t at = 0; at < size; ++at)
+                called.writes.emplace_back(shorten(address + at), uint8_t(value >> at * 8));
+        };
+        for (const MaybeNumber &argument : arguments)
+            if (argument)
+                pointers_.push_back(argument->low());
+        if (call.writes_memory)
+        {
+            // It writes where its arguments and those of other calls point to, to addresses
+            // that the function has stored, to what it knows itself, and to its own frame.
+            const auto write_to = [&](uint64_t pointer)
+            {
+                if (random_.happens(2) && !is_saved(pointer))
+                    write(pointer, random_.happens(2) ? pointer : random_.next(),
+                          subject_.written_bytes);
+            };
+            for (const MaybeNumber &argument : arguments)
+                if (argument)
+                    write_to(argument->low());
+            if (!pointers_.empty())
+                write_to(pointers_[random_.below(uint32_t(pointers_.size()))]);
+            if (random_.happens(2))
+                write(moved + 0x8000 + random_.below(5) * 8, random_.next());
+            write(stack - 8 - random_.below(4) * 8, random_.next());
+            // Now and then it does something that nobody expects.
+            if (!inputs_.behaves && random_.happens(12))
+                write(inputs_.stack - random_.below(72), random_.next());
+        }
+        for (const auto &[address, value] : called.writes)
+            memory->write(address, value);
+        const auto give = [&](const Place &place)
+        {
+            for (uint32_t at = 0; at < place.size;)
+            {
+                const uint32_t size =
+                    std::min(place.size - at, place.size % bytes == 0 ? bytes : 1u);
+                const Number value = !arguments.empty() && arguments[0] && random_.happens(3)
+                                         ? resize(*arguments[0], size * 8)
+                                         : Number(size * 8, random_.next() % 1000);
+                registers.write(place.offset + at, value);
+                at += size;
+            }
+        };
+        std::for_each(call.results.begin(), call.results.end(), give);
+        std::for_each(call.spoiled.begin(), call.spoiled.end(), give);
+        called.registers = registers;
+        trace_.calls.push_back(std::move(called));
+    }
+    MaybeNumber name(const Step &step, const Named &named,
+                     const std::vector<MaybeNumber> &operands) override
+    {
+        if (step.op == Op::outside)
+            return inputs_.invent(named.name + "@", trace_.visits.size(), step.bits);
+        std::vector<Number> of;
+        for (const MaybeNumber &operand : operands)
+        {
+            if (!operand)
+                return std::nullopt;
+            of.push_back(*operand);
+        }
+        return inputs_.named(named.name, step.bits, of);
+    }
+    uint64_t locate(uint64_t address) override { return inputs_.locate(address); }
+
+    std::shared_ptr<Snapshot> memory;
+
+  private:
+    static Number resize(const Number &value, uint32_t bits)
+    {
+        return bits <= value.bits() ? extract(value, 0, bits) : zero_extend(value, bits);
+    }
+    uint64_t shorten(uint64_t address) const
+    {
+        return address & mask_of(subject_.code.address_bits);
+    }
+    // The first saved register and the address to return to.
+    bool is_saved(uint64_t address) const
+    {
+        return address + 8 > inputs_.stack - 8 && address < inputs_.stack + 8;
+    }
+
+    const Subject &subject_;
+    Inputs &inputs_;
+    Trace &trace_;
+    Random random_;
+    // What other functions know.
+    std::vector<uint64_t> pointers_;
+};
+
+inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size_t most_visits)
+{
+    Trace trace;
+    Direct world(subject, inputs, trace, Random{mix(seed + 2)});
+    RegisterFile registers(subject.code.register_bytes);
+    for (size_t at = 0; at < subject.registers.size(); ++at)
+        registers.write(subject.registers[at]->place.offset, inputs.registers[at]);
+    for (uint32_t block = 0; trace.visits.size() < most_visits;)
+    {
+        const Outcome outcome = Machine(subject.single, world, registers).execute({block, 1});
+        if (trace.is_unknown)
+            break;
+        Trace::Visit visit;
+        visit.block = block;
+        for (const Register *each : subject.registers)
+            visit.registers.push_back(registers.read(each->place));
+        visit.memory = world.memory;
+        world.memory = std::make_shared<Snapshot>(visit.memory);
+        trace.visits.push_back(std::move(visit));
+        if (outcome.kind == Outcome::Kind::instruction)
+        {
+            block = uint32_t(outcome.next / 2);
+            continue;
+        }
+        trace.is_unknown = outcome.kind == Outcome::Kind::unknown;
+        trace.has_stopped = outcome.kind == Outcome::Kind::stop;
+        if (outcome.kind != Outcome::Kind::computed)
+            break;
+        // To a block that somebody found, or somewhere else.
+        const Code &code = subject.code;
+        const std::vector<Block::Target> &targets = code.blocks[block].targets;
+        const auto next = std::find_if(
+            targets.begin(), targets.end(),
+            [&](const Block::Target &target)
+            {
+                return inputs.locate(code.blocks[target.block].marks.at(0).address) == outcome.next;
+            });
+        if (next == targets.end())
+        {
+            trace.next = outcome.next;
+            break;
+        }
+        block = next->block;
+    }
+    return trace;
+}
+
+struct Numbers
+{
+    std::atomic<size_t> models{0}, passes{0}, runs{0}, visits{0}, calls{0}, ends{0}, refuted{0},
+        needed{0}, variables{0}, rounds{0}, limits{0}, assumptions{0};
+};
+
+// The model has to go the same way with the same values.
+class Follower : public Outside
+{
+  public:
+    Follower(const Subject &subject, Model &model, const Trace &trace, Inputs &inputs,
+             const std::string &name, Numbers &numbers)
+        : subject_(subject), model_(model), trace_(trace), inputs_(inputs), name_(name),
+          numbers_(numbers)
+    {
+    }
+
+    Number named(const std::string &name, uint32_t bits, const std::vector<Number> &of) override
+    {
+        return inputs_.named(name, bits, of);
+    }
+    uint64_t locate(uint64_t address) override { return inputs_.locate(address); }
+    Number invent(uint32_t, const std::string &name, uint32_t bits) override
+    {
+        return inputs_.invent(name, visit_, bits);
+    }
+    Snapshot::Pointer call(uint32_t, const Effect &effect, uint64_t,
+                           const std::vector<Number> &arguments, const Snapshot::Pointer &memory,
+                           std::vector<Number> &results) override
+    {
+        for (const auto &[place, result] : effect.results)
+            results.push_back(Number(place.size * 8));
+        // When numbers are not known anymore, or on a wrong way.
+        if (call_ >= trace_.calls.size() ||
+            trace_.calls[call_].arguments.size() != arguments.size())
+        {
+            is_wrong = !trace_.is_unknown || call_ < trace_.calls.size();
+            return memory;
+        }
+        const Trace::Called &called = trace_.calls[call_++];
+        ++numbers_.calls;
+        for (size_t at = 0; at < arguments.size(); ++at)
+            is_wrong = is_wrong || (called.arguments[at] && arguments[at] != *called.arguments[at]);
+        for (size_t at = 0; at < results.size(); ++at)
+            if (const MaybeNumber result = called.registers.read(effect.results[at].first))
+                results[at] = *result;
+        const auto after = std::make_shared<Snapshot>(memory);
+        for (const auto &[address, value] : called.writes)
+            after->write(address, value);
+        return after;
+    }
+    void visit(uint32_t block, const ModelNode &node, Evaluation &evaluation,
+               const Assumption *refuted) override
+    {
+        const size_t number = visit_++;
+        if (has_problem || number >= trace_.visits.size())
+            return;
+        if (refuted && inputs_.behaves && refuted->kind != Assumption::Kind::inside)
+        {
+            has_problem = true;
+            check(false, name_ + ", visit " + std::to_string(number) + ", block " +
+                             std::to_string(block) +
+                             ": an assumption is wrong: " + name_of(refuted->kind) + " #" +
+                             std::to_string(refuted->pointer->number));
+            return;
+        }
+        const Trace::Visit &expected = trace_.visits[number];
+        std::string problem;
+        if (is_wrong)
+            problem = "a call is wrong";
+        else if (expected.block != block)
+            problem = "it is in block " + std::to_string(block) + " instead of " +
+                      std::to_string(expected.block);
+        const bool is_last = number + 1 == trace_.visits.size();
+        for (size_t at = 0; at < subject_.registers.size() && problem.empty(); ++at)
+        {
+            const Register &each = *subject_.registers[at];
+            // Bytes that nobody can read before they change have no meaning in the model.
+            std::vector<uint32_t> bytes;
+            for (uint32_t byte = 0; byte < each.place.size; ++byte)
+                if (is_last
+                        ? (trace_.next || trace_.has_stopped) && !each.is_temporary
+                        : subject_.live[trace_.visits[number + 1].block][each.place.offset + byte])
+                    bytes.push_back(byte);
+            if (!expected.registers[at] || bytes.empty())
+                continue;
+            const Term term = node.end->read(each.place);
+            const Number value = evaluation.value_of(term);
+            for (uint32_t byte : bytes)
+                if (extract(value, byte * 8, 8) != extract(*expected.registers[at], byte * 8, 8))
+                    problem =
+                        "register " + each.name + " is wrong: #" + std::to_string(term->number);
+        }
+        // What this block has written, and now and then all that was written until now.
+        std::set<uint64_t> places;
+        for (const Snapshot *each = expected.memory.get(); each; each = each->before().get())
+        {
+            for (const auto &[address, value] : each->changes())
+                places.insert(address);
+            if (!is_last && number % 8 != 7)
+                break;
+        }
+        for (uint64_t address : places)
+        {
+            if (!problem.empty())
+                break;
+            const Term load = model_.terms.keep(
+                Op::load, 8,
+                {node.end->memory, model_.terms.number(subject_.code.address_bits, address)});
+            if (evaluation.value_of(load).low() != expected.memory->read(address))
+                problem = "memory is wrong at the stack pointer plus " +
+                          std::to_string(int64_t(address - inputs_.stack));
+        }
+        // Only one way out has a condition that holds.
+        if (problem.empty() && !refuted && !(is_last && (trace_.has_stopped || trace_.is_unknown)))
+        {
+            size_t ways = 0;
+            for (const ModelEdge &edge : node.edges)
+                ways += !evaluation.value_of(edge.condition).is_zero();
+            if (node.leave != ModelNode::Leave::no)
+                ways += !evaluation.value_of(node.leave_condition).is_zero();
+            if (ways != 1)
+                problem = std::to_string(ways) + " ways lead out of it";
+        }
+        ++numbers_.visits;
+        if (problem.empty())
+            return;
+        has_problem = true;
+        if (!refuted)
+            check(false, name_ + ", visit " + std::to_string(number) + ", block " +
+                             std::to_string(block) + ": " + problem);
+    }
+
+    bool is_wrong = false, has_problem = false;
+
+  private:
+    const Subject &subject_;
+    Model &model_;
+    const Trace &trace_;
+    Inputs &inputs_;
+    std::string name_;
+    Numbers &numbers_;
+    size_t visit_ = 0, call_ = 0;
+};
+
+inline void count_model(const Model &model, Numbers &numbers)
+{
+    ++numbers.models;
+    numbers.passes += model.passes;
+    numbers.assumptions += model.regions.assumptions().size();
+    for (const ModelNode &node : model.nodes)
+    {
+        numbers.variables += node.variables.size();
+        if (!node.variables.empty() && node.variables.back().kind == Variable::Kind::rounds)
+        {
+            ++numbers.rounds;
+            numbers.limits += node.variables.back().term->zeros != 0;
+        }
+    }
+}
+
+inline void check_run(const Subject &subject, Model &model, const std::string &name, uint64_t seed,
+                      size_t most_visits, Numbers &numbers)
+{
+    using Kind = ModelMachine::Outcome::Kind;
+    Inputs inputs(subject, seed);
+    const Trace trace = execute(subject, inputs, seed, most_visits);
+    if (trace.visits.empty())
+        return;
+    Follower follower(subject, model, trace, inputs, name, numbers);
+    ModelMachine machine(model, follower, std::make_shared<FirstMemory>(inputs));
+    for (size_t at = 0; at < subject.registers.size(); ++at)
+    {
+        const Term input = model.start.read(subject.registers[at]->place);
+        machine.set_input(model.terms.name_of(input), inputs.registers[at]);
+    }
+    const ModelMachine::Outcome outcome = machine.run(trace.visits.size());
+    ++numbers.runs;
+    numbers.refuted += outcome.refuted != nullptr;
+    numbers.needed += outcome.refuted && follower.has_problem;
+    if (outcome.refuted || follower.has_problem || trace.is_unknown)
+        return;
+    const bool is_end = trace.next || trace.has_stopped;
+    numbers.ends += is_end;
+    const bool leaves = outcome.kind == Kind::returns || outcome.kind == Kind::jumps;
+    check(trace.next          ? leaves && outcome.target == *trace.next
+          : trace.has_stopped ? outcome.kind == Kind::stops
+                              : outcome.kind == Kind::goes_on,
+          name + ": another end, " + std::to_string(int(outcome.kind)));
+}
+
+inline void print(const Numbers &numbers)
+{
+    std::printf("%zu functions, %zu passes, %zu variables, %zu loops with a count, %zu of them "
+                "with a limit, %zu assumptions\n",
+                numbers.models.load(), numbers.passes.load(), numbers.variables.load(),
+                numbers.rounds.load(), numbers.limits.load(), numbers.assumptions.load());
+    std::printf("%zu runs with %zu blocks and %zu calls, %zu to the end; %zu refuted an "
+                "assumption, %zu of them with another result\n",
+                numbers.runs.load(), numbers.visits.load(), numbers.calls.load(),
+                numbers.ends.load(), numbers.refuted.load(), numbers.needed.load());
+}
+} // namespace symbolic_tests

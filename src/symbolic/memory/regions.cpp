@@ -24,7 +24,15 @@ uint32_t count_cleared(uint64_t mask, uint32_t bits)
 
 const char *name_of(Assumption::Kind kind)
 {
-    return kind == Assumption::Kind::outside ? "outside" : "inside";
+    switch (kind)
+    {
+    case Assumption::Kind::outside:
+        return "outside";
+    case Assumption::Kind::inside:
+        return "inside";
+    default:
+        return "kept";
+    }
 }
 
 Term make_apart(Terms &t, Term a, uint32_t size_a, Term b, uint32_t size_b)
@@ -45,13 +53,19 @@ Regions::~Regions() { terms_.are_apart = nullptr; }
 void Regions::add_object(Term address, uint64_t before, uint64_t after)
 {
     objects_.push_back({address, before, after});
-    origins_[address] = bit_of(&objects_.back());
+    origins_[address] = bit_of(address);
 }
 
-Regions::Origins Regions::bit_of(const Object *object) const
+const Regions::Object &Regions::object_at(Term address) const
+{
+    return *std::find_if(objects_.begin(), objects_.end(),
+                         [&](const Object &each) { return each.address == address; });
+}
+
+Regions::Origins Regions::bit_of(Term object) const
 {
     for (size_t at = 0; at < objects_.size(); ++at)
-        if (&objects_[at] == object)
+        if (objects_[at].address == object)
             return Origins(1) << std::min<size_t>(at, most_objects);
     return 0;
 }
@@ -59,9 +73,8 @@ Regions::Origins Regions::bit_of(const Object *object) const
 void Regions::add_origin(Term input, const std::set<Term, IsOlder> &objects)
 {
     Origins &origins = origins_[input];
-    for (const Object &object : objects_)
-        if (objects.count(object.address) != 0)
-            origins |= bit_of(&object);
+    for (Term object : objects)
+        origins |= bit_of(object);
 }
 
 std::set<Term, IsOlder> Regions::find_origins(Term term)
@@ -69,7 +82,7 @@ std::set<Term, IsOlder> Regions::find_origins(Term term)
     const Origins origins = origins_of(term);
     std::set<Term, IsOlder> found;
     for (const Object &object : objects_)
-        if ((origins & bit_of(&object)) != 0)
+        if ((origins & bit_of(object.address)) != 0)
             found.insert(object.address);
     return found;
 }
@@ -78,12 +91,25 @@ Regions::Origins Regions::origins_of(Term term)
 {
     if (const auto found = origins_.find(term); found != origins_.end())
         return found->second;
-    for (Term each : list_terms({term}))
-        if (origins_.count(each) == 0)
+    // Only those below that are not known yet. The operands of each one come first.
+    std::vector<Term> open{term};
+    while (!open.empty())
+    {
+        const Term next = open.back();
+        const size_t before = open.size();
+        if (origins_.count(next) == 0)
+            for (Term operand : next->of)
+                if (origins_.count(operand) == 0)
+                    open.push_back(operand);
+        if (open.size() != before)
+            continue;
+        open.pop_back();
+        if (origins_.count(next) == 0)
         {
-            const Origins found = find(each);
-            origins_[each] = found;
+            const Origins found = find(next);
+            origins_[next] = found;
         }
+    }
     return origins_.at(term);
 }
 
@@ -156,98 +182,136 @@ Sum Regions::split(Term address) const
     return sum;
 }
 
-Regions::Based Regions::find_object(Term address, uint32_t size)
+std::optional<Location> Regions::locate(Term address, uint32_t size, Ranges *ranges)
 {
+    const uint32_t bits = address->bits;
+    if (bits > 64)
+        return std::nullopt;
     Sum sum = split(address);
-    const uint64_t mask = mask_of(address->bits);
+    const uint64_t mask = mask_of(bits);
     for (const Object &object : objects_)
     {
         const auto found = sum.factors.find(object.address);
-        if (found == sum.factors.end() || found->second != Number(address->bits, 1))
+        if (found == sum.factors.end() || found->second != Number(bits, 1))
             continue;
         sum.factors.erase(found);
-        Based based;
-        based.object = &object;
+        Location location;
+        location.object = object.address;
+        location.distance = (ranges ? *ranges : ranges_).range_of(sum);
         // Counted from the start of the object.
-        const Range range =
-            add(ranges_.range_of(sum), Range::one(address->bits, object.before & mask));
+        const Range range = add(location.distance, Range::one(bits, object.before));
         const uint64_t end = object.before + object.after;
-        based.is_inside = size <= end && range.is_within(0, end - size);
-        based.is_outside = range.is_within(end, (0 - uint64_t(size)) & mask);
-        return based;
+        location.is_inside = size <= end && range.is_within(0, end - size);
+        location.is_outside = range.is_within(end, (0 - uint64_t(size)) & mask);
+        return location;
     }
-    return {};
+    return std::nullopt;
 }
 
-bool Regions::are_apart(Term a, uint32_t size_a, Term b, uint32_t size_b)
+bool Regions::are_apart(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges *ranges)
 {
     if (IsOlder()(b, a))
     {
         std::swap(a, b);
         std::swap(size_a, size_b);
     }
+    // Answers for one place in the function are not kept.
+    if (ranges)
+        return decide(a, size_a, b, size_b, *ranges);
     const Places places{{a, size_a}, {b, size_b}};
     if (const auto found = answers_.find(places); found != answers_.end())
         return found->second;
     // While this one is open, the answer is the careful one.
     answers_[places] = false;
-    const bool answer = decide(a, size_a, b, size_b);
+    const bool answer = decide(a, size_a, b, size_b, ranges_);
     answers_[places] = answer;
     return answer;
 }
 
-bool Regions::decide(Term a, uint32_t size_a, Term b, uint32_t size_b)
+bool Regions::decide(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges &ranges)
 {
     const uint32_t bits = a->bits;
     if (bits > 64 || bits != b->bits || size_a == 0 || size_b == 0)
         return false;
     // The distance is in a range that leaves room for both.
     Sum distance = split(a);
-    for (const auto &[term, factor] : split(b).factors)
+    const Sum other = split(b);
+    for (const auto &[term, factor] : other.factors)
         distance.add(terms_, term, negate(factor));
-    distance.constant = subtract(distance.constant, split(b).constant);
-    if (ranges_.range_of(distance).is_within(size_b, (0 - uint64_t(size_a)) & mask_of(bits)))
+    distance.constant = subtract(distance.constant, other.constant);
+    if (ranges.range_of(distance).is_within(size_b, (0 - uint64_t(size_a)) & mask_of(bits)))
         return true;
 
-    const Based first = find_object(a, size_a), second = find_object(b, size_b);
-    if (first.object == second.object || first.is_outside || second.is_outside)
+    const std::optional<Location> first = locate(a, size_a, &ranges);
+    const std::optional<Location> second = locate(b, size_b, &ranges);
+    if ((!first && !second) || (first && second && first->object == second->object) ||
+        (first && first->is_outside) || (second && second->is_outside))
         return false;
     // Each object is apart from everything with another origin.
-    const auto is_separate = [&](const Based &based, Term other)
-    { return based.object && (origins_of(other) & bit_of(based.object)) == 0; };
+    const auto is_separate = [&](const std::optional<Location> &location, Term pointer)
+    { return location && (origins_of(pointer) & bit_of(location->object)) == 0; };
     const bool is_first = is_separate(first, b), is_second = is_separate(second, a);
     if (!is_first && !is_second)
         return false;
-    const Term condition = make_apart(terms_, a, size_a, b, size_b);
-    const auto use = [&](const Based &based, Term own, Term other)
+    const Assumption::Condition condition{make_apart(terms_, a, size_a, b, size_b), ranges.place()};
+    const auto use = [&](const Location &location, Term own, Term pointer)
     {
-        assume(Assumption::Kind::outside, *based.object, other, condition);
-        if (!based.is_inside)
-            assume(Assumption::Kind::inside, *based.object, own, condition);
+        assume(Assumption::Kind::outside, location.object, pointer, condition);
+        if (!location.is_inside)
+            assume(Assumption::Kind::inside, location.object, own, condition);
     };
-    if (is_first && (first.is_inside || !is_second || !second.is_inside))
-        use(first, a, b);
+    if (is_first && (first->is_inside || !is_second || !second->is_inside))
+        use(*first, a, b);
     else
-        use(second, b, a);
+        use(*second, b, a);
     return true;
 }
 
-void Regions::assume(Assumption::Kind kind, const Object &object, Term pointer, Term condition)
+bool Regions::is_private(Term address, uint32_t size, Ranges *ranges)
+{
+    const std::optional<Location> location = locate(address, size, ranges);
+    if (!location || location->is_outside)
+        return false;
+    if (!location->is_inside)
+        assume(Assumption::Kind::inside, location->object, address,
+               {make_inside(address, size, object_at(location->object)),
+                ranges ? ranges->place() : Ranges::everywhere});
+    return true;
+}
+
+Term Regions::make_inside(Term address, uint32_t size, const Object &object)
+{
+    // Above the address of the frame is what the caller has put there, and no array.
+    const uint64_t end = object.before != 0 ? object.before : object.after;
+    const Term start = terms_.subtract(object.address, terms_.number(address->bits, object.before));
+    return terms_.below(terms_.subtract(address, start),
+                        terms_.number(address->bits, end - size + 1));
+}
+
+void Regions::assume(Assumption::Kind kind, Term object, Term pointer,
+                     Assumption::Condition condition)
 {
     // The number does not matter.
-    Sum sum(pointer->bits);
-    sum.add(terms_, pointer);
-    if (std::any_of(sum.factors.begin(), sum.factors.end(),
-                    [](const auto &each) { return !each.second.is_zero(); }))
-        sum.constant = Number(pointer->bits);
-    pointer = sum.build(terms_);
+    if (pointer->bits != 0)
+    {
+        Sum sum(pointer->bits);
+        sum.add(terms_, pointer);
+        if (std::any_of(sum.factors.begin(), sum.factors.end(),
+                        [](const auto &each) { return !each.second.is_zero(); }))
+            sum.constant = Number(pointer->bits);
+        pointer = sum.build(terms_);
+    }
     auto found = std::find_if(
         assumptions_.begin(), assumptions_.end(), [&](const Assumption &each)
-        { return each.kind == kind && each.object == object.address && each.pointer == pointer; });
+        { return each.kind == kind && each.object == object && each.pointer == pointer; });
     if (found == assumptions_.end())
-        found = assumptions_.insert(found, {kind, object.address, pointer, {}});
-    if (std::find(found->conditions.begin(), found->conditions.end(), condition) ==
-        found->conditions.end())
+        found = assumptions_.insert(found, {kind, object, pointer, {}});
+    if (std::none_of(found->conditions.begin(), found->conditions.end(),
+                     [&](const Assumption::Condition &each)
+                     {
+                         return each.term == condition.term &&
+                                (each.place == condition.place || each.place == Ranges::everywhere);
+                     }))
         found->conditions.push_back(condition);
 }
 } // namespace chernobog::symbolic
