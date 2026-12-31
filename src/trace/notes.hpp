@@ -1,4 +1,5 @@
 #pragma once
+#include "comparisons.hpp"
 #include "coverage.hpp"
 #include "function_text.hpp"
 #include "request_parts.hpp"
@@ -18,7 +19,9 @@ enum class NoteMode : uint8_t
     // Everything, with where it comes from.
     detailed,
     // What there was last at a chosen event.
-    historical
+    historical,
+    // What differs between recordings.
+    differential
 };
 const char *name_of(NoteMode mode);
 // Throws std::invalid_argument for another name.
@@ -30,17 +33,17 @@ struct NoteOrder
     NoteMode mode = NoteMode::standard;
     // Only for `NoteMode::historical`.
     uint64_t event = 0;
+    // Not for `NoteMode::differential`.
     std::shared_ptr<const LoadedRecording> recording;
     // Which executions count. It must be about the program.
     FilterOrder filter;
+    // Only for `NoteMode::differential`, with what keeps comparisons. It must live longer.
+    SidesOrder sides;
+    Comparisons *comparisons = nullptr;
     std::shared_ptr<const FunctionText> text;
     // What the database has at the instructions of the sites, by their address.
     std::map<uint64_t, DatabaseCode> code;
 };
-// Reads the code of the database.
-NoteOrder make_note_order(NoteMode mode, uint64_t event,
-                          std::shared_ptr<const LoadedRecording> recording, FilterOrder filter,
-                          std::shared_ptr<const FunctionText> text, DatabaseReader &database);
 
 // How many different values are counted for a site.
 constexpr size_t most_noted_values = 256;
@@ -75,8 +78,12 @@ struct SiteFacts
     bool last_result = false;
 };
 
+struct DifferenceFacts;
 struct NoteFacts
 {
+    // Only for `NoteMode::differential`, which has nothing else.
+    std::shared_ptr<const DifferenceFacts> differences;
+
     // Whether the recording tells which executions did not complete.
     bool has_failures = false;
     // The code of the lines, with addresses of the database.
@@ -120,5 +127,5 @@ std::vector<Note> write_notes(const NoteOrder &order, const NoteFacts &facts,
                               DatabaseReader &database);
 // The notes of each line as one text, by the number of the line. When there is
 // too much for a line, the text ends with an ellipsis.
-std::map<uint32_t, std::string> join_notes(const std::vector<Note> &notes);
+std::map<uint32_t, std::string> join_notes(const std::vector<Note> &notes, NoteMode mode);
 } // namespace chernobog::trace

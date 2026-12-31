@@ -559,7 +559,7 @@ def check_main_menu(window):
     for _, _, title, _ in view.WINDOWS:
         require(title in texts, "%s in the menu: %s" % (title, texts))
     notes = submenu(menu, "Notes in the pseudocode")
-    require(menu_texts(notes) == [title for _, title in note_modes.MODES], menu_texts(notes))
+    require(menu_texts(notes) == [title for _, title, _ in note_modes.MODES], menu_texts(notes))
 
 
 def popup_texts(widget):
@@ -610,7 +610,7 @@ def check_menus(module, function):
     ida_kernwin.activate_widget(opened.ct, True)
     texts, notes = popup_texts(opened.ct)
     require(texts[: len(titles)] == titles, "the menu of the pseudocode: %s" % texts)
-    wanted = [(title, mode == "detailed") for mode, title in note_modes.MODES]
+    wanted = [(title, mode == "detailed") for mode, title, _ in note_modes.MODES]
     require(notes == wanted, "the notes in it: %s" % notes)
     module.choose_notes("off")
 
@@ -651,6 +651,13 @@ def check_notes(module, events):
     for event in (events[5], events[-5]):
         module.hub.choose_event(module.hub.active(), event["event"])
         wait_until(lambda: ask("annotations")["event"] == event["event"], "the notes follow")
+    # There is only one recording.
+    explained, explain = [], actions.explain
+    actions.explain = explained.append
+    module.choose_notes("differential")
+    actions.explain = explain
+    require(explained == [note_modes.NO_OTHER], "what is missing: %s" % explained)
+    require(ask("annotations")["mode"] == "historical", "the notes stay as they were")
     module.choose_notes("off")
     module.hub.choose_event(module.hub.active(), events[0]["event"])
     wait(300)

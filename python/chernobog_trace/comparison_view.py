@@ -14,6 +14,7 @@ from .comparison import (
     WITH_PLACES,
     choices,
     count_summary,
+    default_sides,
     divergence_text,
     explain,
     make_question,
@@ -105,7 +106,7 @@ class SideBar(QtWidgets.QWidget):
 
 
 class CompareWindow(TraceWindow):
-    """`windows` opens the other ones: `show_event`."""
+    """`windows` shows things elsewhere: `show_event`, `choose_notes` and `follow_sides`."""
 
     title = TITLE
 
@@ -129,7 +130,7 @@ class CompareWindow(TraceWindow):
     def build(self):
         self.bars = {side: SideBar(side) for side in SIDES}
         for bar in self.bars.values():
-            bar.changed.connect(self.apply)
+            bar.changed.connect(self.apply_sides)
         swap = make_button("⇄", self.swap, "Exchange A and B")
         swap.setMaximumWidth(40)
         self.facts = make_label()
@@ -137,6 +138,11 @@ class CompareWindow(TraceWindow):
             "Show the first divergence",
             self.show_divergence,
             "Go to the last instruction that both sides ran before they part",
+        )
+        self.annotate = make_button(
+            "Show in the pseudocode",
+            lambda: self.windows.choose_notes("differential"),
+            "Tell in the text of functions what differs between A and B, also when they change",
         )
         self.tabs = QtWidgets.QTabBar()
         self.tabs.setExpanding(False)
@@ -170,7 +176,7 @@ class CompareWindow(TraceWindow):
         top.addLayout(bars, 1)
         top.addWidget(swap)
         layout.addLayout(top)
-        row = make_row(self.facts, self.first)
+        row = make_row(self.facts, self.first, self.annotate)
         row.setStretch(0, 1)
         layout.addLayout(row)
         layout.addWidget(self.tabs)
@@ -199,20 +205,17 @@ class CompareWindow(TraceWindow):
         if self.has_choices or not entries:
             self.has_choices = bool(entries)
             return
-        # At first, the active recording and the next one.
         self.has_choices = True
-        active = {"recording": self.hub.active()}
-        numbers = [options for _, options in entries if options and "recording" in options]
-        others = [options for options in numbers if options != active]
-        self.bars["a"].recordings.choose(active)
-        self.bars["b"].recordings.choose(others[0] if others else active)
+        active, other = default_sides(self.hub.rows, self.hub.active())
+        self.bars["a"].recordings.choose({"recording": active})
+        self.bars["b"].recordings.choose({"recording": active if other is None else other})
 
     def choose(self, recordings, parts=(("", ""), ("", ""))):
         """Compares two recordings, or parts of them: names of `PARTS` with their texts."""
         for bar, number, (kind, text) in zip(self.bars.values(), recordings, parts):
             bar.recordings.choose({"recording": number})
             bar.show_part(kind, text)
-        self.apply()
+        self.apply_sides()
 
     def show_place(self, text):
         """Shows what differs at an address or in a function."""
@@ -227,31 +230,40 @@ class CompareWindow(TraceWindow):
         bar = self.bars[side]
         bar.recordings.choose({"recording": number})
         bar.show_part("call", str(invocation))
-        self.apply()
+        self.apply_sides()
 
     def swap(self):
         bars = self.bars["a"], self.bars["b"]
         states = [bar.state() for bar in bars]
         for bar, state in zip(bars, reversed(states)):
             bar.show_state(state)
-        self.apply()
+        self.apply_sides()
+
+    def recordings(self):
+        """The numbers of the recordings of both sides."""
+        return [
+            recordings_of(bar.recordings.options(), self.hub.rows) for bar in self.bars.values()
+        ]
+
+    def chosen_sides(self):
+        """The first recording, and the options that tell what is on both sides.
+
+        Throws ValueError when something is missing.
+        """
+        sides = self.recordings()
+        if not all(sides):
+            raise ValueError(NO_RECORDING)
+        return make_question(sides, [bar.options() for bar in self.bars.values()])
 
     def question(self):
         """The recording and the options for it, or nothing after telling what is missing."""
-        sides = [
-            recordings_of(bar.recordings.options(), self.hub.rows) for bar in self.bars.values()
-        ]
-        if not all(sides):
-            self.message.setText(NO_RECORDING)
-            return None
         try:
-            parts = [bar.options() for bar in self.bars.values()]
-            number, options = make_question(sides, parts)
+            number, options = self.chosen_sides()
             options.update(self.table_options())
         except ValueError as error:
             self.message.setText(sentence(str(error)))
             return None
-        self.sides = sides
+        self.sides = self.recordings()
         return number, options
 
     def name(self):
@@ -284,6 +296,11 @@ class CompareWindow(TraceWindow):
     def apply(self):
         """Shows what the user has chosen."""
         self.load()
+
+    def apply_sides(self):
+        """The same for other sides, also in the pseudocode when it compares."""
+        self.apply()
+        self.windows.follow_sides()
 
     def show_nothing(self):
         self.shown = self.loaded = self.answer = self.next = None

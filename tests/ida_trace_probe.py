@@ -360,8 +360,9 @@ def check_texts(recording):
             "the texts of %x" % address,
         )
         for entry in listed["rows"][:50]:
+            # The database can have a function without its end.
             function = ida_funcs.get_func(int(entry["database_call"], 16))
-            require(function and function.start_ea == address, "the place in %x" % address)
+            require(not function or function.start_ea == address, "the place in %x" % address)
             require(entry["call"] <= entry["event"], "the order of a call and a text")
     print("[chernobog][trace] %d texts, %d constants" % (found["count"], constants))
     return found["count"]
@@ -518,10 +519,14 @@ def check_uses(recording, row):
         first = int(access["address"], 16)
         options = {name: row[name] for name in ("lane", "space") if row[name] is not None}
         options[kind + "s"] = "%#x:%#x" % (first, first + access["size"])
-        events = answer("events", recording, limit=40, **options)["rows"]
+        events = [row["event"] for row in answer("events", recording, limit=40, **options)["rows"]]
         same = sorted({use["event"] for use in found["rows"]})
+        if any(use.get("physical_address") for use in found["rows"]):
+            # Other address spaces of a machine can have the same memory.
+            events = [event for event in events if event <= same[-1]]
+            same = [event for event in same if event in events]
         require(
-            same == [event["event"] for event in events][: len(same)] and len(same) > 0,
+            same == events[: len(same)] and len(same) > 0,
             "what used the memory at %s" % access["address"],
         )
         last = answer(
@@ -743,14 +748,22 @@ def check_notes(recording, rows):
     check_mode("historical", event=rows[len(rows) // 2]["first"])
     require(error_of("annotations", recording, mode="historical") is None, "the event stays")
     require(error_of("annotations", recording, mode="much") == "invalid", "an unknown mode")
+    # The recording against itself, and its two halves.
+    for address in plain:
+        same = answer("notes", recording, function=address, mode="differential", against=recording)
+        texts = [line["text"] for line in same["lines"]]
+        require(texts in (["no difference"], ["not observed"]), "%#x: %s" % (address, texts))
+    middle = answer("events", recording, count=True)["count"] // 2
+    halves = dict(against=recording, a_events=":%d" % middle, b_events="%d:" % middle)
+    different = check_mode("differential", **halves)
     answer("annotations", 0, mode="off")
     for address, lines in plain.items():
         require(read(address) == lines, "the text of %#x without notes" % address)
     # The caller detaches the recording.
     check_mode("standard")
     print(
-        "[chernobog][trace] notes of %d functions, %d compared facts, %d lines with counts"
-        % (len(plain), compared, minimal)
+        "[chernobog][trace] notes of %d functions, %d compared facts, %d lines with counts, "
+        "%d lines that differ between the halves" % (len(plain), compared, minimal, different)
     )
     return read, plain
 

@@ -142,11 +142,18 @@ function, with `parameter` and `type`, and a readable `text` for each value.
 
 | Function | Options |
 |---|---|
-| `chernobog_trace_annotations(recording, options)` | `mode`: `minimal`, `standard`, `detailed`, `historical` with `event`, or `off`. `filter`: an object with filters. Without options, it tells what is shown |
+| `chernobog_trace_annotations(recording, options)` | `mode`: `minimal`, `standard`, `detailed`, `historical` with `event`, `differential`, or `off`. `filter`: an object with filters. Without options, it tells what is shown |
 | `chernobog_trace_notes(recording, options)` | `function`, and the options above. Returns the notes as text |
 | `chernobog_trace_variables(recording, options)` | `function` |
 | `chernobog_trace_overlay(recording, options)` | `coverage`: an object with options of `chernobog_trace_coverage`. `colors`, `palette`, `opacity`, `unobserved`, `views`, `background`. `off`. Without options, it tells what is shown |
 | `chernobog_trace_bookmarks(recording, options)` | `set` with `name`, `note`, `color` and `group`; `remove`; `remove_group`; `export`; `import`, with `replace` |
+
+In the mode `differential`, `recording` is the first one of side A, and `against`, `with`,
+`by_name`, `everything` and the parts of both sides mean the same as when you
+[compare recordings](#compare-recordings). `against` is needed, and there is no `filter`.
+The answers have `a_recordings` and `b_recordings`. Options that are missing stay as they
+were, but a `mode` chooses the recordings again: `0` is the active one, also when another
+one becomes active later.
 
 See [pseudocode notes](../../guides/recordings/pseudocode-notes.md) and
 [coverage colors](../../guides/recordings/coverage.md#colors-in-the-windows-of-ida).

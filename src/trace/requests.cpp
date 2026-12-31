@@ -4,6 +4,7 @@
 #include "call_request.hpp"
 #include "code_request.hpp"
 #include "comparison_request.hpp"
+#include "comparisons.hpp"
 #include "coverage_request.hpp"
 #include "note_request.hpp"
 #include "overlay_request.hpp"

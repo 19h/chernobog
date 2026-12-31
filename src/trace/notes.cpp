@@ -1,46 +1,21 @@
-#include "notes.hpp"
+#include "note_differences.hpp"
+#include "note_text.hpp"
 #include "observation.hpp"
-#include "report_parts.hpp"
 #include "value_text.hpp"
 #include <algorithm>
 
 namespace chernobog::trace
 {
+using namespace note_text;
 namespace
 {
-const std::string separator = u8" \u00b7 ", times = u8" \u00d7 ", dash = u8"\u2013",
-                  arrow = u8"\u2192 ", ellipsis = u8"\u2026";
 // How many different values a line shows with their counts.
 constexpr size_t listed_values = 3;
 // What a line shows at most.
 constexpr size_t most_notes = 6, most_width = 160;
 
-constexpr const char *mode_names[] = {"off", "minimal", "standard", "detailed", "historical"};
-
-// With a comma after each three digits.
-std::string count_text(uint64_t count)
-{
-    std::string text = std::to_string(count);
-    for (size_t at = text.size(); at > 3; at -= 3)
-        text.insert(at - 3, 1, ',');
-    return text;
-}
-
-std::string count_text(uint64_t count, const std::string &one, const std::string &several)
-{
-    return count_text(count) + ' ' + (count == 1 ? one : several);
-}
-
-std::string event_text(uint64_t event) { return '#' + count_text(event); }
-
-std::string join(const std::vector<std::string> &parts)
-{
-    std::string text;
-    for (const std::string &part : parts)
-        if (!part.empty())
-            text += (text.empty() ? "" : separator) + part;
-    return text;
-}
+constexpr const char *mode_names[] = {"off",      "minimal",    "standard",
+                                      "detailed", "historical", "differential"};
 
 class NoteWriter
 {
@@ -90,8 +65,8 @@ class NoteWriter
         if (!all.matching)
             return all.different ? "other code ran here" : "not observed";
         // Those that faulted would seem to have had an effect.
-        return join({write(all.highest),
-                     all.failures ? count_text(all.failures) + " did not complete" : ""});
+        return join_parts({write(all.highest),
+                           all.failures ? count_text(all.failures) + " did not complete" : ""});
     }
 
     Note &add(Note::Kind kind, uint32_t line, uint64_t address, std::string text)
@@ -146,13 +121,6 @@ class NoteWriter
             write_value(site, facts);
     }
 
-    static Note::Kind kind_of(const Site &site)
-    {
-        return site.kind == Site::Kind::branch ? Note::Kind::branch
-               : site.kind == Site::Kind::call ? Note::Kind::call
-                                               : Note::Kind::value;
-    }
-
     void write_branch(const Site &site, const SiteFacts &facts)
     {
         const uint64_t all = facts.when_true + facts.when_false;
@@ -164,7 +132,7 @@ class NoteWriter
                      "False " + count_text(facts.when_false)};
         if (facts.unclear)
             parts.push_back("unknown " + count_text(facts.unclear));
-        Note &note = add(Note::Kind::branch, site.line, site.address, join(parts));
+        Note &note = add(Note::Kind::branch, site.line, site.address, join_parts(parts));
         note.details = {title_of(site) + ": true " + count_text(facts.when_true) + ", false " +
                         count_text(facts.when_false)};
         if (facts.unclear)
@@ -191,9 +159,9 @@ class NoteWriter
             parts.front() += ' ' + arrow + address_text(facts.values.front());
         else if (site.is_indirect && facts.distinct != size_t(0))
             parts.push_back(distinct_text(facts) + " observed destinations");
-        Note &note = add(Note::Kind::call, site.line, site.address, join(parts));
+        Note &note = add(Note::Kind::call, site.line, site.address, join_parts(parts));
         note.label = site.label;
-        note.details = {title_of(site) + ": " + join(parts)};
+        note.details = {title_of(site) + ": " + join_parts(parts)};
         if (site.is_indirect)
             add_values(note, facts, [&](const SeenValue &seen) { return address_text(seen); });
     }
@@ -246,18 +214,10 @@ class NoteWriter
             std::vector<std::string> parts;
             for (const SeenValue &seen : facts.values)
                 parts.push_back(value_text(seen, look) + times + count_text(seen.count));
-            return join(parts);
+            return join_parts(parts);
         }
-        const auto &range = statistics.range;
-        if (!range || look.kind == NumberLook::Kind::address ||
-            look.kind == NumberLook::Kind::floating)
-            return distinct_text(facts) + " different values";
-        if (look.is_signed)
-            return signed_text(range->lowest_signed) + dash + signed_text(range->highest_signed);
-        const bool is_large = range->highest >> 32;
-        const auto show = [&](uint64_t number)
-        { return is_large ? hexadecimal(number) : std::to_string(number); };
-        return show(range->lowest) + dash + show(range->highest);
+        const std::string range = range_text(statistics.range, look);
+        return range.empty() ? distinct_text(facts) + " different values" : range;
     }
 
     void write_value(const Site &site, const SiteFacts &facts)
@@ -282,7 +242,7 @@ class NoteWriter
         }
         else if (!is_telling(facts, site.look))
             parts.clear();
-        Note &note = add(Note::Kind::value, site.line, site.address, join(parts));
+        Note &note = add(Note::Kind::value, site.line, site.address, join_parts(parts));
         note.label = site.label;
         note.place = site.place;
         note.details = {title_of(site) + ": " +
@@ -308,11 +268,6 @@ class NoteWriter
                                                    : first + dash + event_text(*statistics.last);
     }
 
-    static std::string labelled(const Site &site, const std::string &text)
-    {
-        return site.is_obvious || site.label.empty() ? text : site.label + ' ' + text;
-    }
-
     template <typename Show> void add_values(Note &note, const SiteFacts &facts, Show show)
     {
         for (const SeenValue &seen : facts.values)
@@ -321,27 +276,6 @@ class NoteWriter
         const size_t others = facts.distinct ? *facts.distinct - facts.values.size() : 0;
         if (others)
             note.details.push_back("  " + count_text(others, "other value", "other values"));
-    }
-
-    // For people who see it without the line.
-    static std::string title_of(const Site &site)
-    {
-        const std::string where = " at " + hexadecimal(site.address);
-        if (site.kind == Site::Kind::branch)
-            return "condition" + where;
-        const std::string name = site.label.empty() ? "" : site.label + ", ";
-        if (site.kind == Site::Kind::call)
-            return name + "call" + where;
-        const size_t colon = site.place.find(':');
-        const std::string what = site.place.substr(0, colon);
-        const std::string moment = colon == std::string::npos ? "" : site.place.substr(colon + 1);
-        if (what == "read" || what == "write")
-            return name + "memory " + (what == "read" ? "that is read" : "that is written") + where;
-        return name + what +
-               (moment == "after"      ? " after the instruction"
-                : moment == "returned" ? " when the call has returned"
-                                       : " before the instruction") +
-               where;
     }
 
     void write_last(const Site &site, const SiteFacts &facts)
@@ -387,8 +321,8 @@ NoteMode parse_note_mode(const std::string &name)
     for (size_t mode = 0; mode < std::size(mode_names); ++mode)
         if (name == mode_names[mode])
             return NoteMode(mode);
-    throw std::invalid_argument("\"mode\" must be \"off\", \"minimal\", \"standard\", \"detailed\" "
-                                "or \"historical\", but not \"" +
+    throw std::invalid_argument("\"mode\" must be \"off\", \"minimal\", \"standard\", "
+                                "\"detailed\", \"historical\" or \"differential\", but not \"" +
                                 name + "\"");
 }
 
@@ -401,11 +335,14 @@ const char *name_of(Note::Kind kind)
 std::vector<Note> write_notes(const NoteOrder &order, const NoteFacts &facts,
                               DatabaseReader &database)
 {
-    return NoteWriter(order, facts, database).write();
+    return facts.differences ? write_differences(order, *facts.differences, database)
+                             : NoteWriter(order, facts, database).write();
 }
 
-std::map<uint32_t, std::string> join_notes(const std::vector<Note> &notes)
+std::map<uint32_t, std::string> join_notes(const std::vector<Note> &notes, NoteMode mode)
 {
+    // The sides already have the usual one between them.
+    const std::string between = mode == NoteMode::differential ? "; " : separator;
     struct Line
     {
         std::vector<std::string> parts;
@@ -418,7 +355,7 @@ std::map<uint32_t, std::string> join_notes(const std::vector<Note> &notes)
         if (note.text.empty())
             continue;
         Line &line = lines[note.line];
-        const size_t width = width_of(note.text) + width_of(separator);
+        const size_t width = width_of(note.text) + width_of(between);
         if (!line.is_full && line.parts.size() < most_notes &&
             (line.parts.empty() || line.width + width <= most_width))
         {
@@ -433,7 +370,7 @@ std::map<uint32_t, std::string> join_notes(const std::vector<Note> &notes)
     }
     std::map<uint32_t, std::string> texts;
     for (const auto &[number, line] : lines)
-        texts.emplace(number, join(line.parts));
+        texts.emplace(number, join_parts(line.parts, between));
     return texts;
 }
 } // namespace chernobog::trace

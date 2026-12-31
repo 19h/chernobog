@@ -7,12 +7,6 @@ namespace chernobog::trace
 {
 namespace
 {
-int64_t extend_sign(uint64_t number, size_t size)
-{
-    const unsigned unused = size < 8 ? unsigned(64 - 8 * size) : 0;
-    return int64_t(number << unused) >> unused;
-}
-
 std::string float_text(const ObservedValue &value)
 {
     double number = 0;
@@ -35,6 +29,13 @@ std::string float_text(const ObservedValue &value)
 } // namespace
 
 std::string hexadecimal(uint64_t number) { return *Value::address(number).get_text(); }
+
+int64_t signed_number(const ObservedValue &value)
+{
+    const size_t size = value.bytes.size();
+    const unsigned unused = size && size < 8 ? unsigned(64 - 8 * size) : 0;
+    return int64_t(value.number() << unused) >> unused;
+}
 
 std::string signed_text(int64_t number)
 {
@@ -75,7 +76,7 @@ std::string value_text(const ObservedValue &value, const std::optional<uint64_t>
             return address_text(value, address, database);
         break;
     }
-    return look.is_signed ? signed_text(extend_sign(number, size))
+    return look.is_signed ? signed_text(signed_number(value))
            : number >> 32 ? hexadecimal(number)
                           : std::to_string(number);
 }

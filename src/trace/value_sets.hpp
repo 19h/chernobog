@@ -60,8 +60,11 @@ class ValueSet
         else
             add_entry({value, 1, event});
     }
+    // Several times the same value. Only the first event is known, so that `last_event` and
+    // `last` do not count.
+    void add(const Entry &entry);
     // There was one, but the recording does not have it.
-    void add_unknown() { ++unknown_; }
+    void add_unknown(uint64_t count = 1) { unknown_ += count; }
     void add(const ValueSet &other);
 
     uint64_t known() const { return known_; }

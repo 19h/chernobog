@@ -97,8 +97,8 @@ the line `[chernobog] build=...` in the Output window with the build.
 
 ## Recordings from end to end
 
-`tests/trace_acceptance.py` records a small program and a small kernel with rax and checks
-the answers instruction by instruction:
+`tests/trace_acceptance.py` records two small programs and a small kernel with rax, one of
+the programs with different arguments, and checks the answers instruction by instruction:
 
 ```sh
 python3 tests/trace_acceptance.py --rax DIRECTORY --tool build-trace/chernobog-trace \

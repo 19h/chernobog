@@ -474,9 +474,8 @@ class TraceModule(ida_idaapi.plugmod_t):
         """Adds a menu with the modes of the notes in the pseudocode."""
         from chernobog_trace.note_modes import MODES
 
-        for mode, title in MODES:
+        for mode, title, tip in MODES:
             name = NOTES_ACTION + mode
-            tip = "Show what the active recording tells about the lines of functions"
             handler = Action(self.choose_notes, mode)
             flags = ida_kernwin.ADF_CHECKABLE
             self.add_action(name, title, handler, tip, NOTES_PATH, flags)
@@ -493,6 +492,10 @@ class TraceModule(ida_idaapi.plugmod_t):
     def choose_notes(self, mode):
         self.find_notes().choose(mode)
         self.check_notes()
+
+    def follow_sides(self):
+        """Tells the notes that the comparison is about something else."""
+        self.find_notes().follow_sides()
 
     def check_notes(self, mode=None):
         """Marks the mode that is used."""

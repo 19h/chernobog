@@ -2,6 +2,8 @@
 #include "alignment.hpp"
 #include "compared_texts.hpp"
 #include "compared_values.hpp"
+#include "used_pages.hpp"
+#include <deque>
 #include <memory>
 
 // What differs between two executions, or between two groups of them. The first side is
@@ -109,6 +111,9 @@ class Comparison
     const Sides &sides() const { return sides_; }
     const Store &store(const ComparedPart &part) const { return places_.store(part.recording); }
 
+    // The memory that a recording used, by its number in `places`.
+    const UsedPages &used_pages(size_t recording) const;
+
     // How many instructions the parts of a side have.
     const std::array<uint64_t, 2> &instructions(Progress *progress = nullptr) const;
     // Whether the parts of a side have every instruction that ran, so that what they do
@@ -166,6 +171,8 @@ class Comparison
 
     const CommonPlaces places_;
     const Sides sides_;
+    // By recording.
+    mutable std::deque<Once<UsedPages>> used_pages_;
     mutable Once<std::array<uint64_t, 2>> instructions_;
     mutable Once<std::array<bool, 2>> is_complete_;
     mutable Once<std::vector<ComparedCode>> code_;

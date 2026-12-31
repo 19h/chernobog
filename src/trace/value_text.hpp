@@ -5,6 +5,8 @@
 namespace chernobog::trace
 {
 std::string hexadecimal(uint64_t number);
+// The number that a value of at most eight bytes is when its highest bit is a sign.
+int64_t signed_number(const ObservedValue &value);
 // Decimal unless it is large, because larger numbers are rarely amounts.
 std::string signed_text(int64_t number);
 

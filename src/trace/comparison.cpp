@@ -119,8 +119,14 @@ Agreement ComparedCode::agreement() const
 
 Comparison::Comparison(std::vector<ComparedRecording> recordings, Sides sides, bool by_name,
                        Progress *progress)
-    : places_(std::move(recordings), by_name, progress), sides_(std::move(sides))
+    : places_(std::move(recordings), by_name, progress), sides_(std::move(sides)),
+      used_pages_(places_.recordings().size())
 {
+}
+
+const UsedPages &Comparison::used_pages(size_t recording) const
+{
+    return used_pages_[recording].get([&] { return UsedPages(places_.store(recording)); });
 }
 
 const std::array<uint64_t, 2> &Comparison::instructions(Progress *progress) const

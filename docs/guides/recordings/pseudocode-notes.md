@@ -24,6 +24,7 @@ pseudocode:
 | Results and values | `standard` | Results of conditions and calls, and the values that variables, arguments and memory got |
 | Everything, with places and events | `detailed` | Also what is read from memory, where each value was in the machine, and the first and last event |
 | The past of the current event | `historical` | For each line the last time that it ran before the current event, and its values then |
+| Differences between recordings | `differential` | [What differs](#what-differs-between-recordings) between two recordings, or two groups of them |
 
 Point at a line for a hint with more: the most frequent values and their events.
 
@@ -34,9 +35,43 @@ In the mode `historical` the notes follow the current event of the
 trace("annotations", 0, mode="standard")
 trace("annotations", 0, mode="standard", filter={"context": 3})   # only one thread
 trace("annotations", 0, mode="historical", event=1200)
+trace("annotations", 1, mode="differential", against=2)
 trace("annotations", 0, mode="off")
 trace("notes", 0, function=here())["lines"]                       # as text
 ```
+
+## What differs between recordings
+
+The two recordings of the [comparison guide](compare.md#questions) show this in the
+function `inspect`:
+
+```c
+__int64 __fastcall inspect(_BYTE *a1)  // A entered 3 times · B 4 times
+  v1 = measure(a1);  // A 3 calls · B 4 calls; v1 A {0, 3, 10} · B {2, 3, 12}
+  if ( v1 <= 10 )  // A 100% true · B 75.0% true
+      result = 0;  // only in A: 1 execution
+```
+
+The notes compare what the window [Compare Recordings](compare.md#the-window) compares, and
+follow it when you choose something else there. While it is closed, they compare the active
+recording with the next one.
+
+A line shows only what differs. The hint has both sides with all counts, their number per
+million instructions, their shares, and the first event of each value.
+
+| Text | Meaning |
+|---|---|
+| `{0, 3, 10}`, `1–10` | The different values, or from the lowest to the highest one when there are more than four. Not how often each occurred |
+| `memory` | An address of the stack, the heap or other memory. Nothing tells which of them correspond |
+| `?` | A value that the recording does not tell |
+| `only in A: …` | The function, the line or the value was not observed on side B |
+| `no difference` | Behind the name of the function: all observations are the same |
+| `only frequencies differ` | The same lines ran with the same values, but not equally often. See the hints |
+| `no difference between the groups` | The recordings of a [group](compare.md#groups) differ among themselves, but not more than the groups do |
+
+What is missing on one side can still have happened there when its recording is not
+complete. The hint of the function tells it. Values with more than 65,536 different numbers
+are not compared; then a line has only their ranges.
 
 ## A line without a note
 

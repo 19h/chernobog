@@ -14,7 +14,9 @@ import json
 import os
 import sys
 
+import ida_hexrays
 import ida_kernwin
+import ida_lines
 import idc
 from PySide6 import QtCore, QtWidgets
 
@@ -315,6 +317,63 @@ def check_other_ways(module, window):
     window.choose((1, 2))
 
 
+def check_notes(module, window):
+    """The pseudocode tells what differs between the sides, also when they change."""
+    if not ida_hexrays.init_hexrays_plugin():
+        return
+    rows = ask("compare", 1, against=2, show="branches")["rows"]
+    place = next(row["database_address"] for row in rows if row["database_address"])
+    function = function_start(int(place, 16))
+    opened = ida_hexrays.open_pseudocode(function, 0)
+
+    def text():
+        return [ida_lines.tag_remove(line.line) for line in opened.cfunc.get_pseudocode()]
+
+    def check(number, **sides):
+        settings = ask("annotations")
+        require(not settings["problem"], "the notes: %s" % settings["problem"])
+        wanted = ask("notes", number, function=function, mode="differential", **sides)
+        for name in ("a_recordings", "b_recordings"):
+            require(settings[name] == wanted[name], "%s: %s" % (name, settings[name]))
+        notes = {line["line"]: "  // " + line["text"] for line in wanted["lines"]}
+        lines = [line + notes.get(at, "") for at, line in enumerate(plain)]
+        wait_until(lambda: text() == lines, "the notes %s" % sides)
+        return notes
+
+    def end_of(note):
+        return note.replace("A ", "").replace("B ", "")
+
+    module.choose_notes("off")
+    plain = text()
+    require(not any("  // " in line for line in plain), "no notes")
+    window.choose((1, 2))
+    window.annotate.click()
+    notes = check(1, against=2)
+    require(any("A " in note and "B " in note for note in notes.values()), "%s" % notes)
+    window.swap()
+    swapped = check(2, against=1)
+    require(set(swapped) == set(notes) and swapped != notes, "the other way round")
+    window.bars["a"].show_part("events", ":100")
+    window.bars["a"].changed.emit()
+    check(2, against=1, a_events=":100")
+    # The rows of the window say nothing about the notes.
+    version = ask("list")["revision"]
+    open_table(window, "code")
+    window.show_place("")
+    require(ask("list")["revision"] == version, "another table does not change the notes")
+    window.choose((1, 1))
+    notes = check(1, against=1)
+    require(all("no difference" in note for note in notes.values()), "itself: %s" % notes)
+    # Without the window, it is the active recording and the next one.
+    module.comparison = None
+    module.choose_notes("differential")
+    module.comparison = window
+    check(1, against=2)
+    window.choose((1, 2))
+    module.choose_notes("off")
+    wait_until(lambda: text() == plain, "no notes any more")
+
+
 def use_window():
     module = view.TraceModule()
     require(ida_kernwin.process_ui_action(view.COMPARE_ACTION), "the action does not work")
@@ -345,6 +404,7 @@ def use_window():
     check_groups(window)
     check_same(window)
     check_other_ways(module, window)
+    check_notes(module, window)
     say(", ".join("%s %d" % entry for entry in counts.items()))
 
     for number in (1, 2):

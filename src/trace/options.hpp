@@ -25,6 +25,8 @@ class Options
     explicit Options(Value object);
 
     bool has(const std::string &name) const;
+    // Whether all members are missing.
+    bool is_empty() const;
     // False when it is missing.
     bool flag(const std::string &name);
     // Large numbers can also be text, as in the results.

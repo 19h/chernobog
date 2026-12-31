@@ -41,6 +41,18 @@ void ValueSet::add_entry(const Entry &entry)
     }
 }
 
+void ValueSet::add(const Entry &entry)
+{
+    if (!entry.count)
+        return;
+    note(entry.value, entry.event);
+    known_ += entry.count - 1;
+    if (is_many_)
+        checksum_ += entry.count * checksum_of(entry.value);
+    else
+        add_entry(entry);
+}
+
 void ValueSet::add(const ValueSet &other)
 {
     known_ += other.known_;

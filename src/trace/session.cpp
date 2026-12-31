@@ -1,5 +1,5 @@
 #include "session.hpp"
-#include "comparison_request.hpp"
+#include "comparisons.hpp"
 #include "note_request.hpp"
 #include "overlay.hpp"
 #include <algorithm>

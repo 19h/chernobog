@@ -211,7 +211,7 @@ void Annotator::annotate(cfunc_t &function)
     }
     // Names can have changed since the last time.
     entry.notes = write_notes(reading->order, *reading->facts, reader_);
-    for (const auto &[line, note] : join_notes(entry.notes))
+    for (const auto &[line, note] : join_notes(entry.notes, reading->order.mode))
         append(function, line, note);
 }
 

@@ -168,6 +168,13 @@ bool Options::has(const std::string &name) const
     return value && !value->is_missing();
 }
 
+bool Options::is_empty() const
+{
+    const auto &members = *object_.members();
+    return std::all_of(members.begin(), members.end(),
+                       [](const auto &member) { return member.second.is_missing(); });
+}
+
 bool Options::flag(const std::string &name)
 {
     const Value *value = find(name);

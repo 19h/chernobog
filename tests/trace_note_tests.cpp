@@ -78,15 +78,16 @@ struct Call
 class Recorder
 {
   public:
-    explicit Recorder(const fs::path &path, const std::vector<rxt::Capability> &missing = {})
-        : out_(path, std::ios::binary | std::ios::trunc),
+    explicit Recorder(const fs::path &path, const std::vector<rxt::Capability> &missing = {},
+                      uint64_t base = recorded_base, uint32_t chunk_instructions = 16)
+        : base_(base), out_(path, std::ios::binary | std::ios::trunc),
           file_(
               [this](Bytes bytes)
               {
                   out_.write(reinterpret_cast<const char *>(bytes.data),
                              std::streamsize(bytes.size));
               },
-              make_config(missing)),
+              make_config(missing, chunk_instructions)),
           lane_((file_.add_lane(), file_), "", 1)
     {
         Output process;
@@ -94,8 +95,8 @@ class Recorder
         process.varint(1);
         lane_.system_event(rxt::system_code::process, std::move(process));
         Output module;
-        for (const uint64_t field : {uint64_t(0), recorded_base, uint64_t(0x4000), uint64_t(0),
-                                     uint64_t(1), uint64_t(rxt::ImageFormat::elf)})
+        for (const uint64_t field : {uint64_t(0), base_, uint64_t(0x4000), uint64_t(0), uint64_t(1),
+                                     uint64_t(rxt::ImageFormat::elf)})
             module.varint(field);
         module.data({});
         const std::vector<uint8_t> digest(32, 0x11);
@@ -104,7 +105,8 @@ class Recorder
         lane_.system_event(rxt::system_code::loaded, std::move(module));
     }
 
-    void call(const Call &call)
+    // Up to the first jump, about which only the next instruction can tell more.
+    void enter(const Call &call)
     {
         if (call.context != context_)
             lane_.switch_to(call.context);
@@ -115,6 +117,10 @@ class Recorder
         run(0x1000);
         run(0x1001);
         run(0x1003);
+    }
+    void call(const Call &call)
+    {
+        enter(call);
         bool is_true = false;
         if (call.count)
         {
@@ -128,28 +134,31 @@ class Recorder
             run(0x100f);
         run(0x1016);
         lane_.change(rax, uint64_t(uint32_t(call.returned)));
-        if (call.action - recorded_base < 0x4000)
-            run(call.action - recorded_base);
+        if (call.action - base_ < 0x4000)
+            run(call.action - base_);
         else
             run_at(call.action, {0xc3});
         lane_.change(rcx, uint64_t(uint32_t(call.returned)));
         run(0x1018);
-        lane_.access(true, recorded_base + 0x2000, 4, uint32_t(call.returned));
+        lane_.access(true, base_ + 0x2000, 4, uint32_t(call.returned));
         run(0x101a);
         run(0x1020);
         run_at(caller + 5, {0x90});
     }
     // Other code runs at an offset.
-    void patch(uint64_t offset) { run_at(recorded_base + offset, {0x91}); }
-    void finish()
+    void patch(uint64_t offset) { run_at(base_ + offset, {0x91}); }
+    void finish(rxt::EndReason reason = rxt::EndReason::completed)
     {
-        lane_.finish(rxt::EndReason::completed, "");
+        lane_.finish(reason, "",
+                     reason == rxt::EndReason::completed ? std::optional<uint64_t>(0)
+                                                         : std::nullopt);
         file_.finish();
         out_.close();
     }
 
   private:
-    static rxt::Config make_config(const std::vector<rxt::Capability> &missing)
+    static rxt::Config make_config(const std::vector<rxt::Capability> &missing,
+                                   uint32_t chunk_instructions)
     {
         using rxt::Capability;
         rxt::Config config;
@@ -159,7 +168,7 @@ class Recorder
               Capability::transitions, Capability::outcomes})
             if (std::find(missing.begin(), missing.end(), capability) == missing.end())
                 config.capabilities |= uint64_t(capability);
-        config.chunk_instructions = 16;
+        config.chunk_instructions = chunk_instructions;
         for (const char *const name : {"rax", "rcx", "rdx", "rdi"})
             config.architecture.add(name, rxt::RegisterClass::scalar, 64);
         return config;
@@ -168,13 +177,14 @@ class Recorder
     {
         for (const Code &code : function_code())
             if (code.offset == offset)
-                run_at(recorded_base + offset, code.bytes);
+                run_at(base_ + offset, code.bytes);
     }
     void run_at(uint64_t address, const std::vector<uint8_t> &bytes)
     {
         lane_.instruction(lane_.site(address, 64, {bytes.data(), bytes.size()}));
     }
 
+    const uint64_t base_;
     std::ofstream out_;
     rxt::RecordingWriter file_;
     rxt::LaneWriter lane_;
@@ -284,8 +294,20 @@ struct Desk
     explicit Desk(const fs::path &recording)
         : program(database_base), session("", program.image, {})
     {
-        ask("import", "", recording.u8string());
-        ask("status", R"({"wait":60000})");
+        add(recording);
+    }
+    void add(const fs::path &recording, const std::string &tag = "")
+    {
+        const Value added = ask("import", "", recording.u8string());
+        const Value *const number = added.find("recording");
+        if (!number)
+        {
+            check_text(added.json(), "", "importing " + recording.filename().u8string());
+            return;
+        }
+        ask("status", R"({"wait":60000})", "", *number->get_number());
+        if (!tag.empty())
+            ask("describe", R"({"tags":[")" + tag + "\"]}", "", *number->get_number());
     }
     Value ask(const std::string &name, const std::string &options = "",
               const std::string &path = "", uint64_t recording = 0)
@@ -578,6 +600,331 @@ void test_settings(const fs::path &folder)
                "none again");
 }
 
+constexpr uint64_t other_base = 0x7f0000000000;
+
+// Records calls whose actions are those of `recorded_base`.
+void record(const fs::path &path, uint64_t base, const std::vector<Call> &calls,
+            const std::vector<rxt::Capability> &missing = {},
+            rxt::EndReason reason = rxt::EndReason::completed)
+{
+    Recorder recorder(path, missing, base);
+    for (Call call : calls)
+    {
+        if (call.action != foreign)
+            call.action += base - recorded_base;
+        recorder.call(call);
+    }
+    recorder.finish(reason);
+}
+
+void test_differences(const fs::path &folder)
+{
+    const std::vector<Call> few = {
+        {1, 0, first_action, 40000}, {1, 3, first_action, -1}, {1, 9, first_action, 7}};
+    record(folder / "a.rxt", recorded_base, all_calls());
+    record(folder / "b.rxt", other_base, few);
+    record(folder / "again.rxt", other_base + 0x10000, all_calls());
+    std::vector<Call> twice = few;
+    twice.insert(twice.end(), few.begin(), few.end());
+    record(folder / "twice.rxt", other_base, twice);
+    Desk desk(folder / "a.rxt");
+    desk.add(folder / "b.rxt", "small");
+    desk.add(folder / "again.rxt");
+    desk.add(folder / "twice.rxt", "small");
+
+    const std::string mode = R"("mode":"differential",)";
+    const auto show = [&](const std::string &options) { return desk.show(mode + options); };
+    const auto details = [&](const std::string &options, uint64_t line)
+    { return desk.details(mode + options, line); };
+    check_text(show(R"("against":2)"),
+               u8"0: A entered 6 times \u00b7 B 3 times; count A -2\u20139 \u00b7 B {0, 3, 9}\n"
+               u8"2: A 50.0% true \u00b7 B 33.3% true\n"
+               u8"6: A 6 calls \u2192 {first_action, 0x11200, code outside of modules} \u00b7 B 3 "
+               u8"calls \u2192 first_action; returned A -1\u201340000 \u00b7 B {-1, 7, 40000}\n"
+               u8"7: A -1\u201340000 \u00b7 B {-1, 7, 40000}\n",
+               "what differs");
+    check_text(show(R"("against":3)"), "0: no difference\n", "the same at other addresses");
+    check_text(show(R"("against":4)"),
+               u8"0: count A -2\u20139 \u00b7 B {0, 3, 9}\n"
+               u8"2: A 50.0% true \u00b7 B 33.3% true\n"
+               u8"6: A \u2192 {first_action, 0x11200, code outside of modules} \u00b7 B \u2192 "
+               u8"first_action; returned A -1\u201340000 \u00b7 B {-1, 7, 40000}\n"
+               u8"7: A -1\u201340000 \u00b7 B {-1, 7, 40000}\n",
+               "as many calls, but others");
+    check_text(details(R"("against":2)", 0),
+               "A: a\n"
+               "  entered 6 times, 75,949.4 per million instructions\n"
+               "B: b\n"
+               "  entered 3 times, 76,923.1 per million instructions\n"
+               "count, edi before the instruction at 0x11000: B has fewer values\n"
+               u8"  0: A \u00d7 1 (16.7%, first #1), B \u00d7 1 (33.3%, first #1)\n"
+               u8"  3: A \u00d7 1 (16.7%, first #13), B \u00d7 1 (33.3%, first #13)\n"
+               u8"  7: A \u00d7 1 (16.7%, first #27), B never\n"
+               u8"  -2: A \u00d7 1 (16.7%, first #66), B never\n"
+               u8"  9: A \u00d7 2 (33.3%, first #40), B \u00d7 1 (33.3%, first #27)\n",
+               "what is compared");
+    check_text(details(R"("against":2)", 2) + details(R"("against":2)", 6),
+               "line at 0x11001:\n"
+               "  A: 6 executions, 75,949.4 per million instructions\n"
+               "  B: 3 executions, 76,923.1 per million instructions\n"
+               "condition at 0x11003:\n"
+               "  A: true 3 of 6 times (50.0%)\n"
+               "  B: true 1 of 3 times (33.3%)\n"
+               "line at 0x11016:\n"
+               "  A: 6 executions, 75,949.4 per million instructions\n"
+               "  B: 3 executions, 76,923.1 per million instructions\n"
+               "action, call at 0x11016:\n"
+               "  A: 6 calls, 75,949.4 per million instructions\n"
+               "  B: 3 calls, 76,923.1 per million instructions\n"
+               u8"  first_action: A \u00d7 4 (66.7%, first #6), B \u00d7 3 (100%, first #6)\n"
+               u8"  0x11200: A \u00d7 1 (16.7%, first #33), B never\n"
+               u8"  code outside of modules: A \u00d7 1 (16.7%, first #46), B never\n"
+               "result, eax before the instruction at 0x11016: the same values, but not equally "
+               "often\n"
+               u8"  0: A \u00d7 3 (50.0%, first #33), B \u00d7 1 (33.3%, first #33)\n"
+               u8"  1: A \u00d7 3 (50.0%, first #6), B \u00d7 2 (66.7%, first #6)\n"
+               "returned, eax when the call has returned at 0x11018: B has fewer values\n"
+               u8"  5: A \u00d7 1 (16.7%, first #35), B never\n"
+               u8"  6: A \u00d7 1 (16.7%, first #48), B never\n"
+               u8"  40000: A \u00d7 1 (16.7%, first #8), B \u00d7 1 (33.3%, first #8)\n"
+               u8"  -1: A \u00d7 1 (16.7%, first #22), B \u00d7 1 (33.3%, first #22)\n"
+               u8"  7: A \u00d7 2 (33.3%, first #61), B \u00d7 1 (33.3%, first #35)\n",
+               "all counts and shares");
+
+    // The second one has all calls twice, so that nothing has another share.
+    desk.ask("select", "", "", 2);
+    check_text(show(R"("against":4)"),
+               u8"0: A entered 3 times \u00b7 B 6 times; only frequencies differ\n"
+               u8"6: A 3 calls \u00b7 B 6 calls\n",
+               "the same, but more often");
+    desk.ask("select", "", "", 1);
+
+    // Groups differ when no recording of one is like one of the other.
+    check_text(show(R"("with":3,"against":"small")"),
+               u8"0: count A -2\u20139 \u00b7 B {0, 3, 9}\n"
+               u8"2: A 50.0% true \u00b7 B 33.3% true\n"
+               u8"6: A \u2192 {first_action, 0x11200, code outside of modules} \u00b7 B \u2192 "
+               u8"first_action; returned A -1\u201340000 \u00b7 B {-1, 7, 40000}\n"
+               u8"7: A -1\u201340000 \u00b7 B {-1, 7, 40000}\n",
+               "two groups");
+    check_text(details(R"("with":3,"against":"small")", 0),
+               "A: a, again\n"
+               "  entered 6 times, 75,949.4 per million instructions\n"
+               "B: b, twice\n"
+               u8"  entered 3\u20136 times, 76,923.1 per million instructions\n"
+               "count, edi before the instruction at 0x11000: B has fewer values\n"
+               u8"  0: A \u00d7 2 (16.7%), B \u00d7 3 (33.3%)\n"
+               u8"  3: A \u00d7 2 (16.7%), B \u00d7 3 (33.3%)\n"
+               u8"  7: A \u00d7 2 (16.7%), B never\n"
+               u8"  -2: A \u00d7 2 (16.7%), B never\n"
+               u8"  9: A \u00d7 4 (33.3%), B \u00d7 3 (33.3%)\n",
+               "the recordings of groups");
+    check_text(show(R"("with":2,"against":[3,4])"), "0: no difference between the groups\n",
+               "groups that vary in the same way");
+
+    // Parts of one recording: the first two calls against the others, and two calls.
+    check_text(show(R"("against":1,"a_events":"0:26","b_events":"26:")"),
+               u8"0: A entered 2 times \u00b7 B 4 times; count A {0, 3} \u00b7 B {-2, 7, 9}\n"
+               u8"2: A 0% true \u00b7 B 75.0% true\n"
+               "3: only in B: 3 executions\n"
+               u8"6: A 2 calls \u2192 first_action \u00b7 B 4 calls \u2192 {first_action, 0x11200, "
+               u8"code outside of modules}; result A 1 \u00b7 B {0, 1}; returned A {-1, 40000} "
+               u8"\u00b7 B {5, 6, 7}\n"
+               u8"7: A {-1, 40000} \u00b7 B {5, 6, 7}\n",
+               "parts of a recording");
+    // Around them is what called them, and in them is the action.
+    check_text(show(R"("against":1,"a_call":2,"b_call":4)"),
+               u8"0: count A 0 \u00b7 B 3\n"
+               u8"6: returned A 40000 \u00b7 B -1\n"
+               u8"7: A 40000 \u00b7 B -1\n",
+               "two invocations");
+
+    for (const auto &[options, code] :
+         {std::pair(R"("mode":"differential")", "\"invalid\""),
+          std::pair(R"("mode":"standard","against":2)", "\"invalid\""),
+          std::pair(R"("mode":"differential","against":2,"filter":{"context":1})", "\"invalid\""),
+          std::pair(R"("mode":"differential","against":2,"event":3)", "\"invalid\""),
+          std::pair(R"("mode":"differential","against":2,"a_call":1000)", "\"invalid\""),
+          std::pair(R"("mode":"differential","against":2,"b_lane":5)", "\"invalid\""),
+          std::pair(R"("mode":"differential","against":9)", "\"no-recording\""),
+          std::pair(R"("mode":"differential","against":"nobody")", "\"no-recording\"")})
+        check_text(get(parse_json(desk.show(options)), "code"), code,
+                   std::string("refused: ") + options);
+    const Value answer =
+        desk.ask("notes", R"({"function":"0x11000",)" + mode + R"("with":3,"against":"small"})");
+    check_text(get(answer, "a_recordings") + get(answer, "b_recordings"), "[1,3][2,4]",
+               "which recordings are compared");
+}
+
+void test_difference_settings(const fs::path &folder)
+{
+    record(folder / "one.rxt", recorded_base, all_calls());
+    record(folder / "two.rxt", other_base, all_calls());
+    Desk desk(folder / "one.rxt");
+    desk.add(folder / "two.rxt");
+    const auto show = [&](const std::string &options)
+    {
+        const Value answer = desk.ask("annotations", options);
+        const Value *error = answer.find("error");
+        return error
+                   ? get(*error, "code")
+                   : get(answer, "mode") + get(answer, "recording") + get(answer, "a_recordings") +
+                         get(answer, "b_recordings") + get(answer, "problem");
+    };
+    check_text(show(R"({"mode":"standard"})"), "\"standard\"1nullnullnull", "another mode");
+    check_text(show(R"({"mode":"differential"})"), "\"invalid\"", "without another recording");
+    check_text(show(R"({"against":2})"), "\"invalid\"", "without the mode");
+    check_text(show(R"({"mode":"differential","against":2})"), "\"differential\"1[1][2]null",
+               "the mode");
+    check_text(show(R"({"filter":{"context":1}})"), "\"invalid\"", "a filter in this mode");
+    check_text(show(R"({"against":1,"b_call":1000})"), "\"invalid\"", "a missing part");
+    check_text(show(""), "\"differential\"1[1][2]null", "it stays as it was");
+    const uint64_t version = desk.session.notes().version;
+    check_text(show(R"({"against":1,"a_events":"0:26","b_events":"26:"})"),
+               "\"differential\"1[1][1]null", "other sides");
+    check_text(std::to_string(desk.session.notes().version - version), "1",
+               "a change makes the text old");
+    // The parts belong to the sides and are forgotten with them.
+    check_text(show(R"({"against":[2]})"), "\"differential\"1[1][2]null", "the first sides again");
+    check_text(desk.session.notes().sides.has("a_events") ? "kept" : "forgotten", "forgotten",
+               "parts of other sides");
+    desk.ask("annotations", R"({"mode":"standard"})", "", 2);
+    check_text(show(R"({"filter":{"context":1}})"), "\"standard\"2nullnullnull",
+               "a recording that was named");
+    check_text(show(R"({"mode":"differential","against":2,"filter":null})"),
+               "\"differential\"1[1][2]null", "the active recording again");
+    desk.ask("detach", "", "", 2);
+    check_text(show(""),
+               "\"differential\"nullnullnull{\"code\":\"no-recording\",\"message\":\"there is no "
+               "recording 2\"}",
+               "a side that was detached");
+    check_text(show(R"({"mode":"off"})"), "\"off\"nullnullnullnull", "none");
+}
+
+void test_incomplete_differences(const fs::path &folder)
+{
+    using rxt::Capability;
+    using rxt::EndReason;
+    record(folder / "full.rxt", recorded_base, all_calls());
+    record(folder / "plain.rxt", other_base, all_calls(), {Capability::registers});
+    Recorder unfinished(folder / "unfinished.rxt");
+    unfinished.enter({1, 9, first_action, 0});
+    unfinished.finish(EndReason::cancelled);
+    Recorder other(folder / "other.rxt");
+    other.patch(0x1100);
+    other.patch(0x1001);
+    other.finish();
+    Desk desk(folder / "full.rxt");
+    for (const char *const name : {"plain.rxt", "unfinished.rxt", "other.rxt"})
+        desk.add(folder / name);
+    const std::string mode = R"("mode":"differential",)";
+
+    check_text(desk.show(mode + R"("against":2)"), "0: no difference\n",
+               "what both sides know is the same");
+    check_text(desk.details(mode + R"("against":2)", 3),
+               "result, eax after the instruction at 0x11011: in B, the recording has no "
+               "registers\n",
+               "why nothing is compared");
+    check_text(desk.show(mode + R"("against":3)"),
+               u8"0: A entered 6 times \u00b7 B 1 time; count A -2\u20139 \u00b7 B 9\n"
+               "3: only in A: 3 executions\n"
+               "5: only in A: 3 executions\n"
+               "6: only in A: 6 executions\n"
+               "7: only in A: 6 executions\n"
+               "8: only in A: 6 executions\n",
+               "an execution that was not over");
+    check_text(desk.details(mode + R"("against":3)", 2),
+               "line at 0x11001:\n"
+               "  A: 6 executions, 75,949.4 per million instructions\n"
+               "  B: 1 execution, 250,000.0 per million instructions\n"
+               "condition at 0x11003:\n"
+               "  A: true 3 of 6 times (50.0%)\n"
+               "  B: 1 time it is unknown where the jump went\n",
+               "a jump whose target is unknown is not another result");
+    const std::string about = desk.details(mode + R"("against":3)", 0);
+    check_text(about.substr(0, about.find("count,")),
+               "A: full\n"
+               "  entered 6 times, 75,949.4 per million instructions\n"
+               "B: unfinished\n"
+               "  entered 1 time, 250,000.0 per million instructions\n"
+               "  not everything that ran is recorded, so what is missing can have happened\n",
+               "what is missing can have happened");
+    check_text(desk.show(mode + R"("against":4)"), "0: only in A: entered 6 times\n",
+               "a function that ran on one side");
+    check_text(desk.details(mode + R"("against":4)", 2),
+               "line at 0x11001:\n"
+               "  A: 6 executions, 75,949.4 per million instructions\n"
+               "  B: 0 executions, other code ran here\n"
+               "condition at 0x11003:\n"
+               "  A: true 3 of 6 times (50.0%)\n"
+               "  B: not reached\n",
+               "other code is not the same line");
+    desk.ask("select", "", "", 4);
+    check_text(desk.show(mode + R"("against":1)"), "0: only in B: entered 6 times\n",
+               "the same from the other side");
+    check_text(desk.show(mode + R"("against":4,"a_events":"0:1","b_events":"1:")"),
+               "0: not observed\n", "a function that ran on no side");
+}
+
+void test_many_values(const fs::path &folder)
+{
+    const auto add = [&](const std::string &name, int32_t begin, int32_t count,
+                         const std::vector<int32_t> &again = {}, int32_t without = 0)
+    {
+        std::vector<int32_t> values = again;
+        for (int32_t value = begin; value < begin + count; ++value)
+            if (value != without)
+                values.push_back(value);
+        Recorder recorder(folder / (name + ".rxt"), {}, recorded_base, 1 << 18);
+        for (const int32_t value : values)
+            recorder.call({1, value, first_action, 0});
+        recorder.finish();
+    };
+    add("hundred", 1000, 100);
+    add("more", 1000, 200);
+    add("gap", 1000, 200, {1005}, 1050);
+    add("again", 1000, 100, {1005});
+    add("open", 1000, 66000);
+    add("wider", 1000, 67000);
+    Desk desk(folder / "hundred.rxt");
+    for (const char *const name : {"more", "gap", "again", "open", "wider"})
+        desk.add(folder / (std::string(name) + ".rxt"));
+
+    const auto show = [&](uint64_t side, uint64_t other)
+    {
+        const std::string options = R"("mode":"differential","against":)" + std::to_string(other);
+        desk.ask("select", "", "", side);
+        const std::string text = desk.show(options), about = desk.details(options, 0);
+        return text.substr(0, text.find('\n') + 1) + about.substr(about.find("count,"));
+    };
+    const std::string site = "count, edi before the instruction at 0x11000: ";
+    check_text(show(1, 2),
+               u8"0: A entered 100 times \u00b7 B 200 times; count A 1000\u20131099 \u00b7 B "
+               u8"1000\u20131199\n" +
+                   site +
+                   "B has more values\n"
+                   "  A: 100 different values\n"
+                   "  B: 200 different values, 100 of them only there\n",
+               "more values than anybody lists");
+    check_text(show(2, 3),
+               u8"0: count A and B 1000\u20131199, but not the same values\n" + site +
+                   "B has fewer values\n"
+                   "  A: 200 different values, 1 of them only there\n"
+                   "  B: 199 different values\n",
+               "other values between the same ones");
+    check_text(show(1, 4),
+               u8"0: A entered 100 times \u00b7 B 101 times; only frequencies differ\n" + site +
+                   "the same values, but not equally often\n"
+                   "  A: 100 different values\n"
+                   "  B: 100 different values\n",
+               "other frequencies are not other values");
+    check_text(show(5, 6),
+               u8"0: A entered 66,000 times \u00b7 B 67,000 times; count A 1000\u201366999 \u00b7 "
+               u8"B 1000\u201367999\n" +
+                   site + "more than 65,536 different values, which are not compared\n",
+               "values that nobody compares");
+}
+
 void test_variables(const fs::path &folder)
 {
     const fs::path path = folder / "variables.rxt";
@@ -599,16 +946,25 @@ void test_variables(const fs::path &folder)
 }
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    if (argc != 2)
+    {
+        std::fprintf(stderr, "usage: %s DIRECTORY\n", argv[0]);
+        return 2;
+    }
     std::error_code failure;
-    const fs::path folder = fs::temp_directory_path() / "chernobog-trace-notes";
+    const fs::path folder = fs::path(argv[1]) / "trace-notes";
     fs::create_directories(folder, failure);
     test_modes(folder);
     test_other_code(folder);
     test_looks(folder);
     test_missing(folder);
     test_settings(folder);
+    test_differences(folder);
+    test_difference_settings(folder);
+    test_incomplete_differences(folder);
+    test_many_values(folder);
     test_variables(folder);
     fs::remove_all(folder, failure);
     if (!failures)

@@ -1,4 +1,5 @@
-#include "notes.hpp"
+#include "note_differences.hpp"
+#include "note_sites.hpp"
 #include "value_mapper.hpp"
 #include <algorithm>
 
@@ -12,37 +13,16 @@ constexpr size_t detailed_values = 16;
 // that faulted, or of a part of a condition that does not decide it.
 constexpr size_t most_attempts = 16;
 
-ValuePlace next_place()
-{
-    ValuePlace place;
-    place.kind = ValuePlace::Kind::next;
-    return place;
-}
-
-// Joins ranges that touch each other.
-std::vector<AddressRange> join_ranges(std::vector<AddressRange> ranges)
-{
-    std::sort(ranges.begin(), ranges.end(), [](const AddressRange &left, const AddressRange &right)
-              { return left.first < right.first; });
-    std::vector<AddressRange> joined;
-    for (const AddressRange &range : ranges)
-        if (!joined.empty() && range.first <= joined.back().last + 1)
-            joined.back().last = std::max(joined.back().last, range.last);
-        else
-            joined.push_back(range);
-    return joined;
-}
-
 class FactFinder
 {
   public:
     FactFinder(const NoteOrder &order, Progress *progress)
         : order_(order), recording_(*order.recording), store_(recording_.store()),
           progress_(progress), filter_(make_filter(order.filter, recording_, progress)),
-          mapper_(recording_, filter_, true, progress)
+          mapper_(recording_, filter_, true, progress), sites_(order, recording_)
     {
-        facts_.sites.resize(order.text->sites.size());
-        make_probes();
+        for (const std::string &obstacle : sites_.obstacles())
+            facts_.sites.emplace_back().obstacle = obstacle;
     }
 
     NoteFacts find()
@@ -51,126 +31,25 @@ class FactFinder
             look_back();
         else
         {
-            find_coverage();
+            facts_.has_failures = store_.recording().config().has(rxt::Capability::outcomes);
+            facts_.coverage = find_coverage(*order_.text, recording_, order_.filter, progress_);
             count();
         }
         return std::move(facts_);
     }
 
   private:
-    // Probes whose values belong together.
-    struct Group
-    {
-        // Position in the text.
-        size_t site;
-        // Positions of the first probe and behind the last one.
-        size_t begin, end;
-    };
-
-    bool is_wanted(const Site &site) const
-    {
-        return order_.mode != NoteMode::minimal &&
-               (!site.is_detail || order_.mode == NoteMode::detailed);
-    }
-
-    void make_probes()
-    {
-        const std::vector<Site> &sites = order_.text->sites;
-        for (size_t number = 0; number < sites.size(); ++number)
-        {
-            const Site &site = sites[number];
-            if (!is_wanted(site))
-                continue;
-            const size_t begin = probes_.size();
-            if (site.kind == Site::Kind::value)
-                add_place(number, site);
-            else if (site.kind == Site::Kind::call)
-            {
-                // Other calls only need to be counted.
-                if (site.is_indirect || order_.mode == NoteMode::historical)
-                    add_probe(number, site.address, next_place());
-            }
-            else
-                for (size_t way = 0; way < site.ways.size(); ++way)
-                {
-                    const uint64_t jump = site.ways[way].jump;
-                    const auto same = [&](const Site::Way &other) { return other.jump == jump; };
-                    if (std::none_of(site.ways.begin(), site.ways.begin() + ptrdiff_t(way), same))
-                        add_probe(number, jump, next_place());
-                }
-            if (probes_.size() > begin)
-                groups_.push_back({number, begin, probes_.size()});
-        }
-        // Each group gets its own number.
-        for (size_t group = 0; group < groups_.size(); ++group)
-            for (size_t probe = groups_[group].begin; probe < groups_[group].end; ++probe)
-                probes_[probe].group = uint32_t(group);
-    }
-
-    void add_place(size_t number, const Site &site)
-    {
-        try
-        {
-            add_probe(number, site.address,
-                      parse_place(store_.recording().config().architecture, site.place));
-        }
-        catch (const UnavailableError &error)
-        {
-            facts_.sites[number].obstacle = error.what();
-        }
-        catch (const std::invalid_argument &error)
-        {
-            facts_.sites[number].obstacle = error.what();
-        }
-    }
-
-    void add_probe(size_t number, uint64_t address, ValuePlace place)
-    {
-        std::string &obstacle = facts_.sites[number].obstacle;
-        obstacle = find_obstacle(store_.recording().config(), place);
-        const std::optional<Filter> where = recording_.mapping.filter(address, address);
-        if (obstacle.empty() && !where)
-            obstacle = "the program does not have this address";
-        if (!obstacle.empty())
-            return;
-        Probe &probe = probes_.emplace_back();
-        probe.address = where->addresses.front().first;
-        probe.place = std::move(place);
-        const auto code = order_.code.find(address);
-        if (code != order_.code.end())
-            probe.code = code->second;
-    }
-
-    void find_coverage()
-    {
-        const FunctionText &text = *order_.text;
-        FilterOrder order = order_.filter;
-        order.addresses = {{text.address, text.address}};
-        for (const FunctionText::Line &line : text.lines)
-            order.addresses.insert(order.addresses.end(), line.code.begin(), line.code.end());
-        for (const Site &site : text.sites)
-            if (site.kind == Site::Kind::call)
-                order.addresses.push_back({site.address, site.address});
-        order.addresses = join_ranges(std::move(order.addresses));
-        CoverageDetails details;
-        details.failures = facts_.has_failures =
-            store_.recording().config().has(rxt::Capability::outcomes);
-        facts_.coverage =
-            find_code(store_, make_filter(order, recording_, progress_), details, progress_);
-        for (CoveredCode &code : facts_.coverage)
-            code.address = recording_.mapping.address_of(code.address);
-    }
-
     void count()
     {
-        if (probes_.empty())
+        const std::vector<SiteProbes::Group> &groups = sites_.groups();
+        if (groups.empty())
             return;
-        const std::vector<ValueStatistics> all =
-            count_values(store_, filter_, probes_, groups_.size(), most_noted_values, progress_);
-        for (size_t group = 0; group < groups_.size(); ++group)
+        const std::vector<ValueStatistics> all = count_values(
+            store_, filter_, sites_.probes(), groups.size(), most_noted_values, progress_);
+        for (size_t group = 0; group < groups.size(); ++group)
         {
-            const Site &site = order_.text->sites[groups_[group].site];
-            SiteFacts &facts = facts_.sites[groups_[group].site];
+            const Site &site = order_.text->sites[groups[group].site];
+            SiteFacts &facts = facts_.sites[groups[group].site];
             facts.statistics = all[group];
             const std::optional<std::vector<ValueCount>> values =
                 std::move(facts.statistics.values);
@@ -197,15 +76,8 @@ class FactFinder
     void count_results(const Site &site, const std::vector<ValueCount> &targets, SiteFacts &facts)
     {
         for (const ValueCount &entry : targets)
-        {
-            const std::optional<uint64_t> address = mapper_.find(entry.value, entry.first);
-            for (const Site::Way &way : site.ways)
-                if (way.target == address)
-                {
-                    (way.is_true ? facts.when_true : facts.when_false) += entry.count;
-                    break;
-                }
-        }
+            if (const auto result = find_result(site, mapper_.find(entry.value, entry.first)))
+                (*result ? facts.when_true : facts.when_false) += entry.count;
     }
 
     // What there was last at the event, since its thread or CPU has entered the
@@ -225,20 +97,21 @@ class FactFinder
         if (facts_.entry)
             filter_.begin = std::max(filter_.begin, *facts_.entry);
         if (progress_)
-            progress_->start(groups_.size());
-        for (const Group &group : groups_)
+            progress_->start(sites_.groups().size());
+        for (const SiteProbes::Group &group : sites_.groups())
         {
             look_back(group);
             Progress::step(progress_, 1);
         }
     }
 
-    void look_back(const Group &group)
+    void look_back(const SiteProbes::Group &group)
     {
         const Site &site = order_.text->sites[group.site];
         SiteFacts &facts = facts_.sites[group.site];
-        const std::vector<Probe> probes(probes_.begin() + ptrdiff_t(group.begin),
-                                        probes_.begin() + ptrdiff_t(group.end));
+        const std::vector<Probe> &all = sites_.probes();
+        const std::vector<Probe> probes(all.begin() + ptrdiff_t(group.begin),
+                                        all.begin() + ptrdiff_t(group.end));
         const ValueList list =
             list_values_before(store_, filter_, probes, order_.event + 1, most_attempts, progress_);
         for (auto entry = list.values.rbegin(); entry != list.values.rend(); ++entry)
@@ -254,13 +127,11 @@ class FactFinder
                 // An older result would look like the last one.
                 if (!is_known)
                     return;
-                const auto way =
-                    std::find_if(site.ways.begin(), site.ways.end(),
-                                 [&](const Site::Way &wanted) { return wanted.target == address; });
+                const std::optional<bool> result = find_result(site, address);
                 // It went to the next part of the condition.
-                if (way == site.ways.end())
+                if (!result)
                     continue;
-                facts.last_result = way->is_true;
+                facts.last_result = *result;
             }
             facts.last = entry->event;
             if (is_known)
@@ -275,39 +146,17 @@ class FactFinder
     Progress *const progress_;
     Filter filter_;
     ValueMapper mapper_;
-    std::vector<Probe> probes_;
-    std::vector<Group> groups_;
+    const SiteProbes sites_;
     NoteFacts facts_;
 };
 } // namespace
 
-NoteOrder make_note_order(NoteMode mode, uint64_t event,
-                          std::shared_ptr<const LoadedRecording> recording, FilterOrder filter,
-                          std::shared_ptr<const FunctionText> text, DatabaseReader &database)
-{
-    NoteOrder order;
-    order.mode = mode;
-    order.event = event;
-    order.recording = std::move(recording);
-    order.filter = std::move(filter);
-    order.filter.is_program = true;
-    order.text = std::move(text);
-    const auto read = [&](uint64_t address)
-    {
-        if (!order.code.count(address))
-            order.code.emplace(address, database.read(address, longest_instruction));
-    };
-    for (const Site &site : order.text->sites)
-    {
-        read(site.address);
-        for (const Site::Way &way : site.ways)
-            read(way.jump);
-    }
-    return order;
-}
-
 NoteFacts find_facts(const NoteOrder &order, Progress *progress)
 {
-    return FactFinder(order, progress).find();
+    if (order.mode != NoteMode::differential)
+        return FactFinder(order, progress).find();
+    NoteFacts facts;
+    facts.differences = std::make_shared<const DifferenceFacts>(find_differences(order, progress));
+    return facts;
 }
 } // namespace chernobog::trace

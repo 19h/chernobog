@@ -1,5 +1,6 @@
 #include "comparison_request.hpp"
 #include "comparison_report.hpp"
+#include "comparisons.hpp"
 #include "value_text.hpp"
 #include <algorithm>
 
@@ -7,134 +8,6 @@ namespace chernobog::trace
 {
 namespace
 {
-// How many comparisons are kept.
-constexpr size_t most_comparisons = 4;
-
-// ---- What is compared ----
-
-// Which recordings a side has, and which part of each of them.
-struct SideOrder
-{
-    std::vector<const Attachment *> attachments;
-    Scope scope;
-    std::optional<uint64_t> call;
-};
-
-// The recordings with a tag. When there are none, the one with a name.
-std::vector<uint32_t> find_named(const Session &session, const std::string &text)
-{
-    std::vector<uint32_t> tagged, named;
-    for (const std::unique_ptr<Attachment> &attachment : session.attachments())
-    {
-        const std::vector<std::string> &tags = attachment->labels.tags;
-        if (std::find(tags.begin(), tags.end(), text) != tags.end())
-            tagged.push_back(attachment->number);
-        if (attachment->title() == text)
-            named.push_back(attachment->number);
-    }
-    if (tagged.empty() && named.size() > 1)
-        throw std::invalid_argument("several recordings have the name \"" + text +
-                                    "\". Use the number of one");
-    return tagged.empty() ? named : tagged;
-}
-
-// `wanted` is a tag, a name or a number.
-void add_recordings(const Session &session, const Value &wanted,
-                    std::vector<const Attachment *> &attachments)
-{
-    const std::string *const text = wanted.get_text();
-    std::vector<uint32_t> numbers;
-    if (text)
-        numbers = find_named(session, *text);
-    if (numbers.empty())
-    {
-        const std::optional<uint64_t> number = text ? parse_number(*text) : std::nullopt;
-        if (!number && !wanted.get_number())
-        {
-            if (text)
-                throw RequestError("no-recording",
-                                   "no recording has the tag or name \"" + *text + '"');
-            throw std::invalid_argument("a recording is a number, a tag or a name");
-        }
-        numbers.push_back(find_attachment(session, number ? *number : *wanted.get_number()).number);
-    }
-    for (const uint32_t number : numbers)
-    {
-        const Attachment &attachment = find_loaded(session, number);
-        if (std::find(attachments.begin(), attachments.end(), &attachment) == attachments.end())
-            attachments.push_back(&attachment);
-    }
-}
-
-std::array<SideOrder, 2> read_sides(const Context &context, Options &options)
-{
-    std::array<SideOrder, 2> sides;
-    sides[0].attachments.push_back(&find_loaded(context));
-    for (const Value &wanted : options.items("with"))
-        add_recordings(context.session, wanted, sides[0].attachments);
-    for (const Value &wanted : options.items("against"))
-        add_recordings(context.session, wanted, sides[1].attachments);
-    if (sides[1].attachments.empty())
-        throw std::invalid_argument("\"against\" is missing, which names the other recordings");
-    for (size_t side = 0; side < 2; ++side)
-    {
-        const std::string prefix = side ? "b_" : "a_";
-        sides[side].scope = read_scope(options, prefix);
-        sides[side].call = options.number(prefix + "call");
-        if (sides[side].call &&
-            (sides[side].attachments.size() > 1 || !sides[side].scope.is_everything()))
-            throw std::invalid_argument('"' + prefix +
-                                        "call\" fits one recording without other choices");
-    }
-    return sides;
-}
-
-// Finds the part that an invocation is, which can take long.
-Filter find_part(const Store &store, uint64_t number, Progress *progress)
-{
-    const Invocations &invocations = store.invocations(progress);
-    if (!number || number > invocations.size())
-        throw std::invalid_argument("there is no invocation " + std::to_string(number));
-    return trace::find_part(invocations.get(number));
-}
-
-Comparisons::Order make_order(const std::array<SideOrder, 2> &sides, bool by_name,
-                              bool wants_everything, const Runner &run)
-{
-    Comparisons::Order order;
-    order.by_name = by_name;
-    for (size_t side = 0; side < 2; ++side)
-        for (const Attachment *const attachment : sides[side].attachments)
-        {
-            const auto known =
-                std::find(order.recordings.begin(), order.recordings.end(), attachment->loaded);
-            ComparedPart part;
-            part.recording = size_t(known - order.recordings.begin());
-            if (known == order.recordings.end())
-                order.recordings.push_back(attachment->loaded);
-            sides[side].scope.apply(part.filter);
-            if (!sides[side].call && !wants_everything)
-                attachment->scope.apply(part.filter);
-            order.sides[side].push_back(std::move(part));
-        }
-    run(
-        [&](Progress *progress)
-        {
-            for (size_t side = 0; side < 2; ++side)
-                for (ComparedPart &part : order.sides[side])
-                {
-                    const Store &store = order.recordings[part.recording]->store();
-                    if (sides[side].call)
-                        part.filter = find_part(store, *sides[side].call, progress);
-                    else
-                        check_filter(store, part.filter, progress);
-                }
-        });
-    return order;
-}
-
-// ---- What is told ----
-
 using Describe = ComparisonRows (*)(const Comparison &, const ComparisonOrder &, Progress *);
 struct TableKind
 {
@@ -168,12 +41,15 @@ Prototypes find_prototypes(const Comparison &comparison, DatabaseReader &databas
 
 // Restricts rows to addresses of the database.
 void set_addresses(ComparisonOrder &order, const std::vector<AddressRange> &addresses,
-                   const Comparison &comparison, const Mapping &mapping)
+                   const Comparison &comparison)
 {
     const CommonImages &images = comparison.places().images();
     if (!images.program())
+    {
+        const Mapping &mapping = *comparison.places().recordings().front().mapping;
         throw RequestError(mapping.is_usable() ? "unmapped" : name_of(mapping.state()),
                            mapping.problem());
+    }
     order.image = images.program();
     const uint64_t base = images.database_base();
     for (const AddressRange &range : addresses)
@@ -243,59 +119,11 @@ void add_parameters(Table &table, const Prototypes &prototypes, DatabaseReader &
         row.set("type", parameter ? describe_text(parameter->type) : Value());
     }
 }
-
-Value list_recordings(const std::vector<const Attachment *> &attachments)
-{
-    Value list = Value::list();
-    for (const Attachment *const attachment : attachments)
-        list.push(Value::number(attachment->number));
-    return list;
-}
 } // namespace
-
-std::shared_ptr<Comparisons::Entry> Comparisons::get(Order order)
-{
-    const auto known = std::find_if(entries_.begin(), entries_.end(),
-                                    [&](const auto &entry) { return entry->order == order; });
-    std::shared_ptr<Entry> entry;
-    if (known != entries_.end())
-    {
-        entry = *known;
-        entries_.erase(known);
-    }
-    else
-    {
-        entry = std::make_shared<Entry>();
-        entry->order = std::move(order);
-    }
-    entries_.push_front(entry);
-    if (entries_.size() > most_comparisons)
-        entries_.pop_back();
-    return entry;
-}
-
-void Comparisons::clean(const Session &session)
-{
-    const auto is_attached = [&](const std::shared_ptr<const LoadedRecording> &recording)
-    {
-        return std::any_of(session.attachments().begin(), session.attachments().end(),
-                           [&](const std::unique_ptr<Attachment> &attachment)
-                           { return attachment->loaded == recording; });
-    };
-    entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
-                                  [&](const std::shared_ptr<Entry> &entry)
-                                  {
-                                      const auto &recordings = entry->order.recordings;
-                                      return !std::all_of(recordings.begin(), recordings.end(),
-                                                          is_attached);
-                                  }),
-                   entries_.end());
-}
 
 Value ask_compare(const Context &context, Options &options)
 {
-    const std::array<SideOrder, 2> sides = read_sides(context, options);
-    const bool by_name = options.flag("by_name"), wants_everything = options.flag("everything");
+    const SidesOrder sides = read_sides(context.session, context.question.recording, options);
     const std::string show = options.text("show").value_or("summary");
     ComparisonOrder order;
     order.has_same = options.flag("all");
@@ -325,26 +153,18 @@ Value ask_compare(const Context &context, Options &options)
         throw std::invalid_argument("\"ranges\" needs the table \"code\"");
 
     // Others can ask while something is searched, and detach the recordings.
-    Value start = start_answer(*sides[0].attachments.front());
-    start.set("a_recordings", list_recordings(sides[0].attachments));
-    start.set("b_recordings", list_recordings(sides[1].attachments));
+    Value start = start_answer(find_loaded(context));
+    start.set("a_recordings", list_recordings(sides.sides[0]));
+    start.set("b_recordings", list_recordings(sides.sides[1]));
     start.set("show", Value::text(show));
-    const std::shared_ptr<Comparisons::Entry> entry = context.session.comparisons().get(
-        make_order(sides, by_name, wants_everything, context.run));
-    std::shared_ptr<Comparison> comparison = entry->comparison;
+    Comparisons &comparisons = context.session.comparisons();
+    std::shared_ptr<const Comparison> comparison;
     const bool needs_functions = show == "summary" || (is_table && table->has_arguments);
     bool has_functions = false;
     context.run(
         [&](Progress *progress)
         {
-            if (!comparison)
-            {
-                std::vector<ComparedRecording> recordings;
-                for (const std::shared_ptr<const LoadedRecording> &loaded : entry->order.recordings)
-                    recordings.push_back({&loaded->store(), &loaded->mapping});
-                comparison = std::make_shared<Comparison>(std::move(recordings), entry->order.sides,
-                                                          by_name, progress);
-            }
+            comparison = comparisons.get(sides, progress);
             if (!needs_functions)
                 return;
             try
@@ -357,11 +177,10 @@ Value ask_compare(const Context &context, Options &options)
                 // The answer tells why.
             }
         });
-    entry->comparison = comparison;
     if (has_functions)
         order.prototypes = find_prototypes(*comparison, context.database);
     if (!addresses.empty())
-        set_addresses(order, addresses, *comparison, entry->order.recordings.front()->mapping);
+        set_addresses(order, addresses, *comparison);
 
     Value summary;
     ComparisonRows rows;

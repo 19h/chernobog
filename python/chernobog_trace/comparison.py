@@ -84,15 +84,28 @@ MOST_VALUES = 4
 # ---- Questions ----
 
 
+def usable(rows):
+    """Those of the recordings that can be asked about."""
+    return [row for row in rows if row["status"] in ("ready", "partial")]
+
+
+def default_sides(rows, active):
+    """The recordings to compare when nobody has chosen any: the active one and the next one.
+
+    The second one is nothing when there is no other.
+    """
+    others = [row["recording"] for row in usable(rows) if row["recording"] != active]
+    return active, others[0] if others else None
+
+
 def choices(rows):
     """Texts and options of what a side can be: a recording, or all with the same tag.
 
     `rows` are those of the answer about all recordings.
     """
-    usable = [row for row in rows if row["status"] in ("ready", "partial")]
-    entries = [(row["name"], {"recording": row["recording"]}) for row in usable]
+    entries = [(row["name"], {"recording": row["recording"]}) for row in usable(rows)]
     tags = {}
-    for row in usable:
+    for row in usable(rows):
         for tag in row["tags"]:
             tags.setdefault(tag, []).append(row["recording"])
     if tags:
@@ -108,11 +121,7 @@ def recordings_of(choice, rows):
     """The numbers of the recordings that a choice stands for."""
     if "recording" in choice:
         return [choice["recording"]]
-    return [
-        row["recording"]
-        for row in rows
-        if row["status"] in ("ready", "partial") and choice.get("tag") in row["tags"]
-    ]
+    return [row["recording"] for row in usable(rows) if choice.get("tag") in row["tags"]]
 
 
 def part_options(side, kind, text):

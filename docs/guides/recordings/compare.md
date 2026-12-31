@@ -26,6 +26,8 @@ the list of recordings to compare the selected one with the active one.
 Tags are changed in the tab *Properties* of the list of recordings. They are how you make a
 [group](#groups): give the same tag to all good runs, for example.
 
+*Show in the pseudocode* writes the differences
+[behind the lines of functions](pseudocode-notes.md#what-differs-between-recordings).
 *Compare recordings* in the *Chernobog* menu of the disassembly and the pseudocode shows
 what differs in the function at the cursor. In the window with the [calls](calls.md),
 *Compare it as A* and *B* choose two invocations.

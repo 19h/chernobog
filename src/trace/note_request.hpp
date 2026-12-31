@@ -13,12 +13,16 @@ struct NoteSettings
     Options filter{Value::object()};
     // Only for `NoteMode::historical`.
     std::optional<uint64_t> event;
+    // Only for `NoteMode::differential`: the options for `read_sides`, where the recording is
+    // the first one of side A.
+    Options sides{Value::object()};
     // Grows with every change.
     uint64_t version = 0;
 };
 
-// Throws a RequestError when the recording cannot be used now, and
-// std::invalid_argument when the settings do not fit it.
+// Throws a RequestError when a recording cannot be used now, and
+// std::invalid_argument when the settings do not fit it. The order must not live longer than
+// the session.
 NoteOrder read_note_order(const Session &session, const NoteSettings &settings,
                           std::shared_ptr<const FunctionText> text, DatabaseReader &database);
 

@@ -119,6 +119,7 @@ add_library(
     comparison_report.cpp
     comparison_request.cpp
     comparison_value_report.cpp
+    comparisons.cpp
     consensus.cpp
     context_ranges.cpp
     conventions.cpp
@@ -138,8 +139,11 @@ add_library(
     memory_search.cpp
     memory_uses.cpp
     memory_walk.cpp
+    note_differences.cpp
     note_facts.cpp
     note_request.cpp
+    note_sites.cpp
+    note_text.cpp
     notes.cpp
     observation.cpp
     options.cpp
@@ -252,7 +256,8 @@ if(BUILD_TESTING)
                                                 "${_trace_root}/tests/fixtures/trace")
     add_executable(chernobog_trace_note_tests "${_trace_root}/tests/trace_note_tests.cpp")
     target_link_libraries(chernobog_trace_note_tests PRIVATE chernobog::trace)
-    add_test(NAME chernobog.trace_note COMMAND chernobog_trace_note_tests)
+    add_test(NAME chernobog.trace_note COMMAND chernobog_trace_note_tests
+                                               "${CMAKE_CURRENT_BINARY_DIR}")
     add_executable(chernobog_trace_flow_tests "${_trace_root}/tests/trace_flow_tests.cpp")
     target_link_libraries(chernobog_trace_flow_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_flow COMMAND chernobog_trace_flow_tests

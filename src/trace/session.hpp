@@ -214,8 +214,8 @@ class Session
     // Which notes the text of functions has.
     NoteSettings &notes() { return *notes_; }
     const NoteSettings &notes() const { return *notes_; }
-    // The last ones that somebody has asked for.
-    Comparisons &comparisons() { return *comparisons_; }
+    // The last ones that somebody has asked for. Other threads can use them, too.
+    Comparisons &comparisons() const { return *comparisons_; }
     // Why the workspace does not keep this session, or empty.
     const std::string &problem() const { return problem_; }
 
