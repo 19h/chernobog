@@ -7,7 +7,7 @@ namespace chernobog::trace
 // Identifies the contents of a file, wherever it is: the identity of a
 // recording, or SHA-256 of an older trace.
 std::string key_of(const Store &recording);
-std::string key_of(Bytes older_trace, Progress *progress = nullptr);
+std::string key_of(const MappedFile &older_trace, Progress *progress = nullptr);
 
 // What was derived from recordings, so that it has to be made only once:
 // converted older traces and summaries. Everything in it can be made again, and

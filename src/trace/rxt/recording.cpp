@@ -175,11 +175,12 @@ const PageRef *Lane::contents_page(uint64_t offset) const
     return after == contents.begin() ? nullptr : &after[-1];
 }
 
-Recording Recording::open(Bytes file)
+Recording Recording::open(Bytes file, const MappedFile *mapped)
 {
     check_file_header(file);
     Recording recording;
     recording.file_ = file;
+    recording.mapped_ = mapped;
     bool found = false;
     try
     {
@@ -262,6 +263,8 @@ Page Recording::load(const PageRef &page) const
     const PageHeader &header = parsed.header();
     if (header.kind != page.kind || header.lane != page.lane || header.base != page.base)
         fail_invalid("directory that does not match its pages");
+    if (mapped_)
+        mapped_->was_read(bytes.size);
     return parsed;
 }
 

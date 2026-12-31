@@ -275,12 +275,15 @@ OpenTrace open_trace(const std::shared_ptr<const MappedFile> &file, Progress *pr
     OpenTrace trace;
     if (format == SourceFormat::rxt)
     {
-        trace.store = std::make_shared<const Store>(file, file->bytes());
+        trace.store = std::make_shared<const Store>(file);
         return trace;
     }
     const auto memory = std::make_shared<std::vector<uint8_t>>();
     const auto sink = [&](Bytes bytes)
-    { memory->insert(memory->end(), bytes.begin(), bytes.end()); };
+    {
+        memory->insert(memory->end(), bytes.begin(), bytes.end());
+        file->release();
+    };
     trace.report = import_trace(file->bytes(), format, {}, sink, progress);
     trace.store = std::make_shared<const Store>(memory, Bytes(memory->data(), memory->size()));
     return trace;

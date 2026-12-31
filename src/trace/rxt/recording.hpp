@@ -1,5 +1,6 @@
 #pragma once
 #include "index.hpp"
+#include "trace/file.hpp"
 #include <functional>
 
 namespace chernobog::trace::rxt
@@ -98,7 +99,9 @@ struct Lane
 class Recording
 {
   public:
-    static Recording open(Bytes file);
+    // `mapped` learns which bytes were read, if they belong to a file. It has to
+    // exist as long as the recording.
+    static Recording open(Bytes file, const MappedFile *mapped = nullptr);
 
     // The whole file.
     Bytes file() const { return file_; }
@@ -136,6 +139,7 @@ class Recording
     std::vector<size_t> origins_first() const;
 
     Bytes file_;
+    const MappedFile *mapped_ = nullptr;
     Config config_;
     Directory directory_;
     std::vector<Lane> lanes_;

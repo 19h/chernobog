@@ -6,12 +6,24 @@
 #include <thread>
 #include <vector>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 namespace chernobog::trace
 {
 namespace
 {
 constexpr size_t most_threads = 8;
 } // namespace
+
+Cleanup::~Cleanup()
+{
+#ifdef __GLIBC__
+    if (std::chrono::steady_clock::now() - start_ >= std::chrono::milliseconds(100))
+        malloc_trim(0);
+#endif
+}
 
 void for_each_parallel(size_t count, const std::function<void(size_t)> &work)
 {

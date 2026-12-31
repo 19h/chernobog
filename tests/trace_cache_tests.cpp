@@ -396,6 +396,46 @@ void test_competition(const fs::path &work)
     check(files_in(place.root).size() == 2, "several builders leave several files");
 #endif
 }
+
+// Bytes of files that count as memory of this process, if the system tells.
+std::optional<uint64_t> resident_files()
+{
+    std::ifstream status("/proc/self/status");
+    std::optional<uint64_t> total;
+    for (std::string name; status >> name;)
+        if (uint64_t size = 0; (name == "RssFile:" || name == "RssShmem:") && status >> size)
+            total = total.value_or(0) + size * 1024;
+    return total;
+}
+
+void test_long_file(const fs::path &work)
+{
+    constexpr size_t block = size_t(1) << 20, blocks = 192;
+    fs::create_directories(work);
+    const fs::path path = work / "long";
+    write_file(path, "start");
+    fs::resize_file(path, block * blocks);
+    {
+        const auto file = MappedFile::open(path);
+        const Bytes bytes = file->bytes();
+        const std::optional<uint64_t> before = resident_files();
+        uint64_t most = 0, sum = 0;
+        for (size_t number = 0; number < blocks; ++number)
+        {
+            for (size_t at = 0; at < block; at += 4096)
+                sum += bytes[number * block + at];
+            file->was_read(block);
+            most = std::max(most, resident_files().value_or(0));
+        }
+        check(sum == 's', "contents of a long file");
+        check(!before || most < *before + 80 * block, "memory for a long file");
+        file->release();
+        check(bytes.part(0, 5).text() == "start" && !bytes[block * blocks - 1],
+              "contents of released bytes");
+    }
+    write_file(path, "");
+    MappedFile::open(path)->release();
+}
 } // namespace
 
 int main(int argc, char **argv)
@@ -416,6 +456,7 @@ int main(int argc, char **argv)
         test_damage(work);
         test_cancellation(work);
         test_competition(work);
+        test_long_file(work);
         fs::remove_all(work);
     }
     catch (const std::exception &error)

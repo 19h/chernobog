@@ -59,7 +59,7 @@ void append(cfunc_t &function, uint32_t line, const std::string &note)
 
 void Annotator::Reading::start()
 {
-    job = std::async(std::launch::async, [this] { return find_facts(order, &progress); });
+    job = start_job([this] { return find_facts(order, &progress); });
 }
 
 void Annotator::Reading::finish()

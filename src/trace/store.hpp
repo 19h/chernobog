@@ -103,6 +103,9 @@ class Store
 
     // `owner` keeps the bytes of the file alive.
     Store(std::shared_ptr<const void> owner, Bytes file, size_t cache_bytes = default_cache);
+    // Does not keep in memory what it has read of the file.
+    explicit Store(const std::shared_ptr<const MappedFile> &file,
+                   size_t cache_bytes = default_cache);
 
     const rxt::Recording &recording() const { return recording_; }
     const LaneData &lane(size_t number) const { return lanes_[number]; }
@@ -170,6 +173,8 @@ class Store
         size_t group = 0;
         std::shared_ptr<const rxt::UsedBytes> bytes;
     };
+
+    Store(std::shared_ptr<const void> owner, rxt::Recording recording, size_t cache_bytes);
 
     void number_events();
     std::shared_ptr<const Section> read_section(size_t segment) const;

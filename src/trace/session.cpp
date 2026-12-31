@@ -85,7 +85,7 @@ ReadTrace read_trace(fs::path &path, const LoadJob::Order &order,
     const std::shared_ptr<const MappedFile> file = MappedFile::open(path);
     result.trace = open_trace(file, progress);
     result.key = result.trace.report.format == SourceFormat::rxt ? key_of(*result.trace.store)
-                                                                 : key_of(file->bytes(), progress);
+                                                                 : key_of(*file, progress);
     return result;
 }
 
@@ -241,8 +241,7 @@ std::shared_ptr<const LoadedRecording> map_again(const LoadedRecording &recordin
 }
 
 LoadJob::LoadJob(Order order)
-    : result_(std::async(std::launch::async,
-                         [this, order = std::move(order)] { return run(order, &progress_); }))
+    : result_(start_job([this, order = std::move(order)] { return run(order, &progress_); }))
 {
 }
 

@@ -71,7 +71,17 @@ const Span &Section::span_at(uint32_t position) const
 }
 
 Store::Store(std::shared_ptr<const void> owner, Bytes file, size_t cache_bytes)
-    : owner_(std::move(owner)), recording_(rxt::Recording::open(file)), forms_(recording_.forms()),
+    : Store(std::move(owner), rxt::Recording::open(file), cache_bytes)
+{
+}
+
+Store::Store(const std::shared_ptr<const MappedFile> &file, size_t cache_bytes)
+    : Store(file, rxt::Recording::open(file->bytes(), file.get()), cache_bytes)
+{
+}
+
+Store::Store(std::shared_ptr<const void> owner, rxt::Recording recording, size_t cache_bytes)
+    : owner_(std::move(owner)), recording_(std::move(recording)), forms_(recording_.forms()),
       lanes_(recording_.lanes().size()), cache_bytes_(cache_bytes),
       states_(std::make_shared<StateReader>(*this))
 {

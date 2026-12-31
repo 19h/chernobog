@@ -238,4 +238,25 @@ MappedFile::~MappedFile()
     munmap(const_cast<uint8_t *>(bytes_.data), bytes_.size);
 #endif
 }
+
+void MappedFile::release() const
+{
+    unreleased_ = 0;
+    if (!bytes_.data)
+        return;
+    void *const start = const_cast<uint8_t *>(bytes_.data);
+#ifdef _WIN32
+    // Pages that are not locked leave the working set, which counts as an error.
+    VirtualUnlock(start, bytes_.size);
+#else
+    madvise(start, bytes_.size, MADV_DONTNEED);
+#endif
+}
+
+void MappedFile::was_read(size_t bytes) const
+{
+    constexpr size_t most_unreleased = size_t(64) << 20;
+    if (unreleased_.fetch_add(bytes) + bytes >= most_unreleased)
+        release();
+}
 } // namespace chernobog::trace

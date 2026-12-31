@@ -210,16 +210,18 @@ std::string key_of(const Store &recording)
     return to_hex({identity.data(), identity.size()});
 }
 
-std::string key_of(Bytes older_trace, Progress *progress)
+std::string key_of(const MappedFile &older_trace, Progress *progress)
 {
     constexpr size_t block = size_t(1) << 24;
+    const Bytes bytes = older_trace.bytes();
     if (progress)
-        progress->start(older_trace.size);
+        progress->start(bytes.size);
     Sha256 hash;
-    for (size_t at = 0; at < older_trace.size; at += block)
+    for (size_t at = 0; at < bytes.size; at += block)
     {
-        const size_t size = std::min(block, older_trace.size - at);
-        hash.update(older_trace.part(at, size));
+        const size_t size = std::min(block, bytes.size - at);
+        hash.update(bytes.part(at, size));
+        older_trace.was_read(size);
         Progress::step(progress, size);
     }
     const Digest digest = hash.finish();
@@ -363,7 +365,7 @@ std::optional<OpenTrace> Cache::read_converted(const std::string &key)
             MappedFile::open(root_ / key / fs::u8path(part.text(1)).filename());
         if (file->bytes().size != part.number(2))
             return std::nullopt;
-        trace.store = std::make_shared<const Store>(file, file->bytes());
+        trace.store = std::make_shared<const Store>(file);
     }
     catch (const std::system_error &)
     {
@@ -478,7 +480,7 @@ OpenTrace Cache::open_trace(const fs::path &path, Progress *progress)
     }
     std::optional<std::string> key = find_source(path, true);
     if (!key)
-        key = key_of(file->bytes(), progress);
+        key = key_of(*file, progress);
     if (std::optional<OpenTrace> trace = read_converted(*key))
         return std::move(*trace);
     OpenTrace trace = chernobog::trace::open_trace(file, progress);
@@ -505,7 +507,7 @@ Cache::Added Cache::add(const fs::path &path, Progress *progress)
     else
     {
         const std::optional<std::string> known = find_source(path, true);
-        added.key = known ? *known : key_of(file->bytes(), progress);
+        added.key = known ? *known : key_of(*file, progress);
         if (std::optional<OpenTrace> cached = read_converted(added.key))
             trace = std::move(*cached);
         else
@@ -515,11 +517,14 @@ Cache::Added Cache::add(const fs::path &path, Progress *progress)
             fs::create_directories(directory);
             converted.emplace(name);
             NewFile target(name);
-            trace.report = import_trace(
-                file->bytes(), format, {}, [&](Bytes bytes) { target.write(bytes); }, progress);
+            const auto sink = [&](Bytes bytes)
+            {
+                target.write(bytes);
+                file->release();
+            };
+            trace.report = import_trace(file->bytes(), format, {}, sink, progress);
             target.commit();
-            const std::shared_ptr<const MappedFile> copy = MappedFile::open(name);
-            trace.store = std::make_shared<const Store>(copy, copy->bytes());
+            trace.store = std::make_shared<const Store>(MappedFile::open(name));
             trace.store->verify(progress);
             added.built.push_back(recording_part);
         }

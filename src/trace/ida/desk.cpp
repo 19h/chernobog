@@ -94,7 +94,7 @@ void run_beside(const std::function<void(Progress *)> &work,
 {
     constexpr std::chrono::milliseconds patience(300), pause(20);
     Progress progress;
-    std::future<void> done = std::async(std::launch::async, [&] { work(&progress); });
+    std::future<void> done = start_job([&] { work(&progress); });
     if (most && *most < patience && done.wait_for(*most) != std::future_status::ready)
         progress.cancel();
     if (done.wait_for(patience) != std::future_status::ready)

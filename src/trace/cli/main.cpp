@@ -6,7 +6,6 @@
 #include "trace/file.hpp"
 #include "trace/invocation_report.hpp"
 #include "trace/options.hpp"
-#include "trace/sha256.hpp"
 #include "trace/state_report.hpp"
 #include "trace/value_report.hpp"
 
@@ -480,16 +479,18 @@ int run_import(const Arguments &arguments)
     std::error_code ignored;
     if (std::filesystem::equivalent(std::filesystem::u8path(arguments.file), target, ignored))
         throw UsageError("-o: the recording would replace the trace");
-    Sha256 hash;
-    hash.update(source->bytes());
-    const Digest digest = hash.finish();
     ImportReport report;
     {
         const StatusLine status(progress);
+        const std::string digest = key_of(*source, &progress);
         NewFile file(target);
-        report = import_trace(
-            source->bytes(), *format, {{"source-sha256", to_hex({digest.data(), digest.size()})}},
-            [&](Bytes bytes) { file.write(bytes); }, &progress);
+        const auto sink = [&](Bytes bytes)
+        {
+            file.write(bytes);
+            source->release();
+        };
+        report =
+            import_trace(source->bytes(), *format, {{"source-sha256", digest}}, sink, &progress);
         file.commit();
     }
     warn_about(report);

@@ -1,5 +1,6 @@
 #pragma once
 #include "bytes.hpp"
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -78,9 +79,18 @@ class MappedFile
 
     Bytes bytes() const { return bytes_; }
 
+    // What was read counts as memory of the process until the system needs the
+    // memory for something else. This gives it back. All bytes can still be
+    // used, and usually come from the system's cache of files.
+    void release() const;
+    // Tells that so many bytes were read. Releases them before they become too
+    // many. Any thread can call this.
+    void was_read(size_t bytes) const;
+
   private:
     explicit MappedFile(Bytes bytes) : bytes_(bytes) {}
 
     Bytes bytes_;
+    mutable std::atomic<size_t> unreleased_{0};
 };
 } // namespace chernobog::trace
