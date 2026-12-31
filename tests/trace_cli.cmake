@@ -1073,6 +1073,7 @@ expect(
 expect(2 "~there is no event 1054" ${heap} ${all} --at 1054)
 expect(2 "~--state does not fit events" events "${FIXTURES}/heap.rxt" --state released)
 expect(4 "~no registers" allocations "${FIXTURES}/programs.rxt" ${names})
+expect(4 "~no registers" allocations "${FIXTURES}/programs.rxt")
 
 # Code that the program makes or changes. The program is unpack.c.
 set(code code "${FIXTURES}/unpack.rxt")

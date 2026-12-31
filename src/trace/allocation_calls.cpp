@@ -59,10 +59,11 @@ class ProgramCallFinder
 
     void find()
     {
-        if (result_.functions.empty())
-            return;
+        // Without registers, no name of a function would help.
         if (!store_.recording().config().has(rxt::Capability::registers))
             throw UnavailableError("the recording has no registers");
+        if (result_.functions.empty())
+            return;
         calls_ = &store_.invocations(progress_);
         find_code();
         std::map<size_t, std::vector<size_t>> wanted;
