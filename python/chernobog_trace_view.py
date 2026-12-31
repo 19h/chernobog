@@ -18,6 +18,7 @@ MEMORY_ACTION = "chernobog:memory"
 VALUES_ACTION = "chernobog:values"
 CALLS_ACTION = "chernobog:calls"
 STRINGS_ACTION = "chernobog:strings"
+CODE_ACTION = "chernobog:code"
 COVERAGE_ACTION = "chernobog:coverage"
 COLORS_ACTION = "chernobog:coverage_colors"
 # Windows, and what is done for all of them, with their titles and hints.
@@ -65,6 +66,12 @@ WINDOWS = (
         "The texts in memory that the recorded program used",
     ),
     (
+        CODE_ACTION,
+        "open_code",
+        "Changed Code",
+        "Code that the recorded program made or changed while it ran",
+    ),
+    (
         COVERAGE_ACTION,
         "open_coverage",
         "Execution Coverage",
@@ -84,6 +91,7 @@ REGISTERS_HERE_ACTION = "chernobog:registers_here"
 MEMORY_HERE_ACTION = "chernobog:memory_here"
 CALLERS_HERE_ACTION = "chernobog:callers_here"
 STRINGS_HERE_ACTION = "chernobog:strings_here"
+CODE_HERE_ACTION = "chernobog:code_here"
 FIRST_ACTION = "chernobog:first_here"
 LAST_ACTION = "chernobog:last_here"
 BOOKMARK_ACTION = "chernobog:bookmark"
@@ -131,6 +139,12 @@ HERE = (
         "show_strings",
         "Show runtime strings",
         "The texts that this function used, or those that this data had",
+    ),
+    (
+        CODE_HERE_ACTION,
+        "show_code",
+        "Show recorded code versions",
+        "Which instructions ran at this address, and what wrote them",
     ),
     (FIRST_ACTION, "go_to_first", "Go to the first execution", "The first event at this address"),
     (LAST_ACTION, "go_to_last", "Go to the last execution", "The last event at this address"),
@@ -214,6 +228,7 @@ class TraceModule(ida_idaapi.plugmod_t):
         self.values = None
         self.calls = None
         self.strings = None
+        self.code = None
         self.graph = None
         self.coverage = None
         self.notes = None
@@ -297,13 +312,14 @@ class TraceModule(ida_idaapi.plugmod_t):
         """Shows a window about the current event beside the code."""
         from chernobog_trace import (
             calls_view,
+            code_view,
             memory_view,
             register_view,
             strings_view,
             values_view,
         )
 
-        modules = (register_view, memory_view, values_view, calls_view, strings_view)
+        modules = (register_view, memory_view, values_view, calls_view, strings_view, code_view)
         window.open_near_code(window.title, [module.TITLE for module in modules], is_below=False)
         return window
 
@@ -377,6 +393,17 @@ class TraceModule(ida_idaapi.plugmod_t):
         """Shows only the texts that some options let through."""
         self.open_strings().show_only(title, options)
 
+    def open_code(self):
+        from chernobog_trace.code_view import CodeWindow
+
+        if self.code is None or self.code.is_closed:
+            self.code = CodeWindow(self.find_hub(), weakref.proxy(self))
+        return self.open_state(self.code)
+
+    def show_code(self, title, options):
+        """Shows every instruction that some options let through, and what wrote it."""
+        self.open_code().show_only(title, options)
+
     def switch_colors(self):
         from chernobog_trace import TraceError, coverage_look
 
@@ -429,7 +456,7 @@ class TraceModule(ida_idaapi.plugmod_t):
     def __del__(self):
         self.menus.unhook()
         windows = (self.coverage, self.timeline, self.registers, self.memory, self.values)
-        for window in (*windows, self.calls, self.strings, self.manager):
+        for window in (*windows, self.calls, self.strings, self.code, self.manager):
             if window is not None and not window.is_closed:
                 window.Close(ida_kernwin.PluginForm.WCLS_SAVE)
         if self.graph is not None:

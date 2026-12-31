@@ -42,18 +42,7 @@ Place place_of(const Store &store, uint64_t event)
 // when the other one has not got its memory from there.
 std::optional<Place> origin_of(const Store &store, const Place &place)
 {
-    const std::vector<rxt::Lane> &lanes = store.recording().lanes();
-    const AddressSpace::OfProcess *const process =
-        place.space ? store.history().spaces()[*place.space].process() : nullptr;
-    const std::optional<rxt::Origin> &origin = lanes[place.lane].origin;
-    if (!process || !process->is_copy || !origin || !origin->instruction)
-        return std::nullopt;
-    const auto lane = std::find_if(lanes.begin(), lanes.end(), [&](const rxt::Lane &entry)
-                                   { return entry.id == origin->lane; });
-    if (lane == lanes.end())
-        return std::nullopt;
-    const std::optional<uint64_t> event =
-        store.event_of(uint32_t(lane - lanes.begin()), origin->instruction - 1);
+    const std::optional<uint64_t> event = store.history().find_origin(place.lane, place.space);
     return event ? std::optional<Place>(place_of(store, *event)) : std::nullopt;
 }
 

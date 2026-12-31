@@ -24,6 +24,26 @@ Value describe_address(const std::optional<uint64_t> &address)
     return address ? Value::address(*address) : Value();
 }
 
+Value describe_mode(rxt::Isa isa, uint8_t mode)
+{
+    const auto choose = [mode](std::initializer_list<const char *> names)
+    {
+        const char *name = mode < names.size() ? names.begin()[mode] : nullptr;
+        return name ? Value::text(name) : Value();
+    };
+    switch (isa)
+    {
+    case rxt::Isa::x86_64:
+        return mode == rxt::unknown_mode ? Value() : Value::text(std::to_string(mode));
+    case rxt::Isa::aarch64:
+        return choose({"a64", nullptr, nullptr, nullptr, "a32", "thumb"});
+    case rxt::Isa::aarch32:
+        return choose({"a32", "thumb", "jazelle"});
+    default:
+        return Value();
+    }
+}
+
 const char *name_of(rxt::Cause cause)
 {
     constexpr const char *names[] = {nullptr, "instruction", "interrupt", "signal", "call"};
@@ -207,6 +227,13 @@ void set_address(Value &row, const History &history, uint64_t address,
     row.set("module", describe_number(image));
     row.set("offset",
             image ? Value::address(address - history.images()[*image].module.base) : Value());
+}
+
+void set_code(Value &row, rxt::Isa isa, const rxt::Form &form)
+{
+    row.set("mode", describe_mode(isa, form.mode));
+    row.set("bytes",
+            form.bytes.empty() ? Value() : Value::bytes({form.bytes.data(), form.bytes.size()}));
 }
 
 std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes)

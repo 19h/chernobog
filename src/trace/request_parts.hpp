@@ -86,6 +86,11 @@ class EventMapper
     const Mapping &mapping_;
 };
 
+// Adds "code", which tells whether the database shows this at the address, and
+// "database_bytes" with what it has instead. Both are null without an address.
+void set_match(Value &row, const std::optional<uint64_t> &address, const rxt::Form &form,
+               CodeComparer &comparer);
+
 // The number of rows that are wanted.
 size_t read_limit(Options &options, uint64_t usual);
 } // namespace chernobog::trace

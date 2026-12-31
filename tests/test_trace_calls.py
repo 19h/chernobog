@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What the windows about calls and texts show, without IDA."""
+"""What the windows about calls, texts and changed code show, without IDA."""
 
 import random
 import sys
@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 for name in ("ida_expr", "ida_idaapi"):
     sys.modules[name] = types.ModuleType(name)
 
-from chernobog_trace import allocations, calls, strings, values  # noqa: E402
+from chernobog_trace import allocations, calls, code_versions, strings, values  # noqa: E402
 
 NAMES = {0x401000: "main", 0x401100: "copy"}
 MODULES = {0: "/usr/bin/tool", 1: "C:\\Windows\\base.dll"}
@@ -359,6 +359,74 @@ class AllocationTests(unittest.TestCase):
         self.assertIn("names no function", allocations.owner_text(answer, locate, MODULES))
         names = [(name, 1) for name in "abcde"]
         self.assertEqual(allocations.list_functions(self.answer(*names)), "a, b, c, d, …")
+
+
+class CodeTests(unittest.TestCase):
+    def row(self, **members):
+        row = {
+            "address": "0x7fff00001000",
+            "bytes": "8d4701",
+            "first": 49,
+            "last": 5400,
+            "written_by": "instruction",
+            "written": 1036,
+            "site": "0x7f0000401010",
+            "site_module": 0,
+            "site_offset": "0x1010",
+            "database_site": "0x401000",
+        }
+        row.update(members)
+        return row
+
+    def test_writers(self):
+        def texts(has_writes=True, **members):
+            row = self.row(**members)
+            return (
+                code_versions.writer_text(row, locate, MODULES),
+                code_versions.explain_writer(row, has_writes),
+            )
+
+        self.assertEqual(texts(), ("main", "Event 1,036 wrote it."))
+        self.assertEqual(texts(database_site=None)[0], "tool+0x1010")
+        nothing = {"site": None, "site_module": None, "database_site": None}
+        name, reason = texts(written_by="system", **nothing)
+        self.assertIn("outside", name)
+        self.assertIn("before event 1,036", reason)
+        # What is not known differs from what was not written.
+        name, reason = texts(written_by="unknown", **nothing)
+        self.assertEqual(name, "Unknown")
+        self.assertIn("Event 1,036 wrote something else", reason)
+        nothing["written"] = None
+        self.assertIn("new or shared", texts(written_by="unknown", **nothing)[1])
+        self.assertIn("does not tell where", texts(written_by="no-page", **nothing)[1])
+        name, reason = texts(written_by=None, **nothing)
+        self.assertEqual(name, "Nothing in the recording")
+        self.assertIn("no write to it", reason)
+        self.assertIn("no writes to memory", texts(False, written_by=None, **nothing)[1])
+
+    def test_ranges(self):
+        self.assertEqual(code_versions.interval_text(self.row()), "49 – 5,400")
+        self.assertEqual(code_versions.interval_text(self.row(last=49)), "49")
+        place = code_versions.range_of(self.row())
+        self.assertEqual(place, "0x7fff00001000:0x7fff00001003")
+        place = code_versions.range_of(self.row(address="0xfffffffffffffff0", size=16))
+        self.assertEqual(place, "0xfffffffffffffff0:0xffffffffffffffff")
+
+    def test_summary(self):
+        answer = {"count": 2, "instructions": 1200, "unplaced": 0}
+        answer.update(has_writes=True, has_changes=True)
+        text = code_versions.summary_text(answer, 2, "region")
+        self.assertEqual(text, "2 regions · with 1,200 instructions")
+        self.assertEqual(code_versions.gaps_text(answer), "")
+        answer.update(count=1200, unplaced=1)
+        text = code_versions.summary_text(answer, 500, "instruction")
+        self.assertEqual(text, "1,200 instructions · 500 are listed")
+        self.assertIn("where 1 instruction is in memory", code_versions.gaps_text(answer))
+        answer["has_changes"] = False
+        self.assertIn("what the system wrote", code_versions.gaps_text(answer))
+        answer["has_writes"] = False
+        self.assertIn("no writes", code_versions.gaps_text(answer))
+        self.assertEqual(len(code_versions.gaps_text(answer).splitlines()), 2)
 
 
 class ValueTests(unittest.TestCase):

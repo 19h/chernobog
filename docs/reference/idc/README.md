@@ -121,6 +121,7 @@ is not, they fail as described above.
 | `chernobog_trace_cache(options)` | [Recordings](recordings.md) |
 | `chernobog_trace_calls(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_cancel(recording)` | [Recordings](recordings.md) |
+| `chernobog_trace_code(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_contexts(recording)` | [Recordings](recordings.md) |
 | `chernobog_trace_coverage(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_describe(recording, options)` | [Recordings](recordings.md) |

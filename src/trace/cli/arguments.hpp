@@ -26,6 +26,7 @@ enum class Command : uint8_t
     calls,
     strings,
     allocations,
+    code,
     exports,
     coverage,
     contexts,
@@ -92,6 +93,8 @@ struct Arguments
     std::vector<AllocatorFunction> allocators;
     // Print only the allocation that has this address.
     std::optional<uint64_t> owner_of;
+    // Which code is wanted, as in `CodeOrder`.
+    bool is_changed = false, has_unchanged = false, has_regions = false;
     // The invocation in which something must have happened.
     std::optional<uint64_t> within;
     // Print only the number of events or texts, or how often each call was made.

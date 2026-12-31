@@ -38,8 +38,11 @@ class RecordingWriter
 class LaneWriter
 {
   public:
-    // `context` runs first.
-    LaneWriter(RecordingWriter &file, const std::string &name, uint64_t context);
+    // `context` runs first. A lane with an origin has its own forms and registers.
+    LaneWriter(RecordingWriter &file, const std::string &name, uint64_t context,
+               const std::optional<Origin> &origin = std::nullopt);
+    // Its number.
+    uint32_t number() const { return lane_; }
 
     // The number of a static instruction for `instruction`.
     uint32_t site(uint64_t address, uint8_t mode, Bytes bytes);

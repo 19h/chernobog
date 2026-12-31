@@ -74,26 +74,6 @@ Value describe_format(rxt::ImageFormat format)
     return name ? Value::text(name) : Value();
 }
 
-Value describe_mode(rxt::Isa isa, uint8_t mode)
-{
-    const auto choose = [mode](std::initializer_list<const char *> names)
-    {
-        const char *name = mode < names.size() ? names.begin()[mode] : nullptr;
-        return name ? Value::text(name) : Value();
-    };
-    switch (isa)
-    {
-    case rxt::Isa::x86_64:
-        return mode == rxt::unknown_mode ? Value() : Value::text(std::to_string(mode));
-    case rxt::Isa::aarch64:
-        return choose({"a64", nullptr, nullptr, nullptr, "a32", "thumb"});
-    case rxt::Isa::aarch32:
-        return choose({"a32", "thumb", "jazelle"});
-    default:
-        return Value();
-    }
-}
-
 // Whether one or more programs were recorded, or a whole system.
 Value describe_kind(const OpenTrace &trace)
 {
@@ -192,9 +172,7 @@ Value describe_event(EventReader &reader, uint64_t event)
     row.set("window", Value::number(execution.window));
     row.set("privilege", describe_number(setting.privilege));
     set_address(row, reader.history, form.address, image);
-    row.set("mode", describe_mode(config.architecture.isa, form.mode));
-    row.set("bytes",
-            form.bytes.empty() ? Value() : Value::bytes({form.bytes.data(), form.bytes.size()}));
+    set_code(row, config.architecture.isa, form);
     const char *flow = trace::name_of(form.flow);
     row.set("flow", flow ? Value::text(flow) : Value());
     const std::optional<Continuation> next =

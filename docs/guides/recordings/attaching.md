@@ -52,7 +52,8 @@ recording itself still work.
 With a wrong choice, nearly all bytes that ran differ from the database. The *code* of each
 address says whether they are the `same`, `relocated` because only fixups differ, or
 `different`. Different code is never counted for the code in the database: a packed program
-or one that changes itself shows up like this.
+or one that changes itself shows up like this. [Code that changes](code.md) lists what ran
+instead.
 
 **A machine.** The recording of a kernel does not know its images, unless it was made with
 `--record-module`. Choose the base address by hand. The address spaces are those of the

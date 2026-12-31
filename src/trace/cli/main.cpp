@@ -1,4 +1,5 @@
 #include "output.hpp"
+#include "trace/code_report.hpp"
 #include "trace/file.hpp"
 #include "trace/invocation_report.hpp"
 #include "trace/options.hpp"
@@ -287,6 +288,36 @@ int run_allocations(const Store &store, const Arguments &arguments)
     return success;
 }
 
+int run_code(const Store &store, const Arguments &arguments)
+{
+    CodeOrder order;
+    order.is_changed = arguments.is_changed;
+    order.has_unchanged = arguments.has_unchanged;
+    order.has_regions = arguments.has_regions;
+    order.from = arguments.from;
+    order.limit =
+        arguments.count
+            ? 0
+            : size_t(std::min<uint64_t>(arguments.limit.value_or(default_code), max_rows));
+    const CodeRows rows =
+        describe_code(store, find_versions(store, arguments.filter, &progress), order, &progress);
+    if (arguments.count)
+        print_count(rows.count, arguments);
+    else
+        print_table(rows.table, arguments);
+    if (!rows.has_writes)
+        warn("the recording does not have the memory writes, so only changes between two "
+             "executions of an address are known");
+    else if (!rows.has_changes)
+        warn("the recording does not have what something else than an instruction wrote, such as "
+             "the operating system, so code from there can be missing");
+    if (rows.unplaced)
+        warn("what wrote " + std::to_string(rows.unplaced) +
+             " instructions is not known, because the recording does not tell where they are "
+             "in the memory of the machine");
+    return success;
+}
+
 // Prints the values that something had at an instruction.
 int run_values(const Store &store, const Arguments &arguments)
 {
@@ -535,6 +566,8 @@ int run(Arguments arguments)
         return run_strings(store, arguments);
     case Command::allocations:
         return run_allocations(store, arguments);
+    case Command::code:
+        return run_code(store, arguments);
     case Command::exports:
         return run_export(trace, arguments);
     case Command::coverage:

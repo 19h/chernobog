@@ -193,6 +193,22 @@ std::optional<uint64_t> EventMapper::find(uint64_t event, const std::optional<ui
     return mapping_.find_address(lane, store_.instruction_of(event), space, address);
 }
 
+void set_match(Value &row, const std::optional<uint64_t> &address, const rxt::Form &form,
+               CodeComparer &comparer)
+{
+    Value code, bytes;
+    if (address)
+    {
+        const CodeMatch match = comparer.compare(*address, form);
+        code = Value::text(name_of(match));
+        const std::vector<uint8_t> &found = comparer.bytes();
+        if (match != CodeMatch::same && !found.empty())
+            bytes = Value::bytes({found.data(), found.size()});
+    }
+    row.set("code", std::move(code));
+    row.set("database_bytes", std::move(bytes));
+}
+
 size_t read_limit(Options &options, uint64_t usual)
 {
     const uint64_t limit = options.number("limit").value_or(usual);

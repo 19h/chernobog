@@ -105,6 +105,10 @@ add_library(
     call_values.cpp
     call_walk.cpp
     calls.cpp
+    code_report.cpp
+    code_request.cpp
+    code_source.cpp
+    code_versions.cpp
     colors.cpp
     context_ranges.cpp
     coverage.cpp
@@ -248,6 +252,15 @@ if(BUILD_TESTING)
                    "${_trace_root}/tests/trace_allocation_tests.cpp")
     target_link_libraries(chernobog_trace_allocation_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_allocation COMMAND chernobog_trace_allocation_tests)
+    add_executable(chernobog_trace_code_tests "${_trace_root}/tests/trace_code_tests.cpp")
+    target_link_libraries(chernobog_trace_code_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_code COMMAND chernobog_trace_code_tests)
+    add_executable(chernobog_trace_code_report_tests
+                   "${_trace_root}/tests/trace_code_report_tests.cpp")
+    target_link_libraries(chernobog_trace_code_report_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_code_report
+             COMMAND chernobog_trace_code_report_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-code-report-test")
     add_executable(chernobog_trace_mapping_tests "${_trace_root}/tests/trace_mapping_tests.cpp")
     target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_mapping COMMAND chernobog_trace_mapping_tests

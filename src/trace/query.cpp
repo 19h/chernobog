@@ -669,26 +669,44 @@ std::vector<std::vector<uint64_t>> Query::failures(Progress *progress) const
     return failures;
 }
 
-std::optional<size_t> Query::find_segment(uint32_t lane, uint32_t form, size_t chunk) const
+std::optional<size_t> Query::find_segment(uint32_t lane, uint32_t form, size_t chunk,
+                                          Side side) const
 {
     const Store::LaneData &data = store_.lane(lane);
     const Selection &selection = lanes_[lane];
-    for (size_t group = chunk / rxt::index_group; group < selection.chunks.size(); ++group)
+    // The chunks of a group that have the form and can have wanted events.
+    const auto find_chunks = [&](size_t group)
     {
         const rxt::Index::FormEntry *entry = data.index[group].find_form(form);
-        if (!entry)
-            continue;
+        return entry ? entry->chunks & selection.chunks[group] : rxt::ChunkSet();
+    };
+    if (side == Side::first)
+    {
+        for (size_t group = chunk / rxt::index_group; group < selection.chunks.size(); ++group)
+        {
+            const size_t first = group * rxt::index_group;
+            const rxt::ChunkSet chunks = find_chunks(group);
+            for (std::optional<size_t> found = chunks.next(chunk > first ? chunk - first : 0);
+                 found; found = chunks.next(*found + 1))
+                if (may_match(data.segments[first + *found]))
+                    return data.segments[first + *found];
+        }
+        return std::nullopt;
+    }
+    for (size_t group = (chunk + rxt::index_group - 1) / rxt::index_group; group--;)
+    {
         const size_t first = group * rxt::index_group;
-        const rxt::ChunkSet chunks = entry->chunks & selection.chunks[group];
-        for (std::optional<size_t> found = chunks.next(chunk > first ? chunk - first : 0); found;
-             found = chunks.next(*found + 1))
+        const rxt::ChunkSet chunks = find_chunks(group);
+        for (std::optional<size_t> found =
+                 chunks.previous(std::min<size_t>(chunk - first, rxt::index_group));
+             found; found = chunks.previous(*found))
             if (may_match(data.segments[first + *found]))
                 return data.segments[first + *found];
     }
     return std::nullopt;
 }
 
-void Query::find_first(size_t number, std::vector<uint32_t> &forms,
+void Query::find_outer(size_t number, Side side, std::vector<uint32_t> &forms,
                        std::vector<uint64_t> &events) const
 {
     const std::shared_ptr<const Section> section = store_.section(number, false);
@@ -696,22 +714,30 @@ void Query::find_first(size_t number, std::vector<uint32_t> &forms,
     const std::vector<uint32_t> &local = section->chunk.forms();
     std::vector<uint8_t> is_missing = flag_forms(section->chunk, forms);
     size_t missing = forms.size();
-    for (const Run &run : runs(number, *section))
-        for (uint32_t position = run.begin; position < run.end && missing; ++position)
-        {
-            const uint32_t form = section->path[position];
-            if (!is_missing[form] || !choice.has(position))
-                continue;
-            events[local[form]] = store_.segments()[number].first + position;
-            is_missing[form] = 0;
-            --missing;
-        }
+    const auto look_at = [&](uint32_t position)
+    {
+        const uint32_t form = section->path[position];
+        if (!is_missing[form] || !choice.has(position))
+            return;
+        events[local[form]] = store_.segments()[number].first + position;
+        is_missing[form] = 0;
+        --missing;
+    };
+    const std::vector<Run> runs = this->runs(number, *section);
+    if (side == Side::first)
+        for (const Run &run : runs)
+            for (uint32_t position = run.begin; position < run.end && missing; ++position)
+                look_at(position);
+    else
+        for (auto run = runs.rbegin(); run != runs.rend(); ++run)
+            for (uint32_t position = run->end; position > run->begin && missing;)
+                look_at(--position);
     forms.erase(std::remove_if(forms.begin(), forms.end(),
                                [&](uint32_t form) { return events[form] != no_event; }),
                 forms.end());
 }
 
-std::vector<std::vector<uint64_t>> Query::first_events(Progress *progress) const
+std::vector<std::vector<uint64_t>> Query::outer_events(Side side, Progress *progress) const
 {
     std::vector<std::vector<uint64_t>> events = for_forms(no_event);
     // The forms that are looked for in each segment, in ascending order.
@@ -720,9 +746,10 @@ std::vector<std::vector<uint64_t>> Query::first_events(Progress *progress) const
     for (uint32_t lane = 0; lane < lanes_.size(); ++lane)
     {
         Progress::check(progress);
+        const size_t start = side == Side::first ? 0 : store_.lane(lane).segments.size();
         const auto search = [&](uint32_t form)
         {
-            if (const std::optional<size_t> segment = find_segment(lane, form, 0))
+            if (const std::optional<size_t> segment = find_segment(lane, form, start, side))
                 searches[*segment].push_back(form);
         };
         if (chooses_forms())
@@ -731,7 +758,7 @@ std::vector<std::vector<uint64_t>> Query::first_events(Progress *progress) const
             for (uint32_t form = 0; form < events[lane].size(); ++form)
                 search(form);
     }
-    // What the first segment of a form does not have can be in a later one.
+    // What this segment does not have can be in the next one on the way.
     while (!searches.empty())
     {
         std::vector<Searches::value_type *> parts;
@@ -745,14 +772,16 @@ std::vector<std::vector<uint64_t>> Query::first_events(Progress *progress) const
                               Progress::step(progress, 1);
                               // Every form belongs to one part, and so does its event.
                               const uint32_t lane = store_.segments()[parts[number]->first].lane;
-                              find_first(parts[number]->first, parts[number]->second, events[lane]);
+                              find_outer(parts[number]->first, side, parts[number]->second,
+                                         events[lane]);
                           });
         Searches later;
         for (const auto &[segment, forms] : searches)
         {
             const Store::Segment &place = store_.segments()[segment];
+            const size_t start = size_t(place.chunk) + (side == Side::first);
             for (const uint32_t form : forms)
-                if (const auto next = find_segment(place.lane, form, size_t(place.chunk) + 1))
+                if (const auto next = find_segment(place.lane, form, start, side))
                     later[*next].push_back(form);
         }
         // Several segments can send their forms to the same one.

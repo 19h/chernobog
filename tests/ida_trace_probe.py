@@ -405,6 +405,51 @@ def check_allocations(recording):
     print("[chernobog][trace] %d allocations: %s" % (result["count"], functions or "no function"))
 
 
+def check_code(recording):
+    """Compare instructions and what wrote them with the events."""
+    found = answer("code", recording, limit=5000)
+    require(all_rows("code", recording, 0, limit=300)[: len(found["rows"])] == found["rows"], "")
+    everything = answer("code", recording, unchanged=True, limit=10000)["rows"]
+    known = {(row["address"], row["bytes"], row["first"]) for row in everything}
+    if len(everything) < 10000:
+        made = {(row["address"], row["bytes"], row["first"]) for row in found["rows"]}
+        require(made <= known, "code that was made is not among all code")
+    writers = {}
+    sample = found["rows"][:40] + everything[:: max(1, len(everything) // 40)]
+    for row in sample:
+        kind = row["written_by"]
+        writers[kind] = writers.get(kind, 0) + 1
+        address = row["address"]
+        versions = answer("code", recording, unchanged=True, recorded_address=address)["rows"]
+        count = answer("events", recording, recorded_address=address, count=True)["count"]
+        require(sum(one["executions"] for one in versions) == count, "all executions: %s" % row)
+        for name in ("first", "last"):
+            event = answer("events", recording, limit=1, **{"from": row[name]})["rows"][0]
+            seen = [event[key] for key in ("event", "address", "bytes", "code", "database_bytes")]
+            wanted = [row[key] for key in ("address", "bytes", "code", "database_bytes")]
+            require(seen == [row[name]] + wanted, "the %s execution: %s" % (name, row))
+        if kind != "instruction":
+            require(row["site"] is None, "only instructions have a place")
+            continue
+        begin = int(address, 16)
+        written = "%#x:%#x" % (begin, begin + len(row["bytes"]) // 2)
+        options = {"writes": written, "before": row["first"], "limit": 1}
+        event = answer("events", recording, limit=1, **{"from": row["written"]})["rows"][0]
+        require(event["database_address"] == row["database_site"], "the writer: %s" % row)
+        if event["lane"] == row["lane"]:
+            last = answer("events", recording, lane=row["lane"], **options)["rows"][0]
+            require(last["event"] == row["written"], "the last write: %s" % row)
+    regions = answer("code", recording, regions=True, limit=5000)
+    require(regions["instructions"] == found["count"], "the instructions of the regions")
+    if regions["next"] is None and found["next"] is None:
+        total = [sum(row["executions"] for row in rows["rows"]) for rows in (regions, found)]
+        require(total[0] == total[1], "the executions of the regions")
+    print(
+        "[chernobog][trace] %d instructions in %d regions of new code: %s"
+        % (found["count"], regions["count"], writers)
+    )
+
+
 def check_states(recording):
     """Check registers and memory around events of the program; return their number."""
     available = answer("status", recording)["details"]["available"]
@@ -823,6 +868,7 @@ def main():
     check_invocations(recording)
     check_texts(recording)
     check_allocations(recording)
+    check_code(recording)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
     for address, lines in texts.items():

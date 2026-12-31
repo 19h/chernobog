@@ -30,7 +30,8 @@ Commands:
   strings              Texts in memory that instructions read or wrote
   allocations          Memory that programs got from functions such as malloc,
                        and when they gave it back
-  export [-o OUT]     All of them, as lines of JSON or CSV
+  code                 Code that programs made or changed while they ran
+  export [-o OUT]      All events, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
   spaces               Address spaces: programs that processes ran, or the
@@ -42,7 +43,7 @@ Commands:
                        cache, so that they start faster
   cache                List what is in the cache, or remove it
 
-Options for events, export, coverage, values and strings:
+Options for events, export, coverage, code, values and strings:
   --address A[:B]      Only instructions at A, or from A up to but not
                        including B
   --changes REGISTER   Only instructions that change this register
@@ -78,8 +79,8 @@ Options for events, export, coverage, values and strings:
                        --history)
   --limit N            Print at most N rows (coverage: all, others: 100), or the
                        values of at most N events
-  --count              Print only the number of events, texts or allocations
-                       (events, strings, allocations)
+  --count              Print only the number of events, texts, allocations or rows
+                       (events, strings, allocations, code)
   --return-of N        The event with which execution went on after the call at
                        event N had returned (events). No filter fits this one
                        and the next one.
@@ -227,6 +228,23 @@ its instruction. `end_function` and `end_site` tell what released it. Without
 another one, the outer call counts. The addresses follow from the arguments and
 results of the calls: what a program does with memory in another way is not seen.
 
+Options for code:
+  --changed            Only instructions whose memory had another one, too
+  --unchanged          Also code that the recording does not show to be made or
+                       changed
+  --regions            One row for code that lies close together and was made in
+                       the same way. `entry` is what ran first in it.
+Rows are instructions that ran, in the order of their addresses. `versions` counts
+the different ones that the same memory had at this address. `written` is the event
+that wrote some of the instruction last before it ran for the first time, and `site`
+is what wrote it. `written_by` tells whether that was an instruction, or something
+else, such as the operating system (system). Then `written` is the next event. It is
+unknown when something must have written the code that the recording does not have:
+through another address of shared memory, for example, or by another thread that ran
+at the same time. It is no-page when a machine ran the code and the recording does
+not tell where it was in the memory. It is empty when nothing has written it: the
+code came with the program, or was there before the recording.
+
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
                        variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
@@ -297,8 +315,8 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 // By `Command`.
 constexpr const char *command_names[] = {
     "inspect", "stats",   "verify",      "events", "registers", "memory",   "values",
-    "calls",   "strings", "allocations", "export", "coverage",  "contexts", "spaces",
-    "modules", "windows", "import",      "index",  "cache"};
+    "calls",   "strings", "allocations", "code",   "export",    "coverage", "contexts",
+    "spaces",  "modules", "windows",     "import", "index",     "cache"};
 // Bytes of memory when only the first address is named.
 constexpr uint64_t default_memory = 16;
 
@@ -363,7 +381,7 @@ AllocatorFunction parse_allocator(const std::string &text, const std::string &op
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
 constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
                                only(Command::coverage) | only(Command::values) |
-                               only(Command::strings);
+                               only(Command::strings) | only(Command::code);
 // They have a filter for code and for parts of the recording.
 constexpr unsigned placing = selecting | only(Command::calls) | only(Command::allocations);
 constexpr unsigned everywhere = ~0u;
@@ -425,6 +443,9 @@ const Option options[] = {
     {"--owner-of", only(Command::allocations),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.owner_of = parse_number(value, option); }},
+    {"--changed", only(Command::code), nullptr, &Arguments::is_changed},
+    {"--unchanged", only(Command::code), nullptr, &Arguments::has_unchanged},
+    {"--regions", only(Command::code), nullptr, &Arguments::has_regions},
     {"--by", only(Command::calls),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.by = parse_number(value, option); }},
@@ -500,12 +521,12 @@ const Option options[] = {
     {"--limit",
      only(Command::events) | only(Command::coverage) | only(Command::values) |
          only(Command::calls) | only(Command::strings) | only(Command::allocations) |
-         only(Command::memory),
+         only(Command::code) | only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
     {"--count",
      only(Command::events) | only(Command::calls) | only(Command::strings) |
-         only(Command::allocations),
+         only(Command::allocations) | only(Command::code),
      nullptr, &Arguments::count},
     {"--return-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
@@ -633,7 +654,12 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
         check_calls(arguments, used);
     if (command == Command::allocations)
         check_allocations(arguments, used);
-    if ((command == Command::strings || command == Command::allocations) && arguments.count &&
+    if (arguments.is_changed && arguments.has_unchanged)
+        throw UsageError("--changed does not fit --unchanged");
+    // Lists whose rows are counted with an option.
+    const bool is_countable =
+        command == Command::strings || command == Command::allocations || command == Command::code;
+    if (is_countable && arguments.count &&
         (arguments.from || arguments.limit || arguments.has_lifetime))
         throw UsageError("--from, --limit and --lifetime do not fit --count");
     if (arguments.before && (arguments.count || arguments.from))
@@ -647,9 +673,7 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     const bool is_lines = arguments.format == Format::csv || arguments.format == Format::jsonl;
     if (command == Command::exports && has_format && !is_lines)
         throw UsageError("export prints jsonl or csv");
-    const bool is_list = command == Command::events || command == Command::strings ||
-                         command == Command::allocations;
-    const bool has_rows = (is_list && !arguments.count) ||
+    const bool has_rows = ((is_countable || command == Command::events) && !arguments.count) ||
                           (command == Command::cache && !removals) || command == Command::exports ||
                           command == Command::coverage || command == Command::contexts ||
                           command == Command::spaces || command == Command::modules ||

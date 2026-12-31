@@ -178,6 +178,9 @@ class History
     // tables.
     std::optional<uint32_t> find_module(uint32_t lane, uint64_t number) const;
     std::optional<uint32_t> find_space(uint32_t lane, const rxt::SystemEvent &event) const;
+    // The last event of another process before this one separated from it. Nothing
+    // when the address space of this one is not a copy from there.
+    std::optional<uint64_t> find_origin(uint32_t lane, const std::optional<uint32_t> &space) const;
     // What an instruction of a lane found at an address. Nothing when it was
     // not mapped, or when the recording does not tell about mappings.
     std::optional<MappedMemory> find_memory(uint32_t lane, uint64_t instruction,

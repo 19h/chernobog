@@ -178,6 +178,14 @@ class CodeActions:
         start = function.start_ea
         self.windows.show_strings(location_text(start), {"function": "%#x" % start})
 
+    def show_code(self, spot):
+        """Every instruction that ran in the memory of what the cursor is on."""
+        self.require()
+        size = max(ida_bytes.get_item_size(spot.address), 1)
+        place = "%#x:%#x" % (spot.address, spot.address + size)
+        title = location_text(spot.address) or "%#x" % spot.address
+        self.windows.show_code("the code at %s" % title, {"address": place})
+
     def go_to_first(self, spot):
         self.go_to_end(spot, {"from": 0})
 

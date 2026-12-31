@@ -1055,6 +1055,47 @@ expect(2 "~there is no event 1054" ${heap} ${all} --at 1054)
 expect(2 "~--state does not fit events" events "${FIXTURES}/heap.rxt" --state released)
 expect(4 "~no registers" allocations "${FIXTURES}/programs.rxt" ${names})
 
+# Code that the program makes or changes. The program is unpack.c.
+set(code code "${FIXTURES}/unpack.rxt")
+expect(0 "9\n" ${code} --count)
+expect(0 "4\n" ${code} --changed --count)
+expect(0 "5\n" ${code} --regions --count)
+expect(0 "~\n0x201320 +0 +0x1320 +64 +b806000000 +2 +1 +189 +189 +instruction +185 +0x201314 +0 "
+       ${code})
+expect(0 "~\n0x7ffff7ffd000 +- +- +4 +2 +0x7ffff7ffd000 [^\n]* +2 +6 +49 +66 +instruction +36 "
+       ${code} --regions)
+expect(0 "~\"bytes\":\"c3\"[^\n]*\"written_by\":\"system\",\"written\":94,\"site\":null," ${code}
+       --format jsonl)
+expect(
+    0
+    "3\n"
+    ${code}
+    --unchanged
+    --module
+    0
+    --address
+    0x1320:0x1326
+    --count)
+# The instructions that wrote it.
+expect(
+    0
+    "2\n"
+    ${code}
+    --unchanged
+    --writes
+    0x7ffff7ffd000:0x7ffff7ffd004
+    --count)
+expect(
+    0
+    "~continue with --from 3"
+    ${code}
+    --from
+    2
+    --limit
+    1)
+expect(2 "~--changed does not fit --unchanged" ${code} --changed --unchanged)
+expect(2 "~--regions does not fit events" events "${FIXTURES}/unpack.rxt" --regions)
+
 # Statistics
 string(
     CONCAT

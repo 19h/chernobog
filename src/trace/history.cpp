@@ -562,6 +562,21 @@ std::optional<uint32_t> History::find_module(uint32_t lane, uint64_t number) con
     return std::nullopt;
 }
 
+std::optional<uint64_t> History::find_origin(uint32_t lane,
+                                             const std::optional<uint32_t> &space) const
+{
+    const std::vector<rxt::Lane> &lanes = store_.recording().lanes();
+    const AddressSpace::OfProcess *const process = space ? spaces_[*space].process() : nullptr;
+    const std::optional<rxt::Origin> &origin = lanes[lane].origin;
+    if (!process || !process->is_copy || !origin || !origin->instruction)
+        return std::nullopt;
+    const auto found = std::find_if(lanes.begin(), lanes.end(), [&](const rxt::Lane &entry)
+                                    { return entry.id == origin->lane; });
+    if (found == lanes.end())
+        return std::nullopt;
+    return store_.event_of(uint32_t(found - lanes.begin()), origin->instruction - 1);
+}
+
 std::optional<MappedMemory> History::find_memory(uint32_t lane, uint64_t instruction,
                                                  const std::optional<uint32_t> &space,
                                                  uint64_t address) const

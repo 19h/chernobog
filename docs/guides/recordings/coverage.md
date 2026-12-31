@@ -66,7 +66,7 @@ offset  size  executions  retired  first  versions
 
 `executions` counts how often an instruction was started, `retired` how often it completed,
 and `first` is the first event. `versions` is more than 1 where different code or modes ran
-at one address.
+at one address: see [code that changes](code.md).
 
 In IDA:
 

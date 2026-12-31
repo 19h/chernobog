@@ -17,6 +17,8 @@ Value describe_process(const History &history, const std::optional<uint32_t> &sp
 // `History::images`.
 void set_address(Value &row, const History &history, uint64_t address,
                  const std::optional<uint32_t> &image);
+// Adds "mode" and "bytes" of an instruction.
+void set_code(Value &row, rxt::Isa isa, const rxt::Form &form);
 // A number of `size` bytes from its bytes in ascending order. Those that are
 // not known become question marks.
 std::string wide_number(const std::vector<std::optional<uint8_t>> &bytes);

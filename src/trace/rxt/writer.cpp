@@ -95,13 +95,18 @@ void RecordingWriter::finish()
     sink_(footer.view());
 }
 
-LaneWriter::LaneWriter(RecordingWriter &file, const std::string &name, uint64_t context)
+LaneWriter::LaneWriter(RecordingWriter &file, const std::string &name, uint64_t context,
+                       const std::optional<Origin> &origin)
     : file_(file), lane_(file.add_lane()), context_(context),
       classes_(file.config().architecture.classes()), registers_(file.config().architecture.cells),
       contexts_{{context, registers_}}
 {
     PageBuilder page(PageKind::lane, lane_, 0);
-    Output text;
+    Output fields, text;
+    if (origin)
+        for (const uint64_t field : {uint64_t(origin->lane), origin->instruction, uint64_t(0)})
+            fields.varint(field);
+    page.stream(lane_stream::fields, std::move(fields));
     text.raw({name.data(), name.size()});
     page.stream(lane_stream::text, std::move(text));
     file_.append(page);

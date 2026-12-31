@@ -2,6 +2,7 @@
 #include "allocation_request.hpp"
 #include "bookmark_request.hpp"
 #include "call_request.hpp"
+#include "code_request.hpp"
 #include "coverage_request.hpp"
 #include "note_request.hpp"
 #include "overlay_request.hpp"
@@ -16,12 +17,11 @@ namespace chernobog::trace
 {
 namespace
 {
-// Code of the program that a row is about.
+// The instruction that a row is about.
 struct PlacedCode
 {
-    size_t row = 0;
     // In the database.
-    uint64_t address = 0;
+    std::optional<uint64_t> address;
     const rxt::Form *form = nullptr;
 };
 
@@ -43,8 +43,7 @@ std::vector<PlacedCode> place_events(Table &table, const LoadedRecording &record
             target ? recording.mapping.find_address(execution, setting, *parse_number(*target))
                    : std::nullopt;
         table.rows[row].set("database_target", reached ? Value::address(*reached) : Value());
-        if (address)
-            places.push_back({row, *address, execution.form});
+        places.push_back({address, execution.form});
     }
     return places;
 }
@@ -53,22 +52,8 @@ std::vector<PlacedCode> place_events(Table &table, const LoadedRecording &record
 void add_event_code(Table &table, const std::vector<PlacedCode> &places, DatabaseReader &database)
 {
     CodeComparer comparer(database);
-    auto place = places.begin();
-    for (size_t row = 0; row < table.rows.size(); ++row)
-    {
-        Value code, bytes;
-        if (place != places.end() && place->row == row)
-        {
-            const CodeMatch match = comparer.compare(place->address, *place->form);
-            code = Value::text(name_of(match));
-            const std::vector<uint8_t> &found = comparer.bytes();
-            if (match != CodeMatch::same && !found.empty())
-                bytes = Value::bytes({found.data(), found.size()});
-            ++place;
-        }
-        table.rows[row].set("code", std::move(code));
-        table.rows[row].set("database_bytes", std::move(bytes));
-    }
+    for (size_t row = 0; row < places.size(); ++row)
+        set_match(table.rows[row], places[row].address, *places[row].form, comparer);
 }
 
 // ---- Answers ----
@@ -536,6 +521,7 @@ const std::map<std::string, Handler> handlers = {
     {"calls", ask_calls},
     {"strings", ask_strings},
     {"allocations", ask_allocations},
+    {"code", ask_code},
 };
 
 } // namespace
