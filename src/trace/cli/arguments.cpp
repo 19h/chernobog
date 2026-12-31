@@ -28,7 +28,9 @@ Commands:
   calls                Calls of functions: the tree of them, how execution came
                        to some code, or how often each call was made
   strings              Texts in memory that instructions read or wrote
-  export [-o OUT]      All of them, as lines of JSON or CSV
+  allocations          Memory that programs got from functions such as malloc,
+                       and when they gave it back
+  export [-o OUT]     All of them, as lines of JSON or CSV
   coverage             Executed addresses and how often each ran
   contexts             Guest threads or CPUs
   spaces               Address spaces: programs that processes ran, or the
@@ -76,7 +78,8 @@ Options for events, export, coverage, values and strings:
                        --history)
   --limit N            Print at most N rows (coverage: all, others: 100), or the
                        values of at most N events
-  --count              Print only the number of events or texts (events, strings)
+  --count              Print only the number of events, texts or allocations
+                       (events, strings, allocations)
   --return-of N        The event with which execution went on after the call at
                        event N had returned (events). No filter fits this one
                        and the next one.
@@ -197,6 +200,33 @@ when only its first 4096 bytes are shown. `outside` tells that something else th
 an instruction has written it. `versions` counts the different texts that began at
 this address.
 
+Options for allocations:
+  --allocator NAME=A   The function at address A of the recording works like the
+                       function NAME: malloc, calloc, realloc, free, operator new
+                       or delete with its linker name, and similar ones of
+                       common systems. NAME=N+A is for the address A from the
+                       first byte of image N; `modules` lists them. It can be
+                       repeated. A function that the emulator carried out itself
+                       is found without this option.
+  --address, --module, --space, --process, --lane, --context, --window, --events
+                       As above, for the instruction that called the function
+  --memory A[:B]       Only allocations that have some of this memory
+  --at N               Only those that were there when event N ran
+  --state STATE        Only those that are allocated, when the recording does not
+                       show their end; released; resized; replaced, when
+                       something else was allocated there without a release; or
+                       released-again. It can be repeated.
+  --least N            Only those with at least N bytes
+  --owner-of A         Which allocation had this address when the event of --at
+                       ran, or the last one before that had it. `there` tells
+                       which of both. Only --allocator fits this one.
+Rows are in the order of the calls. `from` and `until` are the first and the last
+event that find the memory allocated, `call` is the event of the call, and `site`
+its instruction. `end_function` and `end_site` tell what released it. Without
+`from`, the recording has the release only. When one of the functions calls
+another one, the outer call counts. The addresses follow from the arguments and
+results of the calls: what a program does with memory in another way is not seen.
+
 Cache:
   --cache DIR          Directory of the cache. The default is the environment
                        variable CHERNOBOG_TRACE_CACHE, or chernobog/trace in the
@@ -265,10 +295,10 @@ AddressRange parse_address(const std::string &text, const std::string &option)
 }
 
 // By `Command`.
-constexpr const char *command_names[] = {"inspect",  "stats",    "verify", "events",  "registers",
-                                         "memory",   "values",   "calls",  "strings", "export",
-                                         "coverage", "contexts", "spaces", "modules", "windows",
-                                         "import",   "index",    "cache"};
+constexpr const char *command_names[] = {
+    "inspect", "stats",   "verify",      "events", "registers", "memory",   "values",
+    "calls",   "strings", "allocations", "export", "coverage",  "contexts", "spaces",
+    "modules", "windows", "import",      "index",  "cache"};
 // Bytes of memory when only the first address is named.
 constexpr uint64_t default_memory = 16;
 
@@ -306,12 +336,36 @@ AddressRange parse_memory(const std::string &text, const std::string &option)
     return range;
 }
 
+// "NAME=A" or "NAME=N+A".
+AllocatorFunction parse_allocator(const std::string &text, const std::string &option)
+{
+    const size_t equals = text.find('=');
+    if (equals == std::string::npos)
+        throw UsageError(option + ": \"" + text + "\" has no \"=\"");
+    AllocatorFunction function;
+    function.name = text.substr(0, equals);
+    const std::optional<AllocatorRule> rule = find_allocator(function.name);
+    if (!rule)
+        throw UsageError(option + ": \"" + function.name + "\" is no known function");
+    function.rule = *rule;
+    std::string place = text.substr(equals + 1);
+    const size_t plus = place.find('+');
+    if (plus != std::string::npos)
+    {
+        function.code.images.push_back(parse_index(place.substr(0, plus), option));
+        place = place.substr(plus + 1);
+    }
+    const uint64_t address = parse_number(place, option);
+    function.code.addresses.push_back({address, address});
+    return function;
+}
+
 constexpr unsigned only(Command command) { return 1u << unsigned(command); }
 constexpr unsigned selecting = only(Command::events) | only(Command::exports) |
                                only(Command::coverage) | only(Command::values) |
                                only(Command::strings);
 // They have a filter for code and for parts of the recording.
-constexpr unsigned placing = selecting | only(Command::calls);
+constexpr unsigned placing = selecting | only(Command::calls) | only(Command::allocations);
 constexpr unsigned everywhere = ~0u;
 constexpr unsigned caching = everywhere & ~only(Command::import);
 constexpr unsigned reading = caching & ~only(Command::index) & ~only(Command::cache);
@@ -359,9 +413,18 @@ const Option options[] = {
     {"--accesses", selecting,
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.filter.accesses.push_back({parse_address(value, option), true, true}); }},
-    {"--at", only(Command::calls),
+    {"--at", only(Command::calls) | only(Command::allocations),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.at = parse_number(value, option); }},
+    {"--allocator", only(Command::allocations),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.allocators.push_back(parse_allocator(value, option)); }},
+    {"--state", only(Command::allocations),
+     [](Arguments &arguments, const std::string &value, const std::string &)
+     { arguments.allocations.states.push_back(value); }},
+    {"--owner-of", only(Command::allocations),
+     [](Arguments &arguments, const std::string &value, const std::string &option)
+     { arguments.owner_of = parse_number(value, option); }},
     {"--by", only(Command::calls),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.by = parse_number(value, option); }},
@@ -374,9 +437,12 @@ const Option options[] = {
     {"--text", only(Command::strings),
      [](Arguments &arguments, const std::string &value, const std::string &)
      { arguments.texts.part = value; }},
-    {"--memory", only(Command::strings),
+    {"--memory", only(Command::strings) | only(Command::allocations),
      [](Arguments &arguments, const std::string &value, const std::string &option)
-     { arguments.texts.memory.push_back(parse_address(value, option)); }},
+     {
+         arguments.texts.memory.push_back(parse_address(value, option));
+         arguments.allocations.memory = arguments.texts.memory;
+     }},
     {"--encoding", only(Command::strings),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      {
@@ -385,9 +451,9 @@ const Option options[] = {
              throw UsageError(option + ": \"" + value + "\" is not utf-8, utf-16le or utf-16be");
          arguments.texts.encodings.push_back(*encoding);
      }},
-    {"--least", only(Command::strings),
+    {"--least", only(Command::strings) | only(Command::allocations),
      [](Arguments &arguments, const std::string &value, const std::string &option)
-     { arguments.texts.least = parse_number(value, option); }},
+     { arguments.allocations.least = arguments.texts.least = parse_number(value, option); }},
     {"--complete", only(Command::strings), nullptr, &Arguments::is_complete},
     {"--within", only(Command::strings),
      [](Arguments &arguments, const std::string &value, const std::string &option)
@@ -433,11 +499,14 @@ const Option options[] = {
      { arguments.before = parse_number(value, option); }},
     {"--limit",
      only(Command::events) | only(Command::coverage) | only(Command::values) |
-         only(Command::calls) | only(Command::strings) | only(Command::memory),
+         only(Command::calls) | only(Command::strings) | only(Command::allocations) |
+         only(Command::memory),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.limit = parse_number(value, option); }},
-    {"--count", only(Command::events) | only(Command::calls) | only(Command::strings), nullptr,
-     &Arguments::count},
+    {"--count",
+     only(Command::events) | only(Command::calls) | only(Command::strings) |
+         only(Command::allocations),
+     nullptr, &Arguments::count},
     {"--return-of", only(Command::events),
      [](Arguments &arguments, const std::string &value, const std::string &option)
      { arguments.return_of = parse_number(value, option); }},
@@ -504,6 +573,22 @@ void check_calls(const Arguments &arguments, const std::vector<const Option *> &
             throw UsageError(std::string(other) + " needs --address, --module or --count");
 }
 
+void check_allocations(const Arguments &arguments, const std::vector<const Option *> &used)
+{
+    if (!arguments.owner_of)
+        return;
+    if (!arguments.at)
+        throw UsageError("--owner-of needs --at");
+    for (const Option *option : used)
+    {
+        const std::string name = option->name;
+        // Every command has the others.
+        if (!(option->commands & only(Command::inspect)) && name != "--owner-of" &&
+            name != "--at" && name != "--allocator")
+            throw UsageError(name + " does not fit --owner-of");
+    }
+}
+
 void check_combination(const Arguments &arguments, const std::vector<const Option *> &used)
 {
     const Command command = arguments.command;
@@ -546,7 +631,9 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     }
     if (command == Command::calls)
         check_calls(arguments, used);
-    if (command == Command::strings && arguments.count &&
+    if (command == Command::allocations)
+        check_allocations(arguments, used);
+    if ((command == Command::strings || command == Command::allocations) && arguments.count &&
         (arguments.from || arguments.limit || arguments.has_lifetime))
         throw UsageError("--from, --limit and --lifetime do not fit --count");
     if (arguments.before && (arguments.count || arguments.from))
@@ -560,7 +647,8 @@ void check_combination(const Arguments &arguments, const std::vector<const Optio
     const bool is_lines = arguments.format == Format::csv || arguments.format == Format::jsonl;
     if (command == Command::exports && has_format && !is_lines)
         throw UsageError("export prints jsonl or csv");
-    const bool is_list = command == Command::events || command == Command::strings;
+    const bool is_list = command == Command::events || command == Command::strings ||
+                         command == Command::allocations;
     const bool has_rows = (is_list && !arguments.count) ||
                           (command == Command::cache && !removals) || command == Command::exports ||
                           command == Command::coverage || command == Command::contexts ||

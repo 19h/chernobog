@@ -66,7 +66,6 @@ class StringsWindow(StateWindow):
     def __init__(self, hub, windows):
         super().__init__(hub)
         self.windows = windows
-        self.modules = {}
         # A title and options that only let some texts through, or nothing.
         self.chosen = None
         # The question whose texts are listed, and where the list goes on.
@@ -210,16 +209,6 @@ class StringsWindow(StateWindow):
         fit_columns(self.table)
         if answer["rows"]:
             self.table.setCurrentItem(self.table.topLevelItem(0))
-
-    def read_modules(self):
-        if not self.reloads and self.modules:
-            return
-        try:
-            rows = ask("modules", self.number)["rows"]
-        except TraceError:
-            # Then other code has addresses.
-            rows = []
-        self.modules = {row["module"]: row["path"] for row in rows}
 
     def add_rows(self, answer):
         for row in answer["rows"]:

@@ -82,10 +82,12 @@ have changed.
 | `chernobog_trace_values(recording, options)` | `address` or `recorded_address`, and `of`; or `places`, a list of such pairs. Filters, `from`, `limit`. `history`, with `invocations` |
 | `chernobog_trace_calls(recording, options)` | `at`, `by`, `address`, `recorded_address`, `program` or `module`; or `count`, with `functions`, `site`, `recorded_site`, `site_program`, `site_module`. `values`, `from`, `limit` |
 | `chernobog_trace_strings(recording, options)` | Filters, or `within` (an invocation) or `function`. `text`, `memory` or `recorded_memory`, `encoding`, `least`, `complete`, `lifetime`, `compare`. `from`, `limit` |
+| `chernobog_trace_allocations(recording, options)` | `event` with `owner_of` or `recorded_owner_of`. Or filters for the call, `event`, `memory` or `recorded_memory`, `state`, `function`, `least`, `from`, `limit` |
 
 `chernobog_trace_strings` also returns `count` (all texts that fit), `limited` (there were
 more texts or invocations than it looks at) and `runs` (invocations of `function`, at most
-10000).
+10000). `chernobog_trace_allocations` also returns `count`, `bytes` (the sum of the known
+sizes), `functions` (what was called, and how often), `unplaced` and `limited`.
 
 See [timeline](../../guides/recordings/timeline.md),
 [coverage](../../guides/recordings/coverage.md), [state](../../guides/recordings/state.md),

@@ -105,6 +105,58 @@ trace("memory", 0, event=1200, address=here(), size=64, pointers=8)  # pointers 
 
 `gap` in the list means that instructions were left out, and more uses are possible.
 
+### Which allocation it belongs to
+
+`malloc` or a similar function gave out the memory, and this shows when, to whom and until
+when. The recording also needs calls, as rax records them.
+
+The Execution Memory window says it for the first selected byte: *Block of 24 bytes at
+offset 0x5 · malloc in run+0xd at event 8 · released by free in drop+0x3 at event 52*. The
+context menu goes to both calls, and *Allocation* hides the line. The first time, this reads
+all calls of the recording.
+
+In scripts, for one address or as a list:
+
+```python
+trace("allocations", 0, event=1200, owner_of=here())["rows"]
+trace("allocations", 0, event=1200, recorded_owner_of="0x202615")["rows"]
+trace("allocations", 0, event=1200)["rows"]              # everything that is there
+trace("allocations", 0, state="allocated", least=4096)   # large blocks that stay
+trace("allocations", 0, address=here())["count"]         # what this call allocated
+```
+
+chernobog finds the functions by their names in the database: `malloc`, `calloc`, `realloc`,
+`free` and their variants, `new` and `delete`, the heap functions of Windows, `malloc_zone_*`,
+and `kmalloc` with its relatives. Name such a function and it takes part. The command line
+has no names, so say where they are:
+
+```sh
+chernobog-trace allocations tests/fixtures/trace/heap.rxt --at 60 --owner-of 0x202615 \
+    --allocator malloc=0+0x1160 --allocator free=0+0x11c0 --format csv
+```
+
+`0+0x1160` is an offset in image 0 of `chernobog-trace modules`.
+
+| `state` | The program |
+|---|---|
+| `allocated` | Still had it when the recording ended |
+| `released` | Gave it back |
+| `resized` | Gave it to `realloc`, which may have returned the same address |
+| `replaced` | Got something else at the same place. The recording does not show the release |
+| `released-again` | Gave back an address that it no longer had |
+
+- `from` and `until` are the first and the last event with this memory. A row without `from`
+  has only a release: it was allocated before the recording, or in instructions that were
+  left out.
+- When `realloc` calls `malloc`, only the call of `realloc` counts.
+- A process that was forked keeps the memory of its origin. These rows are `inherited`.
+- `unplaced` counts calls whose address is not known, for example because they did not
+  return. They have no row.
+
+Everything follows from arguments and results of these calls. A program that manages memory
+in another way has no rows, and a block that a custom allocator divides is one block.
+`released-again` is a hint and no proof of a mistake: look at the calls.
+
 ## Values
 
 How often did an instruction have which value?

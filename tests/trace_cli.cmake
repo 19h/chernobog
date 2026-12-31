@@ -941,6 +941,120 @@ expect(2 "~utf-7" ${strings} --encoding utf-7)
 expect(2 "~--text does not fit events" events "${FIXTURES}/strings.rxt" --text key)
 expect(4 "~no memory accesses" strings "${FIXTURES}/programs.rxt")
 
+# Allocations. The program is heap.c, and image 1 is a process that it forked.
+set(heap allocations "${FIXTURES}/heap.rxt")
+set(names --allocator malloc=0x201160 --allocator free=0x2011c0)
+set(all ${names} --allocator calloc=0x2011f0 --allocator realloc=0x201230)
+expect(0 "11\n" ${heap} ${all} --count)
+expect(0 "~\n0x202610 +24 +released +27 +52 +malloc +8 +0x2012bd +0 +0x12bd +3 +free +0x2012a3 +0 "
+       ${heap} ${all})
+expect(0 "~\n0x2026d0 +- +released-again +- +1038 [^\n]*\n$" ${heap} ${all})
+expect(0 "~\n0x2026d0 +300 [^\n]* yes +1 [^\n]*\n0x2026d0 +290 [^\n]* no +1 [^\n]*\n0x202610 +16 "
+       ${heap} ${all})
+expect(
+    0
+    "8\n"
+    ${heap}
+    --allocator
+    malloc=0+0x1160
+    --allocator
+    free=0+0x11c0
+    --allocator
+    calloc=0+0x11f0
+    --allocator
+    realloc=0+0x1230
+    --count)
+expect(
+    0
+    "3\n"
+    ${heap}
+    ${all}
+    --at
+    900
+    --count)
+expect(0 "~\n0x202610 +16 [^\n]*\n0x202810 +32 [^\n]*\n$" ${heap} ${all} --at 950)
+expect(
+    0
+    "~\n0x202610 +24 +released [^\n]* yes +23\n$"
+    ${heap}
+    ${all}
+    --at
+    52
+    --owner-of
+    0x202627)
+expect(
+    0
+    "~\n0x202610 +24 +released [^\n]* no +23\n$"
+    ${heap}
+    ${all}
+    --at
+    53
+    --owner-of
+    0x202627)
+expect(
+    0
+    "3\n"
+    ${heap}
+    ${all}
+    --state
+    allocated
+    --memory
+    0x202600:0x202900
+    --count)
+expect(
+    0
+    "2\n"
+    ${heap}
+    ${all}
+    --module
+    0
+    --address
+    0x12fc
+    --lane
+    0
+    --state
+    released
+    --count)
+expect(
+    0
+    "3\n"
+    ${heap}
+    ${all}
+    --least
+    290
+    --count)
+expect(
+    0
+    "~continue with --from 3"
+    ${heap}
+    ${all}
+    --from
+    2
+    --limit
+    1)
+expect(0 "~\"size\":null,\"state\":\"released-again\",\"from\":null,\"until\":1038," ${heap} ${all}
+       --format jsonl)
+expect(0 "~see --allocator" ${heap})
+expect(2 "~mallox" ${heap} --allocator mallox=0x201160)
+expect(2 "~--allocator" ${heap} --allocator malloc)
+expect(2 "~no such module" ${heap} --allocator malloc=9+0x1160)
+expect(2 "~lost" ${heap} ${all} --state lost)
+expect(2 "~--owner-of" ${heap} ${all} --owner-of 0x202627)
+expect(
+    2
+    "~--limit"
+    ${heap}
+    ${all}
+    --at
+    52
+    --owner-of
+    0x202627
+    --limit
+    1)
+expect(2 "~there is no event 1054" ${heap} ${all} --at 1054)
+expect(2 "~--state does not fit events" events "${FIXTURES}/heap.rxt" --state released)
+expect(4 "~no registers" allocations "${FIXTURES}/programs.rxt" ${names})
+
 # Statistics
 string(
     CONCAT

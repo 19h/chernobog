@@ -26,8 +26,8 @@ bool has(const std::vector<uint32_t> &numbers, uint32_t number)
     return std::find(numbers.begin(), numbers.end(), number) != numbers.end();
 }
 
-// Whether operating systems use the address for the kernel, which every address
-// space has.
+} // namespace
+
 bool is_shared_half(rxt::Isa isa, uint64_t address)
 {
     switch (isa)
@@ -40,7 +40,6 @@ bool is_shared_half(rxt::Isa isa, uint64_t address)
         return address >> 31;
     }
 }
-} // namespace
 
 Match match_image(const rxt::Module &module, const DatabaseImage &database)
 {

@@ -13,6 +13,8 @@ CodeMatch compare_code(const rxt::Form &form, const DatabaseCode &code)
 
 std::string DatabaseReader::name(uint64_t) { return ""; }
 
+std::optional<uint64_t> DatabaseReader::find(const std::string &) { return std::nullopt; }
+
 std::optional<Prototype> DatabaseReader::prototype(uint64_t) { return std::nullopt; }
 
 FunctionText DatabaseReader::read_text(uint64_t)

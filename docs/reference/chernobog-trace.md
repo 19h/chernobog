@@ -30,6 +30,7 @@ plugin build also makes this program. To build it alone, see
 | `values` | Values of a register, an access or a target at an instruction |
 | `calls` | Callers, called functions, or with `--count` how often each call was made |
 | `strings` | Texts in memory that instructions read or wrote |
+| `allocations` | Memory from `malloc` and similar functions, which `--allocator` names |
 | `coverage` | Addresses that ran, with counts |
 | `contexts` | Threads or CPUs of the guest |
 | `spaces` | Address spaces |
@@ -42,8 +43,8 @@ plugin build also makes this program. To build it alone, see
 
 The rows of `events` and the counts of `coverage` are explained in
 [timeline](../guides/recordings/timeline.md) and
-[coverage](../guides/recordings/coverage.md), those of `registers`, `memory` and `values`
-in [state](../guides/recordings/state.md), those of `calls` in
+[coverage](../guides/recordings/coverage.md), those of `registers`, `memory`, `values` and
+`allocations` in [state](../guides/recordings/state.md), those of `calls` in
 [calls](../guides/recordings/calls.md), and those of `strings` in
 [strings](../guides/recordings/strings.md).
 

@@ -54,7 +54,7 @@ such part is a *window*.
 | Is this recording from my program? | [Attaching](attaching.md) |
 | What ran, and in which order? | [Timeline](timeline.md) |
 | Which code ran at all, how often, and what is new in the second run? | [Coverage](coverage.md) |
-| What was in this register, buffer or variable? Who wrote it? | [State](state.md) |
+| What was in this register, buffer or variable? Who wrote or allocated it? | [State](state.md) |
 | Who called this function, and with which arguments? | [Calls](calls.md) |
 | Which strings did it decrypt, read or build? | [Strings](strings.md) |
 | What happened in these lines of pseudocode? | [Notes in the pseudocode](pseudocode-notes.md) |

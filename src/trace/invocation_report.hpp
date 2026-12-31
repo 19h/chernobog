@@ -68,6 +68,10 @@ class CallPlaces
     // `History::images`.
     std::optional<uint32_t> image(uint64_t event, const std::optional<uint32_t> &space,
                                   uint64_t address) const;
+    // Whether a filter selects such an address. Only its addresses, images and spaces
+    // are used, and one without any of them selects everything, even what is not known.
+    bool has(const Filter &code, uint64_t event, const std::optional<uint32_t> &space,
+             std::optional<uint64_t> address) const;
     // Adds `name`, `name`_module and `name`_offset. "address" has the others
     // without its own name.
     void set(Value &row, const std::string &name, uint64_t event,

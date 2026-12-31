@@ -181,6 +181,10 @@ class Mapping
     bool depends_on_space_ = false;
 };
 
+// Whether operating systems use the address for the kernel, which every address
+// space of a machine has.
+bool is_shared_half(rxt::Isa isa, uint64_t address);
+
 // How well an image of a recording fits a database.
 Match match_image(const rxt::Module &module, const DatabaseImage &database);
 

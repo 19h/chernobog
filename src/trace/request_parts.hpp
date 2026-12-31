@@ -70,6 +70,22 @@ struct FilterOrder
 FilterOrder read_filter(Options &options, const Scope &scope);
 Filter make_filter(const FilterOrder &order, const LoadedRecording &recording, Progress *progress);
 
+// Finds addresses that events used in the database.
+class EventMapper
+{
+  public:
+    explicit EventMapper(const LoadedRecording &recording)
+        : store_(recording.store()), mapping_(recording.mapping)
+    {
+    }
+    std::optional<uint64_t> find(uint64_t event, const std::optional<uint32_t> &space,
+                                 uint64_t address) const;
+
+  private:
+    const Store &store_;
+    const Mapping &mapping_;
+};
+
 // The number of rows that are wanted.
 size_t read_limit(Options &options, uint64_t usual);
 } // namespace chernobog::trace

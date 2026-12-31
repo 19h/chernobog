@@ -115,6 +115,7 @@ is not, they fail as described above.
 | `chernobog_solver_evidence(ea)` | [Emulation](emulation.md) |
 | `chernobog_solver_state(ea)` | [Emulation](emulation.md) |
 | `chernobog_status()` | [Deobfuscation](deobfuscation.md) |
+| `chernobog_trace_allocations(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_annotations(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_bookmarks(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_cache(options)` | [Recordings](recordings.md) |

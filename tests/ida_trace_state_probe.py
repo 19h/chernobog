@@ -38,7 +38,7 @@ from trace_view_tools import (
     wait_until,
 )
 
-from chernobog_trace import actions, ask, note_modes, places
+from chernobog_trace import actions, ask, note_modes, places, values_view
 from chernobog_trace.widgets import ROLE, items_of
 
 STACKS = ("rsp", "sp")
@@ -233,6 +233,7 @@ def check_memory(module, events):
     check_pointers(window, stack, events)
     check_comparison(module, window, accessing)
     check_uses(module, window, accessing)
+    check_allocations(module, window)
     window.show("no such place")
     require("not an address" in window.message.text(), window.message.text())
     require(not window.memory and not cells(window), "nothing old is shown")
@@ -359,6 +360,50 @@ def check_uses(module, window, accessing):
     window.shows_uses.setChecked(False)
 
 
+def check_allocations(module, window):
+    """The line about malloc and similar functions, and the way to its calls."""
+    show(module, window, 0)
+    window.show("0x10", space=2)
+    wait_until(lambda: window.allocation.text().strip(), "a line about nothing")
+    require(not window.owner, "nothing was allocated at 0x10")
+    rows = ask("allocations", 0, limit=5000)["rows"]
+    known = [row for row in rows if row["function"] and (row["size"] or 0) > 8]
+    for row in random.Random(5).sample(known, min(8, len(known))):
+        # The process that was forked did not run yet when its origin allocated it.
+        show(module, window, row["until"] if row["inherited"] else row["from"])
+        window.show(row["address"], space=2)
+        window.table.select_span(5, 6)
+        wait_until(lambda: window.owner, "the allocation: " + window.allocation.text())
+        text = window.allocation.text()
+        wanted = "Block of %s byte" % f"{row['size']:,}"
+        require(text.startswith(wanted) and "at offset 0x5 · " in text, text)
+        require("%s in " % row["function"] in text, text)
+        require(("never released" in text) == (row["until"] is None), text)
+        require(("forked" in text) == row["inherited"], text)
+        # A menu that is opened at once knows it, too.
+        window.table.select_span(0, 1)
+        release = menu_action(window, "Go to its release")
+        require(release.isEnabled() == (row["until"] is not None), "a release")
+        require("at its start" in window.allocation.text(), window.allocation.text())
+        menu_action(window, "Go to its allocation").trigger()
+        wait_until(lambda: window.event["event"] == row["call"], "its call")  # noqa: B023
+    if known:
+        take_picture(window.parent, "memory-allocation")
+        times = []
+        for row in known[:20]:
+            start = time.perf_counter()
+            window.ask_owner(int(row["address"], 16))
+            times.append(1000 * (time.perf_counter() - start))
+        print("[chernobog][trace-state] an allocation takes %.1f ms" % sorted(times)[-1])
+        require(sorted(times)[-1] < 100, "allocations take too long")
+    print("[chernobog][trace-state] %d allocations" % len(rows))
+    window.shows_owner.setChecked(False)
+    require(not window.allocation.text() and not window.owner, "no allocation any more")
+    require(not menu_action(window, "Go to its allocation").isEnabled(), "nowhere to go")
+    window.shows_owner.setChecked(True)
+    wait_until(lambda: window.allocation.text().strip(), "the line again")
+
+
 # ---- Values ----
 
 
@@ -373,7 +418,7 @@ def check_values(module, events):
     window.address.setText(address)
     window.what.setEditText(name + ":after")
     window.show_typed()
-    answer = ask("values", 0, address=address, of=name + ":after")
+    answer = ask("values", 0, address=address, of=name + ":after", limit=values_view.MOST_VALUES)
     rows = [item.data(0, ROLE)["row"] for item in items_of(window.values)]
     require(rows == answer["rows"], "the values: " + window.message.text())
     require("Observed" in window.summary.text(), window.summary.text())

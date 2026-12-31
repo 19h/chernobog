@@ -128,44 +128,31 @@ void set_next(Table &table, uint64_t from, uint64_t count)
         table.next = Value::number(from + table.rows.size());
 }
 
-// Whether a filter for code has an address of a call.
-class CodeChoice
+bool is_in(const std::vector<uint32_t> &wanted, const std::optional<uint32_t> &number)
 {
-  public:
-    CodeChoice(const CallPlaces &places, const Filter &filter) : places_(places), filter_(filter) {}
-
-    bool has_all() const
-    {
-        return filter_.addresses.empty() && filter_.images.empty() && filter_.spaces.empty();
-    }
-    bool has(const CallEdge &edge, std::optional<uint64_t> address) const
-    {
-        if (!address || !is_in(filter_.spaces, edge.space))
-            return false;
-        if (!filter_.images.empty())
-        {
-            const std::optional<uint32_t> image = places_.image(edge.first, edge.space, *address);
-            if (!is_in(filter_.images, image))
-                return false;
-            *address -= places_.history().images()[*image].module.base;
-        }
-        const std::vector<AddressRange> &ranges = filter_.addresses;
-        return ranges.empty() ||
-               std::any_of(ranges.begin(), ranges.end(), [&](const AddressRange &range)
-                           { return range.first <= *address && *address <= range.last; });
-    }
-
-  private:
-    static bool is_in(const std::vector<uint32_t> &wanted, const std::optional<uint32_t> &number)
-    {
-        return wanted.empty() ||
-               (number && std::find(wanted.begin(), wanted.end(), *number) != wanted.end());
-    }
-
-    const CallPlaces &places_;
-    const Filter &filter_;
-};
+    return wanted.empty() ||
+           (number && std::find(wanted.begin(), wanted.end(), *number) != wanted.end());
+}
 } // namespace
+
+bool CallPlaces::has(const Filter &code, uint64_t event, const std::optional<uint32_t> &space,
+                     std::optional<uint64_t> address) const
+{
+    if (code.addresses.empty() && code.images.empty() && code.spaces.empty())
+        return true;
+    if (!address || !is_in(code.spaces, space))
+        return false;
+    if (!code.images.empty())
+    {
+        const std::optional<uint32_t> found = image(event, space, *address);
+        if (!is_in(code.images, found))
+            return false;
+        *address -= history_.images()[*found].module.base;
+    }
+    return code.addresses.empty() ||
+           std::any_of(code.addresses.begin(), code.addresses.end(), [&](const AddressRange &range)
+                       { return range.first <= *address && *address <= range.last; });
+}
 
 std::optional<uint32_t> CallPlaces::image(uint64_t event, const std::optional<uint32_t> &space,
                                           uint64_t address) const
@@ -336,12 +323,12 @@ std::vector<CallEdge> count_calls(const Store &store, const CallChoice &choice, 
 {
     std::vector<CallEdge> edges = store.invocations(progress).edges(choice.filter, progress);
     const CallPlaces places(store, progress);
-    const CodeChoice sites(places, choice.sites), targets(places, choice.targets);
     const auto is_unwanted = [&](const CallEdge &edge)
     {
-        return (!sites.has_all() && !sites.has(edge, edge.site)) ||
-               (!targets.has_all() && !targets.has(edge, edge.target) &&
-                !targets.has(edge, edge.reached));
+        const auto has = [&](const Filter &code, const std::optional<uint64_t> &address)
+        { return places.has(code, edge.first, edge.space, address); };
+        return !has(choice.sites, edge.site) ||
+               (!has(choice.targets, edge.target) && !has(choice.targets, edge.reached));
     };
     edges.erase(std::remove_if(edges.begin(), edges.end(), is_unwanted), edges.end());
     join_spaces(edges, places);

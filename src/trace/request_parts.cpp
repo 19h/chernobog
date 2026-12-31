@@ -184,6 +184,15 @@ Filter make_filter(const FilterOrder &order, const LoadedRecording &recording, P
     return filter;
 }
 
+std::optional<uint64_t> EventMapper::find(uint64_t event, const std::optional<uint32_t> &space,
+                                          uint64_t address) const
+{
+    if (!mapping_.is_usable())
+        return std::nullopt;
+    const uint32_t lane = store_.segments()[store_.segment_of(event)].lane;
+    return mapping_.find_address(lane, store_.instruction_of(event), space, address);
+}
+
 size_t read_limit(Options &options, uint64_t usual)
 {
     const uint64_t limit = options.number("limit").value_or(usual);

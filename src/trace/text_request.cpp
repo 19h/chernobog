@@ -19,29 +19,6 @@ Value describe_address(const std::optional<uint64_t> &address)
     return address ? Value::address(*address) : Value();
 }
 
-// Finds addresses that events used in the database.
-class EventMapper
-{
-  public:
-    explicit EventMapper(const LoadedRecording &recording)
-        : store_(recording.store()), mapping_(recording.mapping)
-    {
-    }
-
-    std::optional<uint64_t> find(uint64_t event, const std::optional<uint32_t> &space,
-                                 uint64_t address) const
-    {
-        if (!mapping_.is_usable())
-            return std::nullopt;
-        const uint32_t lane = store_.segments()[store_.segment_of(event)].lane;
-        return mapping_.find_address(lane, store_.instruction_of(event), space, address);
-    }
-
-  private:
-    const Store &store_;
-    const Mapping &mapping_;
-};
-
 // ---- Texts of a function ----
 
 // The times when a function of the database ran.

@@ -244,6 +244,49 @@ int run_strings(const Store &store, const Arguments &arguments)
     return success;
 }
 
+int run_allocations(const Store &store, const Arguments &arguments)
+{
+    std::shared_ptr<const Allocations> all;
+    AllocationRows rows;
+    try
+    {
+        for (const AllocatorFunction &function : arguments.allocators)
+            check_filter(store, function.code, &progress);
+        all = store.allocations(arguments.allocators, &progress);
+        if (arguments.owner_of)
+            rows =
+                describe_allocation_at(store, *all, *arguments.at, *arguments.owner_of, &progress);
+        else
+        {
+            AllocationOrder order = arguments.allocations;
+            order.calls = arguments.filter;
+            order.event = arguments.at;
+            order.from = arguments.from;
+            order.limit = arguments.count
+                              ? 0
+                              : size_t(std::min<uint64_t>(
+                                    arguments.limit.value_or(default_allocations), max_rows));
+            rows = describe_allocations(store, *all, order, &progress);
+        }
+    }
+    catch (const std::invalid_argument &error)
+    {
+        throw UsageError(error.what());
+    }
+    if (arguments.count)
+        print_count(rows.count, arguments);
+    else
+        print_table(rows.table, arguments);
+    if (all->functions().empty())
+        warn("no function that allocates memory is known; see --allocator");
+    if (all->unplaced_calls())
+        warn("the recording does not have the addresses of " +
+             std::to_string(all->unplaced_calls()) + " calls");
+    if (all->is_limited())
+        warn("there are more calls than fit into memory");
+    return success;
+}
+
 // Prints the values that something had at an instruction.
 int run_values(const Store &store, const Arguments &arguments)
 {
@@ -490,6 +533,8 @@ int run(Arguments arguments)
         return run_calls(store, arguments);
     case Command::strings:
         return run_strings(store, arguments);
+    case Command::allocations:
+        return run_allocations(store, arguments);
     case Command::exports:
         return run_export(trace, arguments);
     case Command::coverage:

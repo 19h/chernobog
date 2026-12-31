@@ -7,6 +7,8 @@
 
 namespace chernobog::trace
 {
+class Allocations;
+struct AllocatorFunction;
 class History;
 class Invocations;
 class StateReader;
@@ -144,6 +146,10 @@ class Store
     // Which of them some instructions used. The last ones are kept.
     std::shared_ptr<const TextUses> text_uses(const TextChoice &choice,
                                               Progress *progress = nullptr) const;
+    // Memory that programs got from these functions and from those of the emulator. The
+    // last ones are kept. Throws what the constructor of `Allocations` does.
+    std::shared_ptr<const Allocations> allocations(const std::vector<AllocatorFunction> &functions,
+                                                   Progress *progress = nullptr) const;
     // Restores registers and memory. It lives as long as the store.
     const StateReader &states() const { return *states_; }
 
@@ -193,6 +199,9 @@ class Store
     mutable std::mutex text_uses_mutex_;
     // The one that was used last comes first.
     mutable std::list<std::shared_ptr<const TextUses>> text_uses_;
+    mutable std::mutex allocations_mutex_;
+    // The same for these.
+    mutable std::list<std::shared_ptr<const Allocations>> allocations_;
     std::shared_ptr<const StateReader> states_;
 };
 } // namespace chernobog::trace

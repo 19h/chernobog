@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 for name in ("ida_expr", "ida_idaapi"):
     sys.modules[name] = types.ModuleType(name)
 
-from chernobog_trace import calls, strings, values  # noqa: E402
+from chernobog_trace import allocations, calls, strings, values  # noqa: E402
 
 NAMES = {0x401000: "main", 0x401100: "copy"}
 MODULES = {0: "/usr/bin/tool", 1: "C:\\Windows\\base.dll"}
@@ -296,6 +296,69 @@ class StringTests(unittest.TestCase):
         found = strings.agreement_text(others, {2: "second"})
         self.assertEqual(found, "second: the same; 5: no memory recorded")
         self.assertEqual(strings.agreement_text(None, {}), "")
+
+
+class AllocationTests(unittest.TestCase):
+    def answer(self, *names, **members):
+        row = {
+            "address": "0x5000",
+            "size": 24,
+            "state": "released",
+            "from": 27,
+            "until": 5200,
+            "function": "malloc",
+            "call": 8,
+            "site": "0x7f0000401010",
+            "site_module": 0,
+            "site_offset": "0x1010",
+            "end_function": "free",
+            "end_site": "0x7f1000000020",
+            "end_site_module": 1,
+            "end_site_offset": "0x20",
+            "inherited": False,
+            "database_site": "0x401000",
+            "database_end_site": None,
+            "there": True,
+            "offset": 16,
+        }
+        row.update(members)
+        functions = [{"name": name, "calls": calls} for name, calls in names or [("malloc", 1)]]
+        return {"rows": [row] if row["address"] else [], "functions": functions}
+
+    def text(self, **members):
+        return allocations.owner_text(self.answer(**members), locate, MODULES)
+
+    def test_owner(self):
+        self.assertEqual(
+            self.text(),
+            "Block of 24 bytes at offset 0x10 · malloc in main at event 8"
+            " · released by free in base.dll+0x20 at event 5,200",
+        )
+        self.assertTrue(self.text(offset=0).startswith("Block of 24 bytes at its start · "))
+        self.assertTrue(self.text(there=False).startswith("Earlier block of 24 bytes"))
+        self.assertIn("another size by free", self.text(state="resized"))
+        self.assertIn("forked", self.text(inherited=True))
+
+    def test_unknown_parts(self):
+        """What the recording does not have is not left out silently."""
+        nothing = {"end_function": None, "end_site": None, "end_site_module": None}
+        text = self.text(state="allocated", until=None, **nothing)
+        self.assertTrue(text.endswith("never released in the recording"))
+        text = self.text(state="replaced", **nothing)
+        self.assertTrue(text.endswith("something else was allocated here at event 5,200"))
+        text = self.text(function=None, call=None, size=None, **{"from": None})
+        self.assertIn("Block of unknown size", text)
+        self.assertIn("does not have its allocation", text)
+
+    def test_no_owner(self):
+        names = [("free", 3), ("malloc", 2), ("malloc", 7), ("realloc", 1)]
+        answer = self.answer(*names, address=None)
+        text = allocations.owner_text(answer, locate, MODULES)
+        self.assertEqual(text, "Not from a call of malloc, free, realloc that the recording has")
+        answer["functions"] = []
+        self.assertIn("names no function", allocations.owner_text(answer, locate, MODULES))
+        names = [(name, 1) for name in "abcde"]
+        self.assertEqual(allocations.list_functions(self.answer(*names)), "a, b, c, d, …")
 
 
 class ValueTests(unittest.TestCase):

@@ -162,6 +162,12 @@ std::string CurrentDatabase::name(uint64_t address)
     return name.c_str();
 }
 
+std::optional<uint64_t> CurrentDatabase::find(const std::string &name)
+{
+    const ea_t address = get_name_ea(BADADDR, name.c_str());
+    return address == BADADDR ? std::nullopt : std::optional<uint64_t>(address);
+}
+
 std::optional<Prototype> CurrentDatabase::prototype(uint64_t address)
 {
     return read_prototype(ea_t(address));

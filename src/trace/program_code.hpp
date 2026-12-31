@@ -64,6 +64,8 @@ class DatabaseReader
     virtual std::vector<DatabaseFunction> functions() = 0;
     // What people call the code or data that starts at an address, or empty.
     virtual std::string name(uint64_t address);
+    // The address that has exactly this name, without changes for people.
+    virtual std::optional<uint64_t> find(const std::string &name);
     // For the function that starts at an address. Nothing when its type is not known.
     virtual std::optional<Prototype> prototype(uint64_t address);
     // What the decompiler shows for the function that has an address. Throws

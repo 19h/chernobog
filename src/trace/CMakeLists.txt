@@ -91,6 +91,11 @@ endif()
 add_library(
     chernobog_trace_core STATIC
     accesses.cpp
+    allocation_calls.cpp
+    allocation_report.cpp
+    allocation_request.cpp
+    allocations.cpp
+    allocators.cpp
     bookmark_request.cpp
     bytes.cpp
     cache.cpp
@@ -239,6 +244,10 @@ if(BUILD_TESTING)
     add_executable(chernobog_trace_text_tests "${_trace_root}/tests/trace_text_tests.cpp")
     target_link_libraries(chernobog_trace_text_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_text COMMAND chernobog_trace_text_tests)
+    add_executable(chernobog_trace_allocation_tests
+                   "${_trace_root}/tests/trace_allocation_tests.cpp")
+    target_link_libraries(chernobog_trace_allocation_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_allocation COMMAND chernobog_trace_allocation_tests)
     add_executable(chernobog_trace_mapping_tests "${_trace_root}/tests/trace_mapping_tests.cpp")
     target_link_libraries(chernobog_trace_mapping_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_mapping COMMAND chernobog_trace_mapping_tests
@@ -267,6 +276,12 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.trace_text_report
              COMMAND chernobog_trace_text_report_tests "${_trace_root}/tests/fixtures/trace"
                      "${CMAKE_CURRENT_BINARY_DIR}/trace-text-report-test")
+    add_executable(chernobog_trace_allocation_report_tests
+                   "${_trace_root}/tests/trace_allocation_report_tests.cpp")
+    target_link_libraries(chernobog_trace_allocation_report_tests PRIVATE chernobog::trace)
+    add_test(NAME chernobog.trace_allocation_report
+             COMMAND chernobog_trace_allocation_report_tests "${_trace_root}/tests/fixtures/trace"
+                     "${CMAKE_CURRENT_BINARY_DIR}/trace-allocation-report-test")
     add_executable(chernobog_trace_session_tests "${_trace_root}/tests/trace_session_tests.cpp")
     target_link_libraries(chernobog_trace_session_tests PRIVATE chernobog::trace)
     add_test(NAME chernobog.trace_session

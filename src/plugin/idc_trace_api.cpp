@@ -145,6 +145,11 @@ error_t idaapi idc_trace_strings(idc_value_t *arguments, idc_value_t *result)
     return ask_about("strings", arguments, true, result);
 }
 
+error_t idaapi idc_trace_allocations(idc_value_t *arguments, idc_value_t *result)
+{
+    return ask_about("allocations", arguments, true, result);
+}
+
 error_t idaapi idc_trace_variables(idc_value_t *arguments, idc_value_t *result)
 {
     return ask_about("variables", arguments, true, result);
@@ -225,6 +230,10 @@ const idc_entry_t trace_entries[] = {
     {"chernobog_trace_strings", idc_trace_strings, args_recording_options,
      "chernobog_trace_strings(recording, options)",
      "Texts in memory that instructions used, and whether other recordings have them", true},
+    {"chernobog_trace_allocations", idc_trace_allocations, args_recording_options,
+     "chernobog_trace_allocations(recording, options)",
+     "Memory that the program got from malloc and similar functions, and when it was released",
+     true},
     {"chernobog_trace_variables", idc_trace_variables, args_recording_options,
      "chernobog_trace_variables(recording, options)",
      "The variables of a decompiled function, and where their values can be observed", true},

@@ -309,7 +309,7 @@ def check_texts(recording):
         return 0
     found = answer("strings", recording, limit=5000)
     rows = found["rows"]
-    require(rows and found["count"] >= len(rows), "no texts")
+    require(len(rows) == min(found["count"], 5000), "all texts")
     require([row["first"] for row in rows] == sorted(row["first"] for row in rows), "the order")
     constants, functions = 0, {}
     for row in rows[:: max(1, len(rows) // 60)]:
@@ -325,9 +325,10 @@ def check_texts(recording):
         )
         first = int(row["address"], 16)
         event = answer("events", recording, limit=1, **{"from": row["last"]})["rows"][0]
+        # This can be the zero behind it.
         require(
             any(
-                int(access["address"], 16) < first + row["size"]
+                int(access["address"], 16) <= first + row["size"]
                 and first < int(access["address"], 16) + access["size"]
                 for access in event["accesses"]
             ),
@@ -364,6 +365,44 @@ def check_texts(recording):
             require(entry["call"] <= entry["event"], "the order of a call and a text")
     print("[chernobog][trace] %d texts, %d constants" % (found["count"], constants))
     return found["count"]
+
+
+def check_allocations(recording):
+    """Compare memory from functions such as malloc with the code that calls them."""
+    result = ask("allocations", recording, limit=5000)
+    if "registers" not in answer("status", recording)["details"]["available"]:
+        code = result.get("error", {}).get("code")
+        require(code == "unavailable" or not result["rows"], "allocations without registers")
+        return
+    require("error" not in result, "allocations: %s" % result.get("error"))
+    rows = result["rows"]
+    require(len(rows) == min(result["count"], 5000), "all allocations")
+    require(all_rows("allocations", recording, 0, limit=400)[: len(rows)] == rows, "the pages")
+    if not result["next"]:
+        require(result["bytes"] == sum(row["size"] or 0 for row in rows), "the sum of the sizes")
+    for row in rows[:: max(1, len(rows) // 60)]:
+        for event, site in (
+            (row["call"], row["database_site"]),
+            (row["end_function"] and row["until"], row["database_end_site"]),
+        ):
+            if event is None:
+                continue
+            caller = answer("events", recording, limit=1, **{"from": event})["rows"][0]
+            require(caller["database_address"] == site, "the call at event %d" % event)
+            require(caller["flow"].endswith(("call", "jump")), "no call: %s" % caller["flow"])
+        if row["from"] is None:
+            continue
+        first, size = int(row["address"], 16), row["size"] or 1
+        require(row["call"] <= row["from"] <= (row["until"] or row["from"]), "the order: %s" % row)
+        (owner,) = answer(
+            "allocations", recording, event=row["from"], recorded_owner_of=first + size - 1
+        )["rows"]
+        found = [owner[name] for name in ("address", "size", "there", "offset")]
+        require(found == [row["address"], row["size"], True, size - 1], "the owner: %s" % owner)
+        there = answer("allocations", recording, event=row["from"], recorded_memory=first)["rows"]
+        require(row["address"] in [entry["address"] for entry in there], "what is there")
+    functions = ", ".join("%s %d" % (one["name"], one["calls"]) for one in result["functions"])
+    print("[chernobog][trace] %d allocations: %s" % (result["count"], functions or "no function"))
 
 
 def check_states(recording):
@@ -615,17 +654,22 @@ def check_notes(recording, rows):
         return None, {}
 
     def read(address):
-        lines = ida_hexrays.decompile(address).get_pseudocode()
-        return [ida_lines.tag_remove(line.line) for line in lines]
+        function = ida_hexrays.decompile(address)
+        # Not every failure is an exception.
+        if function is None:
+            return None
+        return [ida_lines.tag_remove(line.line) for line in function.get_pseudocode()]
 
     counts = {int(row["address"], 16): row["matching"] for row in rows}
     functions = {idc.get_func_attr(place, idc.FUNCATTR_START) for place in counts}
     plain = {}
     for address in sorted(functions - {ida_idaapi.BADADDR}):
         try:
-            plain[address] = read(address)
+            text = read(address)
         except ida_hexrays.DecompilationFailure:
-            pass
+            continue
+        if text is not None:
+            plain[address] = text
         if len(plain) == 60:
             break
     # The names of data can have changed with every function that was decompiled.
@@ -778,6 +822,7 @@ def main():
     # The decompiler has found types for functions.
     check_invocations(recording)
     check_texts(recording)
+    check_allocations(recording)
     answer("detach", recording)
     require(answer("list")["rows"] == [], "a detached recording")
     for address, lines in texts.items():

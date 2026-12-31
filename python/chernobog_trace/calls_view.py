@@ -54,8 +54,6 @@ class CallsWindow(StateWindow):
     def __init__(self, hub, windows):
         super().__init__(hub)
         self.windows = windows
-        # Paths of modules by their numbers.
-        self.modules = {}
         # The invocations around the current event, the innermost one first.
         self.chain = []
         # The options that choose the used part of the recording.
@@ -143,16 +141,6 @@ class CallsWindow(StateWindow):
         self.show_callers()
         self.show_tab()
         self.show_selection()
-
-    def read_modules(self):
-        if not self.reloads and self.modules:
-            return
-        try:
-            rows = ask("modules", self.number)["rows"]
-        except TraceError:
-            # Then the calls have addresses.
-            rows = []
-        self.modules = {row["module"]: row["path"] for row in rows}
 
     def scope_text(self):
         if not self.scope:

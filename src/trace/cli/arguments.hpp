@@ -1,4 +1,5 @@
 #pragma once
+#include "trace/allocation_report.hpp"
 #include "trace/options.hpp"
 #include "trace/text_report.hpp"
 #include <stdexcept>
@@ -24,6 +25,7 @@ enum class Command : uint8_t
     values,
     calls,
     strings,
+    allocations,
     exports,
     coverage,
     contexts,
@@ -75,7 +77,8 @@ struct Arguments
     // are printed one after the other.
     std::vector<std::string> places;
     bool history = false;
-    // The event whose callers are wanted, or the invocation of which the calls are.
+    // The event whose callers are wanted or when memory was there, or the invocation of
+    // which the calls are.
     std::optional<uint64_t> at, by;
     // Where counted calls are made.
     Filter sites;
@@ -83,6 +86,12 @@ struct Arguments
     // `has_lifetime` have members of their own.
     TextOrder texts;
     bool is_complete = false, has_lifetime = false;
+    // Which allocations are wanted, without the filter, `at` and the limits, and the
+    // functions that made them.
+    AllocationOrder allocations;
+    std::vector<AllocatorFunction> allocators;
+    // Print only the allocation that has this address.
+    std::optional<uint64_t> owner_of;
     // The invocation in which something must have happened.
     std::optional<uint64_t> within;
     // Print only the number of events or texts, or how often each call was made.

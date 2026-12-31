@@ -66,6 +66,9 @@ class StateWindow(TraceWindow):
         # Whether something else than the event can be different.
         self.reloads = True
         self.is_only_event = False
+        # Paths of modules by their numbers, and the recording that has them.
+        self.modules = {}
+        self.has_modules_of = None
 
     # ---- Widgets ----
 
@@ -132,6 +135,17 @@ class StateWindow(TraceWindow):
         """Everything but the event on which answers about the whole recording depend."""
         status = self.status
         return self.number, status["scope"], status["mapping"], status["program"]
+
+    def read_modules(self):
+        """Finds the names of modules. Without them, code outside of the program has addresses."""
+        if not self.reloads and self.has_modules_of == self.number:
+            return
+        try:
+            rows = ask("modules", self.number)["rows"]
+        except TraceError:
+            rows = []
+        self.modules = {row["module"]: row["path"] for row in rows}
+        self.has_modules_of = self.number
 
     def go_to(self, event):
         """Makes an event the one that all windows show."""

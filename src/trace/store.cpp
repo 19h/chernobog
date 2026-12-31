@@ -1,4 +1,5 @@
 #include "store.hpp"
+#include "allocations.hpp"
 #include "history.hpp"
 #include "invocations.hpp"
 #include "state.hpp"
@@ -15,6 +16,8 @@ namespace
 constexpr size_t most_used_bytes = size_t(64) << 20;
 // For so many choices of instructions, the texts that they used are kept.
 constexpr size_t most_text_uses = 8;
+// The functions of a program change only when somebody names one.
+constexpr size_t most_allocations = 2;
 } // namespace
 
 // The runs of instructions between switches, windows and gaps.
@@ -232,6 +235,22 @@ std::shared_ptr<const TextUses> Store::text_uses(const TextChoice &choice, Progr
     if (text_uses_.size() > most_text_uses)
         text_uses_.pop_back();
     return text_uses_.front();
+}
+
+std::shared_ptr<const Allocations>
+Store::allocations(const std::vector<AllocatorFunction> &functions, Progress *progress) const
+{
+    const std::lock_guard<std::mutex> lock(allocations_mutex_);
+    const auto known = std::find_if(allocations_.begin(), allocations_.end(),
+                                    [&](const std::shared_ptr<const Allocations> &all)
+                                    { return all->wanted() == functions; });
+    if (known != allocations_.end())
+        allocations_.splice(allocations_.begin(), allocations_, known);
+    else
+        allocations_.push_front(std::make_shared<Allocations>(*this, functions, progress));
+    if (allocations_.size() > most_allocations)
+        allocations_.pop_back();
+    return allocations_.front();
 }
 
 std::shared_ptr<const Section> Store::section(size_t segment, bool keep) const

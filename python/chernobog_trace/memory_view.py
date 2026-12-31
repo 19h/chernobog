@@ -1,10 +1,12 @@
 """The window that shows memory at an event."""
 
 import json
+from functools import partial
 
 import ida_bytes
 from PySide6 import QtCore, QtWidgets
 
+from .allocations import owner_text
 from .history import possible_uses
 from .memory import (
     AUTOMATIC,
@@ -21,7 +23,7 @@ from .memory import (
 )
 from .memory_table import MemoryTable
 from .places import find_address, location_text, show_in_disassembly
-from .question import ask
+from .question import TraceError, ask
 from .registers import values_by_name
 from .state_window import StateWindow
 from .texts import count_text, number_text
@@ -63,6 +65,8 @@ class MemoryWindow(StateWindow):
         self.offset = 0
         # An event with which others are compared, and its recording.
         self.pinned = None
+        # The answer about the allocation that has the first selected byte.
+        self.owner = None
 
     # ---- Widgets ----
 
@@ -98,6 +102,14 @@ class MemoryWindow(StateWindow):
         self.shows_uses.setCheckable(True)
         self.shows_uses.setToolTip("What read and changed the selected bytes")
         self.shows_uses.toggled.connect(self.show_panel)
+        self.shows_owner = QtWidgets.QPushButton("Allocation")
+        self.shows_owner.setCheckable(True)
+        self.shows_owner.setChecked(True)
+        self.shows_owner.setToolTip(
+            "The call of malloc or a similar function from which the first selected byte is"
+        )
+        self.shows_owner.toggled.connect(self.load_owner)
+        self.allocation = make_label()
         self.mapping = make_label()
         self.comparison = make_label()
         self.details = make_label()
@@ -113,7 +125,7 @@ class MemoryWindow(StateWindow):
         self.delay = QtCore.QTimer(self.parent)
         self.delay.setSingleShot(True)
         self.delay.setInterval(120)
-        self.delay.timeout.connect(self.load_uses)
+        self.delay.timeout.connect(self.load_more)
         split = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
         split.addWidget(self.table)
         split.addWidget(self.panel)
@@ -122,8 +134,10 @@ class MemoryWindow(StateWindow):
         split.setChildrenCollapsible(False)
         layout.addLayout(make_row(self.address, self.spaces, self.moments))
         layout.addLayout(make_row(self.kinds, self.units, self.sizes, self.pages, None))
-        layout.addLayout(make_row(self.changes, self.compares, self.shows_uses, None))
+        buttons = (self.compares, self.shows_uses, self.shows_owner)
+        layout.addLayout(make_row(self.changes, *buttons, None))
         layout.addWidget(self.mapping)
+        layout.addWidget(self.allocation)
         layout.addWidget(split, 1)
         layout.addWidget(self.comparison)
         layout.addWidget(self.details)
@@ -182,9 +196,10 @@ class MemoryWindow(StateWindow):
     # ---- Showing ----
 
     def show_nothing(self, text):
-        self.memory = self.other = None
+        self.delay.stop()
+        self.memory = self.other = self.owner = None
         self.table.show_memory(None, 0)
-        for label in (self.mapping, self.comparison, self.details):
+        for label in (self.mapping, self.allocation, self.comparison, self.details):
             label.setText("")
         self.panel.show_nothing()
         self.message.setText(text)
@@ -208,8 +223,10 @@ class MemoryWindow(StateWindow):
                 place = {OPTIONS[RECORDING]: self.memory.address(0), "size": place["size"]}
             pinned = self.pinned
             self.other = self.ask_memory(pinned["event"], pinned["moment"], place)
+        self.read_modules()
         self.show_mapping()
         self.show_memory()
+        self.expect_more()
 
     def ask_memory(self, event, moment, place):
         options = dict(place, event=event, moment=moment)
@@ -274,8 +291,44 @@ class MemoryWindow(StateWindow):
         self.changes.setEnabled(self.memory is not None)
         span = self.table.selected_span()
         self.details.setText(self.selection_text(*span) if span else "")
-        if self.shows_uses.isChecked():
+        self.expect_more()
+
+    def expect_more(self):
+        """Loads what belongs to the selected bytes when somebody stays with them."""
+        self.owner = None
+        # An empty line keeps the height.
+        self.allocation.setText(" " if self.shows_owner.isChecked() else "")
+        if self.memory and (self.shows_uses.isChecked() or self.shows_owner.isChecked()):
             self.delay.start()
+
+    def load_more(self):
+        self.load_uses()
+        self.load_owner()
+
+    def load_owner(self):
+        self.owner = None
+        self.allocation.setText("")
+        if not self.memory or not self.shows_owner.isChecked():
+            return
+        address = self.memory.address(self.span()[0])
+        # Nothing tells where a program has physical memory.
+        if address is not None:
+            self.attempt(lambda: self.ask_owner(address))
+
+    def ask_owner(self, address):
+        event = self.event["event"]
+        try:
+            answer = ask("allocations", self.number, event=event, recorded_owner_of=address)
+        except TraceError as error:
+            # The first question reads the whole recording.
+            if error.code == "cancelled":
+                self.shows_owner.setChecked(False)
+            if error.code != "unavailable":
+                raise
+            self.allocation.setText("No allocations are known: %s" % error)
+            return
+        self.owner = answer["rows"][0] if answer["rows"] else None
+        self.allocation.setText(owner_text(answer, location_text, self.modules))
 
     def selection_text(self, begin, end):
         memory, size = self.memory, end - begin
@@ -309,7 +362,6 @@ class MemoryWindow(StateWindow):
         return ask("memory", self.number, event=event, uses=uses, **place, **options)
 
     def load_uses(self):
-        self.delay.stop()
         if not self.memory or not self.panel.isVisible():
             return
         begin, end = self.span()
@@ -373,8 +425,11 @@ class MemoryWindow(StateWindow):
     def make_menu(self):
         if not self.memory:
             return None
+        if self.delay.isActive():
+            self.delay.stop()
+            self.load_more()
         begin, end = self.span()
-        memory = self.memory
+        memory, owner = self.memory, self.owner or {}
         source = memory.parts[memory.part_numbers[begin]]
         place = memory.address(begin, "database_address")
         is_known = memory.state(begin) != MISSING
@@ -389,6 +444,10 @@ class MemoryWindow(StateWindow):
             is_enabled=is_known and source["from"] is not None,
         )
         add_action(menu, "Uses", lambda: self.shows_uses.setChecked(True))
+        for text, name in (("Go to its allocation", "call"), ("Go to its release", "until")):
+            event = owner.get(name)
+            go = partial(self.go_to, event)
+            add_action(menu, text, go, is_enabled=event is not None)
         menu.addSeparator()
         is_pointer = size in (4, 8) and None not in memory.data[begin:end]
         add_action(menu, "Memory at this address", self.follow_pointer, is_enabled=is_pointer)
