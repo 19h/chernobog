@@ -110,7 +110,11 @@ void Painter::update()
     const bool is_wanted = overlay_.content != nullptr;
     if (is_wanted != is_listening_)
         listen(is_wanted);
-    mark_builtin_widgets(IWID_DISASM | IWID_PSEUDOCODE | IWID_FUNCS);
+    // The constants for windows shift a number of 128 bits. With MSVC that is a class, and the
+    // libraries of the SDK do not have its operators.
+    constexpr uint64 windows =
+        uint64(1) << BWN_DISASM | uint64(1) << BWN_PSEUDOCODE | uint64(1) << BWN_FUNCS;
+    mark_builtin_widgets(windows);
 }
 
 ssize_t idaapi Painter::on_database(void *painter, int, va_list)
