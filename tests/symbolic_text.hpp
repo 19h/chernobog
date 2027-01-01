@@ -1216,7 +1216,9 @@ class Texts
             fields{0};
     };
 
-    Texts(const Subject &subject, Model &model, std::string name, Numbers &numbers)
+    // Without `wanted`, some texts have other options than usual.
+    Texts(const Subject &subject, Model &model, std::string name, Numbers &numbers,
+          const OutlineOptions *wanted = nullptr)
         : name_(std::move(name)), numbers_(numbers)
     {
         for (const bool has_all_results : {false, true})
@@ -1241,7 +1243,14 @@ class Texts
                     }
                 random.change(signature);
             }
-            Outline outline = make_outline(model, signature);
+            // The last resort for values from before is rare, unless nothing else is allowed.
+            OutlineOptions options;
+            if (random.random.happens(8))
+                options.most_splits = 0;
+            options.has_older_memory = !random.random.happens(8);
+            if (wanted)
+                options = *wanted;
+            Outline outline = make_outline(model, signature, options);
             tidy(outline);
             if (has_names)
             {

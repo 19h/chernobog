@@ -88,11 +88,12 @@ u32 digest(u8 *data, u32 size)
 }
 u64 factorial(u64 n)
 {
-    u64 v1, i, j;
+    u64 v1, i, v2, j;
     if (n >= 2) {
         if (n - 2 < 7) {
             v1 = 1;
             i = 0;
+            v2 = 0;
         }
         else {
             v1 = 1;
@@ -106,9 +107,10 @@ u64 factorial(u64 n)
                 return v1;
             }
             i = 0;
+            v2 = -8 - 8 * j;
         }
         do {
-            v1 = v1 * (n + (n - 2 < 7 ? 0 : -8 - 8 * j) - i);
+            v1 = v1 * (n + v2 - i);
             i = i + 1;
         } while (i != u3(n) - 1);
         return v1;
@@ -208,37 +210,36 @@ u32 seven()
 // Assumed: values does not point into the frame.
 void sort(u32 *values, u32 count)
 {
-    u32 *v4, *v6;
-    u64 i, v2, j, v8;
-    u32 v1, v3, v5, v7;
+    u32 *v3, *v5;
+    u64 i, v1, j, v7, v8;
+    u32 v2, v4, v6, v9;
     if (count >= 2) {
         i = 0;
         do {
             if (i + 2 == count) {
-                v1 = values[1];
-                v2 = 1;
-                v3 = *values;
+                v1 = 1;
+                v2 = *values;
             }
             else {
-                v3 = *values;
+                v2 = *values;
                 for (j = 0;; j = j + 1) {
-                    v4 = &values[2 * j + 1];
-                    v5 = *v4;
-                    if (v5 >=s v3) {
-                        v3 = *v4;
+                    v3 = &values[2 * j + 1];
+                    v4 = *v3;
+                    if (v4 >=s v2) {
+                        v2 = *v3;
                     }
                     else {
-                        *v4 = v3;
-                        values[2 * j] = v5;
+                        *v3 = v2;
+                        values[2 * j] = v4;
                     }
-                    v6 = &values[2 * j + 2];
-                    v7 = *v6;
-                    if (v7 <s v3) {
-                        *v6 = v3;
-                        *v4 = v7;
+                    v5 = &values[2 * j + 2];
+                    v6 = *v5;
+                    if (v6 <s v2) {
+                        *v5 = v2;
+                        *v3 = v6;
                     }
                     else {
-                        v3 = *v6;
+                        v2 = *v5;
                     }
                     if (2 * j + 2 == ((u64(count) - i - 1) & ~1)) {
                         break;
@@ -247,13 +248,14 @@ void sort(u32 *values, u32 count)
                 if (((i & 1) != 0) != ((count & 1) != 0)) {
                     goto L7;
                 }
-                v1 = values[2 * j + 3];
-                v2 = 2 * j + 3;
+                v1 = 2 * j + 3;
             }
-            if (v1 <s v3) {
-                v8 = 4 * v2;
-                u32[u64(values) + v8] = v3;
-                u32[u64(values) + v8 - 4] = v1;
+            v7 = 4 * v1;
+            v8 = u64(values) + v7;
+            v9 = u32[v8];
+            if (v9 <s v2) {
+                u32[v8] = v2;
+                u32[u64(values) + v7 - 4] = v9;
             }
 L7:
             i = i + 1;

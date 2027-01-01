@@ -140,7 +140,9 @@ Written write(const Code &code, const Signature &signature, const Names &names)
     Description description = describe(code);
     Written written;
     written.signature = signature;
-    written.outline = make_outline(*description.model, written.signature, patience);
+    OutlineOptions options;
+    options.patience = patience;
+    written.outline = make_outline(*description.model, written.signature, options);
     tidy(written.outline);
     written.text = write_text(*description.code, written.outline, written.signature, names);
     std::vector<Line> lines =

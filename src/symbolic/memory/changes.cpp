@@ -1,4 +1,5 @@
 #include "changes.hpp"
+#include "symbolic/terms/rules.hpp"
 #include <algorithm>
 
 namespace chernobog::symbolic
@@ -72,10 +73,10 @@ Term Changes::load(Term memory, Term address, uint32_t bits, Ranges &ranges)
                 break;
             at = older;
         }
-        const Term value =
-            at->op == Op::choose && depth < most_depth
-                ? terms_.choose(at->of[0], find(at->of[1], depth + 1), find(at->of[2], depth + 1))
-                : terms_.load(at, address, bits);
+        const Term value = at->op == Op::choose && depth < most_depth
+                               ? choose_loaded(terms_, at, address, find(at->of[1], depth + 1),
+                                               find(at->of[2], depth + 1))
+                               : terms_.load(at, address, bits);
         known[start] = value;
         return value;
     };

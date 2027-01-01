@@ -165,12 +165,34 @@ The numbers of stores and of conditions that are left out are counted.
    has changed since. So the text grows with the number of different terms, and not with the
    number of ways in which they use each other. A choice between ways that execution has made
    already is a variable that gets its value on each way.
+   [What was in memory](#values-from-memory) earlier is found in the same way.
 4. **Fewer statements.** Conditions that lead to the same place become one. Copies of a variable
    disappear, variables lose bits that nothing uses, and a value that is used once moves to its
    use, when nothing between them changes it.
 5. **Structure.** What belongs into an `if` or a loop follows from the order in which execution
    has to pass the nodes. That works for every function. Where neither `break` nor `continue`
    fits, there is a `goto`.
+
+### Values from memory
+
+A load belongs to one state of memory. The text uses the first of these that is possible:
+
+| Written as | When |
+|---|---|
+| `u64[x]` | Memory still has the value |
+| `v1`, or a part of it such as `v1 & 0x800` | The function has loaded it before, alone or as a part of a larger value |
+| `v1 = u64[x];` on one way, and `v1 = 0;` on another one | Memory has had the state on only some of the ways, or `x` has a value on only some of them. On the others, nothing depends on the load |
+| `v1 = u64[x];` at an earlier place | The function loads from there in any case |
+| `older.u64[x]` | Memory has had the state on all ways. This is a copy of it from the place where the state began |
+| A choice for each byte, such as `x == y ? z : older.u8[x]` | Nothing else is possible. This happens where `x` has no value on any way, and the state is not there |
+
+Variables can get their value over several places where ways meet, one after the other, and on
+the ways into a loop.
+
+A store that a later one covers is no part of a state. A state without it can be one that memory
+has never had. Its place is the later store. **Proved** by the order of the rules: a load comes
+to such a state only when everything that was stored since is somewhere else. So memory has the
+same value at that place, or nothing depends on the load.
 
 ### Sums and ranges
 
@@ -192,9 +214,9 @@ comparison. This is `mixed` from the same file, without its first lines:
 
 A search only guesses. **Proved:** Z3 shows for each result that it is equal for all values of
 its parts. Without that proof, or when it is not shorter, the term stays as it is. So does one
-for which a limit is reached: 400 ms for a thorough search, 200 of them for a function, and
-eight in a row without a result. The first of these limits depends on the speed of the
-computer. It can change how long a text is, but not what it means.
+for which a limit is reached: 400,000 steps of Z3 for a proof, 400 ms for a thorough search, 200
+of these searches for a function, and four in a row without a result. Only the time of a search
+depends on the speed of the computer. It can change how long a text is, but not what it means.
 
 ## Proof and assumptions
 
@@ -213,10 +235,12 @@ A line names six things at most, and the number of the others.
 Every store that others can see, every call with its target, arguments and the memory that it
 finds, every result and the way out are compared. So are possible arguments: those that are not
 in the text need to have what the caller or an earlier call has left. Random names and types
-are given to half of the texts, and the meaning has to stay the same. That covers the random functions that test the
-models, with nested loops, loops with several entries, a frame, pointers that meet, calls and
-tables of jumps. A variable that is used without a value gets a random one, and the results
-have to be the same.
+are given to half of the texts, and the meaning has to stay the same. That covers the random
+functions that test the models, with nested loops, loops with several entries, a frame, pointers
+that meet, calls and tables of jumps. A variable that is used without a value gets a random one,
+and the results have to be the same. An eighth of the texts has no variables that get a value on
+each way, and another one no copies of memory from before a store. So the other forms of a value
+from memory are tested, too.
 
 The structure is tested alone with random graphs. Execution has to pass the same nodes in the
 same order. Expressions are tested alone with random terms of all operations.

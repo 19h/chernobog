@@ -37,4 +37,9 @@ std::optional<Number> find_difference(Terms &terms, Term a, Term b);
 Term simplify_load(Terms &terms, Term term);
 Term simplify_store(Terms &terms, Term term);
 Term remove_hidden_store(Terms &terms, Term term);
+
+// What a choice between two states of memory has at an address, when it is known for each of
+// them. When both values are still loads from there, it stays one load: the function has loaded
+// it at once, from memory as it was after the ways had met.
+Term choose_loaded(Terms &terms, Term memory, Term address, Term yes, Term no);
 } // namespace chernobog::symbolic

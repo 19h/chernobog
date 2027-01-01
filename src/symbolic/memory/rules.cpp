@@ -78,9 +78,17 @@ Term simplify_load(Terms &t, Term n)
         at = at->of[0];
     }
     if (at->op == Op::choose)
-        return t.choose(at->of[0], t.load(at->of[1], address, n->bits),
-                        t.load(at->of[2], address, n->bits));
+        return choose_loaded(t, at, address, t.load(at->of[1], address, n->bits),
+                             t.load(at->of[2], address, n->bits));
     return at == memory ? nullptr : t.load(at, address, n->bits);
+}
+
+Term choose_loaded(Terms &t, Term memory, Term address, Term yes, Term no)
+{
+    const auto is_left = [&](Term value)
+    { return value->op == Op::load && value->of[1] == address && value->bits == yes->bits; };
+    return yes != no && is_left(yes) && is_left(no) ? t.keep(Op::load, yes->bits, {memory, address})
+                                                    : t.choose(memory->of[0], yes, no);
 }
 
 // To store what is there already changes nothing.

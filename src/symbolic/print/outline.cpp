@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 
 namespace chernobog::symbolic
 {
@@ -38,7 +39,11 @@ struct HashUse
 {
     size_t operator()(const Use &use) const
     {
-        return std::hash<Term>()(use.term) * 31 + use.point.node * size_t(1009) + use.point.at;
+        // Numbers that follow each other come to places that are far from each other.
+        uint64_t hash =
+            uint64_t(use.term->number) << 32 ^ uint64_t(use.point.node) << 16 ^ use.point.at;
+        hash = (hash ^ hash >> 32) * 0x9e3779b97f4a7c15u;
+        return size_t(hash ^ hash >> 32);
     }
 };
 
@@ -167,12 +172,13 @@ class Deciders
 class Outliner
 {
   public:
-    Outliner(Model &model, const Signature &signature, unsigned patience)
-        : model_(model), signature_(signature), t_(model.terms), graph_(make_graph_of(model)),
-          deciders_(model, graph_), shorten_(model.terms), is_decided_(model.nodes.size()),
-          needed_effects_(model.nodes.size()), ranges_(model.nodes.size())
+    Outliner(Model &model, const Signature &signature, const OutlineOptions &options)
+        : model_(model), signature_(signature), options_(options), t_(model.terms),
+          graph_(make_graph_of(model)), deciders_(model, graph_), shorten_(model.terms),
+          is_decided_(model.nodes.size()), needed_effects_(model.nodes.size()),
+          ranges_(model.nodes.size())
     {
-        shorten_.patience = patience;
+        shorten_.patience = options.patience;
         result_.terms = std::make_unique<Terms>();
         result_.terms->fix_program(model.terms.is_program_fixed());
         result_.memory = result_.terms->memory("memory");
@@ -182,6 +188,7 @@ class Outliner
 
     Outline run()
     {
+        find_ways();
         find_readings();
         find_sources();
         find_merged();
@@ -407,6 +414,8 @@ class Outliner
                     continue;
                 }
                 readings_[each.value].push_back({node, at});
+                if (each.value->op == Op::load)
+                    loaded_from_[each.value->of[0]].push_back({each.value, {node, each.effects}});
                 loaded_at_[each.address].push_back({node, each.effects});
                 if (each.is_constant)
                     constants_.emplace(each.address, each.value);
@@ -635,7 +644,12 @@ class Outliner
             return {Form::Kind::variable, add_or_find_input(term), nullptr};
         const bool is_load = term->op == Op::load;
         if (is_load && has(point, term->of[1], term))
+        {
+            if (!can_write(term->of[1], point, Need::inputs))
+                if (const uint32_t holder = find_split(term, point, false); holder != none)
+                    return {Form::Kind::variable, holder, nullptr};
             return {Form::Kind::load, none, term->of[1]};
+        }
         // It has no other parts than the term itself, so it can be written wherever that can be.
         if (const Term shorter = shorten_(term); shorter != term)
             return {Form::Kind::other, none, shorter};
@@ -668,8 +682,13 @@ class Outliner
                 if (has(there, reading.address, term))
                     return {Form::Kind::variable, hold(term, reading.address, there), nullptr};
             }
-        // Each way to a node before this one has its own value, or the parts of it.
-        if (term->op == Op::choose || (is_load && !can_load_before(term, point)))
+        if (is_load)
+            if (const Term part = find_loaded_part(term, point))
+                return {Form::Kind::other, none, part};
+        // Each way to a node before this one has its own value, or the parts of it. For a load, that
+        // can be memory or its address.
+        if (term->op == Op::choose || (is_load && !(can_load_before(term, point) &&
+                                                    can_write(term->of[1], point, Need::inputs))))
             if (const uint32_t holder = find_split(term, point, is_possible); holder != none)
                 return {Form::Kind::variable, holder, nullptr};
         if (!is_load)
@@ -687,9 +706,31 @@ class Outliner
                 break;
         }
         // All of memory as it was, or a part of a state that is nowhere as a whole.
-        if (!has_version(term->of[0], point) && term->of[0]->op != Op::memory)
-            return {Form::Kind::other, none, take_apart(term)};
-        return {Form::Kind::load, hold_memory(term->of[0], point), term->of[1]};
+        if (options_.has_older_memory || term->of[0]->op != Op::store)
+            if (const std::optional<Point> origin = find_origin(term, point))
+                return {Form::Kind::load, hold_memory(memory_at(*origin), *origin), term->of[1]};
+        if (term->of[0]->op == Op::memory)
+            return {Form::Kind::load, hold_memory(term->of[0], versions().at(term->of[0])[0]),
+                    term->of[1]};
+        return {Form::Kind::other, none, take_apart(term)};
+    }
+
+    // A load as a part of a larger value that a step before a point has loaded from there. The
+    // rules would make the same load of it again.
+    Term find_loaded_part(Term load, const Point &point)
+    {
+        const auto found = loaded_from_.find(load->of[0]);
+        if (found == loaded_from_.end())
+            return nullptr;
+        for (const auto &[whole, there] : found->second)
+        {
+            if (whole->bits <= load->bits || whole->bits > 64 || !dominates(there, point))
+                continue;
+            const Term from = t_.subtract(load->of[1], whole->of[1]);
+            if (from->op == Op::number && from->value <= (whole->bits - load->bits) / 8u)
+                return t_.keep(Op::extract, load->bits, {whole}, from->value * 8);
+        }
+        return nullptr;
     }
 
     // A load from memory as it was before the last store or the last choice.
@@ -716,12 +757,6 @@ class Outliner
         return all;
     }
 
-    // Whether a state of memory is there at a point, as a copy if it must be.
-    bool has_version(Term memory, const Point &point)
-    {
-        const std::optional<Point> found = find_version(memory, point);
-        return found && dominates(*found, point);
-    }
     // Whether execution can have been at one point before it comes to another one, without the
     // start of a new round between them.
     bool can_follow(const Point &first, const Point &then)
@@ -758,11 +793,9 @@ class Outliner
         return find_holder(input, end_of(from)) != none || model_.defined_in.count(input) == 0 ||
                can_get(holders_[add_or_find_input(input)].point, from, to);
     }
-    bool can_have_version(Term memory, uint32_t from, uint32_t to)
+    bool can_get_any(const std::vector<Point> &points, uint32_t from, uint32_t to)
     {
-        const auto found = versions().find(memory);
-        return found != versions().end() &&
-               std::any_of(found->second.begin(), found->second.end(),
+        return std::any_of(points.begin(), points.end(),
                            [&](const Point &each) { return can_get(each, from, to); });
     }
 
@@ -793,20 +826,10 @@ class Outliner
                 known[term] = t_.number(Number(term->bits));
                 continue;
             }
-            const Term memory = term->op == Op::load ? term->of[0] : nullptr;
-            if (memory && !can_have_version(memory, from, to) && !has(point, term->of[1], term) &&
-                find_holder(term, point) == none)
+            if (term->op == Op::load && !can_get_any(origins_of(term), from, to) &&
+                !has(point, term->of[1], term) && find_holder(term, point) == none)
             {
-                if (memory->op == Op::memory)
-                {
-                    known[term] = t_.number(Number(term->bits));
-                    continue;
-                }
-                const Term other = take_apart(term);
-                if (const auto found = known.find(other); found != known.end())
-                    known[term] = found->second;
-                else
-                    open.push_back(other);
+                known[term] = t_.number(Number(term->bits));
                 continue;
             }
             const size_t count = open.size();
@@ -828,24 +851,32 @@ class Outliner
     }
 
     // Whether memory has had the value before, on every way to a point.
-    bool can_load_before(Term term, const Point &point) { return has_version(term->of[0], point); }
+    bool can_load_before(Term term, const Point &point)
+    {
+        return find_origin(term, point).has_value();
+    }
 
     // A variable that gets what is left of a term on each way to a node.
     uint32_t find_split(Term term, const Point &point, bool is_possible)
     {
-        for (uint32_t node = point.node; node != none; node = graph_.dominator(node))
-        {
-            if (graph_.before(node).size() < 2 || graph_.is_head(node) ||
-                graph_.is_ambiguous(node) || !can_split(term, node, is_possible))
-                continue;
-            Holder holder;
-            holder.kind = Outline::Variable::Kind::merged;
-            holder.term = term;
-            holder.point = start_of(node);
-            holder.is_narrowed = true;
-            return add_holder(std::move(holder));
-        }
-        return none;
+        const uint32_t node = find_meeting(term, point, is_possible);
+        if (node == none)
+            return none;
+        Holder holder;
+        holder.kind = Outline::Variable::Kind::merged;
+        holder.term = term;
+        holder.point = start_of(node);
+        holder.is_narrowed = true;
+        return add_holder(std::move(holder));
+    }
+    // The last node before a point where a term can be split.
+    uint32_t find_meeting(Term term, const Point &point, bool is_possible)
+    {
+        uint32_t node = point.node;
+        while (node != none && (graph_.before(node).size() < 2 || graph_.is_ambiguous(node) ||
+                                !can_split(term, node, is_possible)))
+            node = graph_.dominator(node);
+        return node;
     }
     // Whether each way to a node has something to write, and something shorter when the term can
     // be written as a whole.
@@ -854,21 +885,37 @@ class Outliner
         std::optional<bool> &result = splits_[is_possible][{term, start_of(node)}];
         if (result)
             return *result;
-        if (is_possible && cost_of(term) > most_split)
-            return *(result = false);
-        const std::vector<std::pair<uint32_t, uint32_t>> ways = list_ways_to(node);
-        result = ways.size() <= most_ways &&
-                 std::all_of(ways.begin(), ways.end(),
+        result = false;
+        std::vector<std::pair<uint32_t, uint32_t>> ways = list_ways_to(node);
+        if (graph_.is_head(node))
+        {
+            // Everything in the term has its value before the loop then, so each round has the
+            // same one. Only the ways into the loop differ.
+            ways.erase(std::remove_if(ways.begin(), ways.end(),
+                                      [&](const std::pair<uint32_t, uint32_t> &way)
+                                      { return graph_.goes_back(way.first, node); }),
+                       ways.end());
+            if (ways.size() < 2 || is_possible)
+                return false;
+        }
+        if ((is_possible && cost_of(term) > most_split) || ways.size() > most_ways ||
+            split_depth_ == options_.most_splits)
+            return false;
+        ++split_depth_;
+        // What memory has had on one of the ways to the end of a way is split there again.
+        const Need need = term->op == Op::load ? Need::inputs : Need::all;
+        result = std::all_of(ways.begin(), ways.end(),
                              [&](const std::pair<uint32_t, uint32_t> &way)
                              {
                                  const Point end = end_of(way.first);
                                  const Term left =
                                      settle(narrow(term, way.first, way.second), way.first, node);
                                  if (left == term)
-                                     return !is_possible && can_write(term, end, Need::all);
+                                     return !is_possible && can_write(term, end, need);
                                  return can_write(left, end, Need::inputs) &&
                                         (!is_possible || cost_of(left) < cost_of(term));
                              });
+        --split_depth_;
         return *result;
     }
     bool is_short(Term term)
@@ -881,8 +928,27 @@ class Outliner
                                        const auto part = short_.find(operand);
                                        return part != short_.end() && !part->second;
                                    }))
-            found->second = !list_terms({term}, most_narrowed).empty();
+            found->second = has_few_parts(term);
         return found->second;
+    }
+    bool has_few_parts(Term root)
+    {
+        ++counted_;
+        size_t count = 0;
+        std::vector<Term> open{root};
+        while (!open.empty())
+        {
+            const Term term = open.back();
+            open.pop_back();
+            if (term->number >= counted_at_.size())
+                counted_at_.resize(size_t(term->number) * 2 + 1);
+            if (std::exchange(counted_at_[term->number], counted_) == counted_)
+                continue;
+            if (++count > most_narrowed)
+                return false;
+            open.insert(open.end(), term->of.begin(), term->of.end());
+        }
+        return true;
     }
 
     // Where each state of memory begins.
@@ -909,26 +975,107 @@ class Outliner
         for (uint32_t node : graph_.order())
         {
             const ModelNode &here = model_.nodes[node];
-            add_all(here.start->memory, start_of(node));
+            if (graph_.is_head(node) || graph_.is_ambiguous(node))
+                add_all(here.start->memory, start_of(node));
+            else
+                add(here.start->memory, start_of(node));
             for (uint32_t at = 0; at < here.effects.size(); ++at)
                 if (const Point after{node, at + 1}; here.effects[at].kind == Effect::Kind::call)
                     add_all(here.effects[at].after, after);
                 else
                     add(here.effects[at].after, after);
         }
+        find_parts();
         return versions_;
     }
-    // Where a state of memory is there before a point, or else anywhere.
-    std::optional<Point> find_version(Term memory, const Point &point)
+
+    // The rules leave out a store that a later one covers. Then the states between them, without
+    // that store, are parts of the new state although memory has never had them.
+    //
+    // All of memory has the value of a load from a part, too, as soon as the part is there. The
+    // rules come to a part only when all stores after it are at other places. Where that is not
+    // so, nothing depends on the load. The same holds for the part of a choice.
+    void find_parts()
     {
-        const auto found = versions().find(memory);
-        if (found == versions().end())
-            return std::nullopt;
-        for (const Point &each : found->second)
-            if (dominates(each, point))
-                return each;
-        return found->second[0];
+        // The states that others consist of, as long as there are not too many.
+        const auto list_parts = [](std::vector<Term> open)
+        {
+            std::unordered_set<Term> parts;
+            while (!open.empty() && parts.size() < most_parts)
+            {
+                const Term memory = open.back();
+                open.pop_back();
+                if (memory->bits == 0 && parts.insert(memory).second)
+                    open.insert(open.end(), memory->of.begin(), memory->of.end());
+            }
+            return parts;
+        };
+        const auto add =
+            [&](const Point &point, std::vector<Term> open, const std::vector<Term> &before)
+        {
+            std::optional<std::unordered_set<Term>> known;
+            while (!open.empty())
+            {
+                const Term part = open.back();
+                open.pop_back();
+                if (part->bits != 0 ||
+                    std::find(before.begin(), before.end(), part) != before.end())
+                    continue;
+                std::vector<Point> &points = versions_[part];
+                if (find_before(points, point))
+                    continue;
+                // It has its place already when it was a part before. One more does no harm.
+                if (!known)
+                    known = list_parts(before);
+                if (known->count(part) != 0)
+                    continue;
+                points.push_back(point);
+                open.insert(open.end(), part->of.begin(), part->of.end());
+            }
+        };
+        for (uint32_t node : graph_.order())
+        {
+            std::vector<Term> before;
+            for (uint32_t from : graph_.before(node))
+                if (!graph_.goes_back(from, node))
+                    before.push_back(model_.nodes[from].end->memory);
+            const Term start = memory_at(start_of(node));
+            add(start_of(node), start->of, before);
+            // What a loop does not change is still there. When there are several ways into the
+            // loop, no other point has that state.
+            if (graph_.is_head(node) || graph_.is_ambiguous(node))
+            {
+                Term memory = start;
+                while (memory->op == Op::store)
+                    memory = memory->of[0];
+                if (const Change *change = model_.changes.find(memory))
+                    add(start_of(node), {change->before}, before);
+            }
+            for (uint32_t at = 0; at < model_.nodes[node].effects.size(); ++at)
+                add({node, at + 1}, memory_at({node, at + 1})->of, {memory_at({node, at})});
+        }
     }
+
+    std::optional<Point> find_before(const std::vector<Point> &points, const Point &point) const
+    {
+        const auto found = std::find_if(points.begin(), points.end(),
+                                        [&](const Point &each) { return dominates(each, point); });
+        return found == points.end() ? std::nullopt : std::optional(*found);
+    }
+    // Where memory has had the value of a load, on every way to a point.
+    std::optional<Point> find_origin(Term load, const Point &point)
+    {
+        return find_before(origins_of(load), point);
+    }
+    const std::vector<Point> &origins_of(Term load)
+    {
+        const auto found = versions().find(load->of[0]);
+        if (found == versions().end() || found->second.empty())
+            throw std::logic_error("there is no place for a state of memory");
+        return found->second;
+    }
+
+    // A variable with all of memory as it is at a point.
     uint32_t hold_memory(Term memory, const Point &point)
     {
         if (const uint32_t found = find_holder(memory, point); found != none)
@@ -936,7 +1083,7 @@ class Outliner
         ++result_.older_memories;
         Holder holder;
         holder.term = memory;
-        holder.point = find_version(memory, point).value();
+        holder.point = point;
         return add_holder(std::move(holder));
     }
 
@@ -1025,11 +1172,26 @@ class Outliner
                 result = model_.defined_in.count(term) == 0
                              ? Value::yes
                              : value_from({holders_[add_or_find_input(term)].point}, point);
-            else if (term->op == Op::load && has_old && !has(point, term->of[1], term) &&
-                     !has_version(term->of[0], point))
+            else if (term->op == Op::load && has_old)
             {
-                const auto found = versions().find(term->of[0]);
-                result = found == versions().end() ? Value::no : value_from(found->second, point);
+                Value found = Value::no;
+                const bool has_memory =
+                    has(point, term->of[1], term) || can_load_before(term, point);
+                if (has_memory)
+                {
+                    const auto address = known.find({term->of[1], point});
+                    if (address == known.end())
+                    {
+                        open.push_back(term->of[1]);
+                        continue;
+                    }
+                    found = address->second;
+                }
+                if (found != Value::yes && find_meeting(term, point, false) != none)
+                    found = Value::yes;
+                else if (!has_memory)
+                    found = value_from(origins_of(term), point);
+                result = found;
             }
             else if (term->op == Op::load && !has_old &&
                      (!has(point, term->of[1], term) ||
@@ -1281,14 +1443,16 @@ class Outliner
     }
 
     // The ways to a node, with their places in `ModelNode::edges`.
-    std::vector<std::pair<uint32_t, uint32_t>> list_ways_to(uint32_t node) const
+    const std::vector<std::pair<uint32_t, uint32_t>> &list_ways_to(uint32_t node) const
     {
-        std::vector<std::pair<uint32_t, uint32_t>> ways;
-        for (uint32_t from : graph_.before(node))
-            for (uint32_t at = 0; at < model_.nodes[from].edges.size(); ++at)
-                if (model_.nodes[from].edges[at].target == node)
-                    ways.emplace_back(from, at);
-        return ways;
+        return ways_to_[node];
+    }
+    void find_ways()
+    {
+        ways_to_.resize(model_.nodes.size());
+        for (uint32_t node : graph_.order())
+            for (uint32_t at = 0; at < model_.nodes[node].edges.size(); ++at)
+                ways_to_[model_.nodes[node].edges[at].target].emplace_back(node, at);
     }
     // What a variable gets. That stays the same when there are more variables later.
     Term value_on_way(uint32_t number, uint32_t from, uint32_t at)
@@ -1301,9 +1465,14 @@ class Outliner
                      : holder.variable != none
                          ? model_.nodes[from].edges[at].values.at(holder.variable)
                          : value_at_end(from, holder.place, holder.slot, holder.bits);
-        if (holder.kind != Outline::Variable::Kind::rounds)
+        if (holder.kind != Outline::Variable::Kind::rounds && !keeps_value(holder, from))
             value = settle(narrow(value, from, at), from, holder.point.node);
         return values_on_ways_[place] = value;
+    }
+    // Whether a variable that a loop does not change comes to the next round of it.
+    bool keeps_value(const Holder &holder, uint32_t from) const
+    {
+        return holder.is_narrowed && graph_.goes_back(from, holder.point.node);
     }
 
     void need_holder(uint32_t number)
@@ -1321,7 +1490,8 @@ class Outliner
         case Outline::Variable::Kind::rounds:
             for (const auto &[from, at] : list_ways_to(holder.point.node))
             {
-                decide(deciders_.of_way(from, at));
+                if (!keeps_value(holder, from))
+                    decide(deciders_.of_way(from, at));
                 need(value_on_way(number, from, at), end_of(from));
             }
             break;
@@ -1991,7 +2161,8 @@ class Outliner
         for (uint32_t number : found->second)
             if (!is_from_call(holders_[number], point))
                 numbers.push_back(number);
-        std::set<uint32_t> done;
+        const std::unordered_set<uint32_t> here(numbers.begin(), numbers.end());
+        std::unordered_set<uint32_t> done;
         const std::function<void(uint32_t)> define = [&](uint32_t number)
         {
             if (!done.insert(number).second)
@@ -2002,7 +2173,7 @@ class Outliner
             const auto prepare = [&](Term term)
             {
                 for (uint32_t other : list_used(term, point))
-                    if (std::find(numbers.begin(), numbers.end(), other) != numbers.end())
+                    if (here.count(other) != 0)
                         define(other);
             };
             if (holder.kind == Outline::Variable::Kind::result)
@@ -2164,10 +2335,11 @@ class Outliner
     static constexpr size_t most_left = 200;
     static constexpr size_t most_settled = 50000;
     static constexpr size_t most_merged = 20000, most_narrowed = 5000, most_ways = 64,
-                            most_points = 200;
+                            most_points = 200, most_parts = 500;
 
     Model &model_;
     const Signature &signature_;
+    const OutlineOptions options_;
     Terms &t_;
     const Graph graph_;
     const Deciders deciders_;
@@ -2180,6 +2352,8 @@ class Outliner
     std::unordered_map<Term, Holder> merged_;
     // The steps that have loaded a value: nodes, and places in `ModelNode::readings`.
     std::unordered_map<Term, std::vector<std::pair<uint32_t, uint32_t>>> readings_;
+    // For states of memory, what steps have loaded from them.
+    std::unordered_map<Term, std::vector<std::pair<Term, Point>>> loaded_from_;
     // By the value.
     std::unordered_map<Term, std::vector<Source>> sources_;
     static constexpr uint32_t most_nodes_back = 100;
@@ -2206,12 +2380,19 @@ class Outliner
     std::map<std::pair<uint32_t, uint32_t>, std::unordered_map<Term, Term>> settled_;
     // For terms and nodes, what `can_split` has found, when the term can be written or not.
     std::array<std::unordered_map<Use, std::optional<bool>, HashUse>, 2> splits_;
+    // One split can depend on another one before it.
+    uint32_t split_depth_ = 0;
     // Whether a term is not too long for changes.
     std::unordered_map<Term, bool> short_;
+    // By the number of each term, the last count that it was in.
+    std::vector<uint32_t> counted_at_;
+    uint32_t counted_ = 0;
     // For variables, by their place in `holders_`, and ways.
     std::map<std::tuple<uint32_t, uint32_t, uint32_t>, Term> values_on_ways_;
     std::unordered_map<Use, Form, HashUse> forms_;
     std::unordered_map<uint32_t, Form> held_forms_;
+    // For each node, where ways to it begin, with their places in `ModelNode::edges`.
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> ways_to_;
 
     // For registers by their offsets, and what is in them.
     std::map<std::pair<uint32_t, Term>, bool> is_left_;
@@ -2267,8 +2448,8 @@ std::vector<Term> list_terms(const Outline &outline)
     return list_terms(roots);
 }
 
-Outline make_outline(Model &model, const Signature &signature, unsigned patience)
+Outline make_outline(Model &model, const Signature &signature, const OutlineOptions &options)
 {
-    return Outliner(model, signature, patience).run();
+    return Outliner(model, signature, options).run();
 }
 } // namespace chernobog::symbolic

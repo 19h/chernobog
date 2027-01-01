@@ -11,7 +11,7 @@ namespace
 // conditions end before there is a question.
 constexpr size_t most_sums = 200, most_conditions = 2000;
 // A function without hidden sums can have many that look like one, such as those of a hash.
-constexpr size_t most_failures = 8;
+constexpr size_t most_failures = 4;
 // Longer terms have too many parts for one search.
 constexpr size_t most_operations = 100;
 // A condition with fewer operations is a comparison already.
@@ -24,7 +24,8 @@ constexpr size_t most_operands = 8;
 Limits limits_for_guesses(unsigned patience)
 {
     Limits limits;
-    limits.milliseconds = 2000 * patience;
+    // Almost all proofs need fewer. Steps, unlike time, give the same text every time.
+    limits.steps = 400000 * patience;
     return limits;
 }
 

@@ -1911,6 +1911,69 @@
     "tests": ["chernobog_symbolic_expected_tests"]
   },
   {
+    "name": "a load is anything on a way where memory can still get its state",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (term->op == Op::load && !can_get_any(origins_of(term), from, to) &&",
+    "new": "            if (term->op == Op::load &&",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what memory has had on one way is there on every way",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        const auto found = std::find_if(points.begin(), points.end(),\n                                        [&](const Point &each) { return dominates(each, point); });",
+    "new": "        const auto found = points.begin();\n        (void)point;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a copy of memory is made when it is used",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "hold_memory(memory_at(*origin), *origin)",
+    "new": "hold_memory(memory_at(*origin), point)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a part of a loaded value is always its start",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                return t_.keep(Op::extract, load->bits, {whole}, from->value * 8);",
+    "new": "                return t_.keep(Op::extract, load->bits, {whole}, 0);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loaded value ends later than it does",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "from->value <= (whole->bits - load->bits) / 8u)",
+    "new": "from->value * 8 < whole->bits)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "states without a covered store have no place",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                add({node, at + 1}, memory_at({node, at + 1})->of, {memory_at({node, at})});",
+    "new": "                (void)at;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "memory from before a loop with two ways into it has no place",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                    add(start_of(node), {change->before}, before);",
+    "new": "                    (void)change;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a part of memory counts as known",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                if (known->count(part) != 0)",
+    "new": "                if (known->count(part) != 0 || part->op == Op::store)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a load from joined memory comes from the first way",
+    "file": "src/symbolic/memory/rules.cpp",
+    "old": "t.keep(Op::load, yes->bits, {memory, address})",
+    "new": "yes",
+    "tests": ["chernobog_symbolic_term_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
     "name": "a variable with a name takes no number",
     "file": "src/symbolic/print/writer.cpp",
     "old": "        if (const std::string *const found = find_given_name(variable))\n            return make_plain(*found);",

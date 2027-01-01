@@ -157,7 +157,18 @@ bool is_same(const Signature::Parameter &parameter, const Outline::Variable &var
 // All that occur in it, operands first.
 std::vector<Term> list_terms(const Outline &outline);
 
+struct OutlineOptions
+{
+    // How many times as long as usual the search for shorter terms can take.
+    unsigned patience = 1;
+    // A value can need a variable that gets what is left of it on each way to a node. This can
+    // need another one on a way, and so on. Without any, the text has the value as it is, with
+    // memory as it was before, or byte by byte.
+    uint32_t most_splits = 200;
+    // For tests: without it, a value from before a store is always written byte by byte.
+    bool has_older_memory = true;
+};
+
 // Uses the terms of the model and adds to them. It can also add to its assumptions.
-// `patience` tells how many times as long as usual the search for shorter terms can take.
-Outline make_outline(Model &model, const Signature &signature, unsigned patience = 1);
+Outline make_outline(Model &model, const Signature &signature, const OutlineOptions &options = {});
 } // namespace chernobog::symbolic

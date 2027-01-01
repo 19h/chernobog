@@ -494,7 +494,8 @@ Texts::Numbers text_numbers;
 
 // Returns the function without what is impossible.
 Description test_function(const Subject &subject, const std::string &name, uint64_t seed,
-                          size_t runs, size_t most_visits, Numbers &numbers)
+                          size_t runs, size_t most_visits, Numbers &numbers,
+                          const OutlineOptions *wanted = nullptr)
 {
     try
     {
@@ -506,7 +507,7 @@ Description test_function(const Subject &subject, const std::string &name, uint6
                     check(node.is_reached && model.nodes[edge.target].is_reached,
                           title + ": a way to block " + std::to_string(edge.target) +
                               ", which is never reached");
-            Texts texts(tested, model, title, text_numbers);
+            Texts texts(tested, model, title, text_numbers, wanted);
             for (size_t run = 1; run <= runs; ++run)
             {
                 const std::string input = "input " + std::to_string(run);
@@ -587,7 +588,9 @@ class Shapes
                 use_on_one_way(),
                 replace_later(),
                 give_in_another_register(),
-                compare_a_choice()};
+                compare_a_choice(),
+                use_a_part_from_before(),
+                load_on_one_way()};
     }
     // All of what some functions do, when the result is in the first register.
     static std::map<std::string, std::string> list_texts()
@@ -985,6 +988,49 @@ class Shapes
             b.store(b.read({8, 8}), b.number(64, block));
             leave(code, block);
         }
+        return code;
+    }
+    // Two values that overlap are loaded before the store, and the result has only the start of
+    // the second one. The end of it is not in the first one.
+    static Code use_a_part_from_before()
+    {
+        Code code = make_code("part from before", 1);
+        Builder b(code, code.blocks[0]);
+        const uint32_t place = b.read({0, 8});
+        const uint32_t first = b.load(place, 64), second = b.load(b.move(place, 6), 64);
+        b.store(b.read({8, 8}), b.number(64, 9));
+        b.write(0, b.calculate(Op::bit_xor, first, b.resize(b.extract(second, 0, 32), 64)));
+        leave(code, 0);
+        return code;
+    }
+
+    // Only one way loads the value. Memory has changed when the ways meet again, and there,
+    // nothing tells which one it was. The first store can have a part of the value.
+    static Code load_on_one_way()
+    {
+        Code code = make_code("load on one way", 5);
+        {
+            Builder b(code, code.blocks[0]);
+            b.store(b.read({0, 8}), b.extract(b.read({2 * 8, 8}), 0, 32));
+            b.write(4 * 8, b.read({8, 8}));
+            branch(code, 0, is_clear(b, b.read({3 * 8, 8}), 2), 1, 3);
+        }
+        {
+            Builder b(code, code.blocks[1]);
+            b.write(4 * 8, b.load(b.read({8, 8}), 64));
+            branch(code, 1, is_clear(b, b.read({3 * 8, 8}), 1), 2, 3);
+        }
+        for (uint32_t block : {2u, 3u})
+        {
+            Builder b(code, code.blocks[block]);
+            b.store(b.read({5 * 8, 8}), block == 2 ? b.number(64, 1) : b.read({4 * 8, 8}));
+            go(code, block, 4);
+        }
+        {
+            Builder b(code, code.blocks[4]);
+            b.write(0, b.read({4 * 8, 8}));
+        }
+        leave(code, 4);
         return code;
     }
 
@@ -1673,6 +1719,11 @@ void test_shapes()
         const Description description = test_function(subject, name, 1, 200, 80, numbers);
         check((numbers.open != open) == (name == "one of four"),
               name + ": whether a jump can go elsewhere");
+        OutlineOptions usual, last_resort;
+        last_resort.most_splits = 0;
+        last_resort.has_older_memory = false;
+        test_function(subject, name + ", usual", 2, 100, 80, numbers, &usual);
+        test_function(subject, name + ", last resort", 2, 100, 80, numbers, &last_resort);
         if (const auto text = texts.find(name); text != texts.end())
         {
             const std::unique_ptr<Model> model = explore(subject.code);
@@ -1708,8 +1759,9 @@ void test_random(size_t count)
     // In the first one, a loop with several entries is reached only in some passes. In the next
     // one, all facts of a block together cannot hold. In the others, the text used a value
     // before it was there, or a variable that nothing had set, or would do so when a variable
-    // replaced a value everywhere behind it.
-    const std::vector<uint64_t> first{46595, 29140, 16299, 24762, 68480, 6043};
+    // replaced a value everywhere behind it. The last two need a copy of memory as it was, and
+    // where it was there on only one of the ways, no copy helps.
+    const std::vector<uint64_t> first{46595, 29140, 16299, 24762, 68480, 6043, 8919, 8595};
     for_each(count,
              [&](size_t at)
              {
