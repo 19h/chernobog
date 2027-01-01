@@ -630,10 +630,10 @@
     "tests": ["chernobog_symbolic_term_tests"]
   },
   {
-    "name": "memory with a store that becomes known stays unknown",
+    "name": "an input that becomes known stays unknown",
     "file": "src/symbolic/terms/evaluate.cpp",
-    "old": "user.term->bits == 0)",
-    "new": "false)",
+    "old": "                : calculate(entry.term).has_value())",
+    "new": "                : false)",
     "tests": ["chernobog_symbolic_term_tests"]
   },
   {
@@ -660,7 +660,7 @@
   {
     "name": "nobody tells that a value has become known",
     "file": "src/symbolic/terms/evaluate.cpp",
-    "old": "        if (entry->is_watched)",
+    "old": "        if (each.is_watched)",
     "new": "        if (false)",
     "tests": ["chernobog_symbolic_term_tests"]
   },
@@ -950,5 +950,26 @@
     "old": "        parts[0] = parts[0]->of[0];\n        return t.resize(t.make(Op::join, n->bits - zeros, parts), n->bits);",
     "new": "        parts[0] = parts[0]->of[0];\n        return t.resize_signed(t.make(Op::join, n->bits - zeros, parts), n->bits);",
     "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "nobody notices that a byte in memory is known now",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "            forget(entry);\n            continue;",
+    "new": "            continue;",
+    "tests": ["chernobog_symbolic_term_tests", "chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a load asks again for the byte before",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "                refused_ = Missing{nullptr, byte.memory, place};",
+    "new": "                refused_ = Missing{nullptr, byte.memory, place - 1};",
+    "tests": ["chernobog_symbolic_term_tests", "chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a way leads to a node whose facts cannot hold",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                                           { return !model_->nodes[edge.target].is_reached; }),",
+    "new": "                                           { return edge.target == ~uint32_t(0); }),",
+    "tests": ["chernobog_symbolic_explore_tests"]
   }
 ]
