@@ -209,8 +209,15 @@ class Pass : public Effects
                 compare_limit(node);
         for (uint32_t node : graph_.order())
             if (model_->nodes[node].is_reached)
-                for (ModelEdge &edge : model_->nodes[node].edges)
+            {
+                // A node that was not reached has facts that cannot hold together.
+                std::vector<ModelEdge> &edges = model_->nodes[node].edges;
+                edges.erase(std::remove_if(edges.begin(), edges.end(), [&](const ModelEdge &edge)
+                                           { return !model_->nodes[edge.target].is_reached; }),
+                            edges.end());
+                for (ModelEdge &edge : edges)
                     finish(node, edge);
+            }
         return std::move(model_);
     }
 
