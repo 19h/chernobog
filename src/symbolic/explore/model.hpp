@@ -53,6 +53,19 @@ struct Effect
     Term before = nullptr, after = nullptr;
 };
 
+// A step that loads from memory, or whose result comes from elsewhere.
+struct Reading
+{
+    // In the block, and how many effects come before it.
+    uint32_t step = 0, effects = 0;
+    Term value = nullptr;
+    // Nothing for what comes from elsewhere. That has operands.
+    Term address = nullptr;
+    std::vector<Term> of;
+    // Whether no store and no call changes the place in memory.
+    bool is_constant = false;
+};
+
 struct ModelEdge
 {
     uint32_t target = 0;
@@ -87,8 +100,10 @@ struct ModelNode
     // The code says that execution never goes there. The model is right when none of these
     // conditions can hold.
     std::vector<ModelEdge> impossible;
-    // Registers and memory at the end.
-    std::optional<State> end;
+    // Registers and memory at the start and at the end.
+    std::optional<State> start, end;
+    // In the order of their steps.
+    std::vector<Reading> readings;
 
     enum class Leave : uint8_t
     {

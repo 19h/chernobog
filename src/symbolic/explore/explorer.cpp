@@ -173,10 +173,16 @@ class Pass : public Effects
             if (enter(node))
             {
                 const Block &block = code_.blocks[node];
-                State state = *model_->nodes[node].end;
+                ModelNode &entry = model_->nodes[node];
+                entry.start = entry.end;
+                State state = *entry.end;
                 StepTerms steps(code_, block, state, *this);
                 steps.run();
-                model_->nodes[node].end = state;
+                entry.end = state;
+                for (Reading &each : entry.readings)
+                    if (const Step &step = block.steps[each.step]; step.op == Op::outside)
+                        for (uint32_t operand : code_.names[size_t(step.value)].of)
+                            each.of.push_back(steps.value_of(operand));
                 leave(block, steps);
                 if (work_[node].ranges)
                     work_[node].ranges->forget();
@@ -221,12 +227,17 @@ class Pass : public Effects
         return std::move(model_);
     }
 
-    Term load(uint32_t, State &state, Term address, uint32_t bits) override
+    Term load(uint32_t step, State &state, Term address, uint32_t bits) override
     {
         // No store and no call changes a constant place.
-        if (is_constant_place(address, bits / 8))
-            return t_.load(model_->start.memory, address, bits);
-        return model_->changes.load(state.memory, address, bits, ranges());
+        const bool is_constant = is_constant_place(address, bits / 8);
+        const Term value = is_constant
+                               ? t_.load(model_->start.memory, address, bits)
+                               : model_->changes.load(state.memory, address, bits, ranges());
+        ModelNode &entry = model_->nodes[node_];
+        entry.readings.push_back(
+            {step, uint32_t(entry.effects.size()), value, address, {}, is_constant});
+        return value;
     }
 
     void store(uint32_t step, State &state, Term address, Term value) override
@@ -312,7 +323,10 @@ class Pass : public Effects
 
     Term invent(uint32_t step, State &, const std::string &name, uint32_t bits) override
     {
-        return define(name + at_step(step), bits);
+        const Term value = define(name + at_step(step), bits);
+        ModelNode &entry = model_->nodes[node_];
+        entry.readings.push_back({step, uint32_t(entry.effects.size()), value, nullptr, {}, false});
+        return value;
     }
 
   private:

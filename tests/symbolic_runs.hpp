@@ -188,6 +188,10 @@ struct Trace
     // How many of them are blocks of the function.
     size_t real_visits = 0;
     std::vector<Called> calls;
+    // For each step of a block that got something from outside, all of it.
+    std::map<std::pair<uint32_t, uint32_t>, std::vector<Number>> outside;
+    // The block that is executed now.
+    uint32_t block = 0;
     // The address to which the function returns or jumps in the end.
     std::optional<uint64_t> next;
     // It ends in the last visit, or a number was not known there.
@@ -306,7 +310,12 @@ class Direct : public World
                      const std::vector<MaybeNumber> &operands) override
     {
         if (step.op == Op::outside)
-            return inputs_.invent(named.name + "@", trace_.real_visits, step.bits);
+        {
+            const Number value = inputs_.invent(named.name + "@", trace_.real_visits, step.bits);
+            const std::vector<Step> &steps = subject_.single.blocks[trace_.block].steps;
+            trace_.outside[{trace_.block, uint32_t(&step - steps.data())}].push_back(value);
+            return value;
+        }
         std::vector<Number> of;
         for (const MaybeNumber &operand : operands)
         {
@@ -354,6 +363,7 @@ inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size
         registers.write(subject.registers[at]->place.offset, inputs.registers[at]);
     for (uint32_t block = 0; trace.visits.size() < most_visits;)
     {
+        trace.block = block;
         const Outcome outcome = Machine(subject.single, world, registers).execute({block, 1});
         if (trace.is_unknown)
             break;
@@ -647,8 +657,10 @@ inline void count_answers(const Description &description, Numbers &numbers)
                                           : numbers.unknown);
 }
 
+// `compare` gets each run in which everything was right.
 inline void check_run(const Subject &subject, Model &model, const std::string &name, uint64_t seed,
-                      size_t most_visits, Numbers &numbers)
+                      size_t most_visits, Numbers &numbers,
+                      const std::function<void(const Trace &, Inputs &)> &compare = {})
 {
     using Kind = ModelMachine::Outcome::Kind;
     Inputs inputs(subject, seed);
@@ -671,10 +683,12 @@ inline void check_run(const Subject &subject, Model &model, const std::string &n
     const bool is_end = trace.next || trace.has_stopped;
     numbers.ends += is_end;
     const bool leaves = outcome.kind == Kind::returns || outcome.kind == Kind::jumps;
-    check(trace.next          ? leaves && outcome.target.value().low() == *trace.next
-          : trace.has_stopped ? outcome.kind == Kind::stops
-                              : outcome.kind == Kind::goes_on,
-          name + ": another end, " + std::to_string(int(outcome.kind)));
+    if (check(trace.next          ? leaves && outcome.target.value().low() == *trace.next
+              : trace.has_stopped ? outcome.kind == Kind::stops
+                                  : outcome.kind == Kind::goes_on,
+              name + ": another end, " + std::to_string(int(outcome.kind))) &&
+        compare)
+        compare(trace, inputs);
 }
 
 inline void print(const Numbers &numbers)
