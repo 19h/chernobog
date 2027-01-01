@@ -150,6 +150,13 @@ uint32_t Translator::outside(uint32_t bits, const std::string &name, std::vector
     return builder_->outside(bits, name, std::move(of));
 }
 
+std::string Translator::find_name() const
+{
+    const std::string name =
+        instruction_.find_name ? instruction_.find_name(instruction_.address) : std::string();
+    return name.empty() ? "instruction" : name;
+}
+
 void Translator::begin_instruction(Instruction instruction)
 {
     instruction_ = std::move(instruction);
@@ -607,7 +614,7 @@ uint32_t Translator::evaluate(const minsn_t &instruction, uint32_t bits, uint32_
         for (const mop_t *operand : {&instruction.l, &instruction.r})
             if (operand->t != mop_z)
                 of.push_back(read(*operand, depth));
-        std::string name = instruction_.name.empty() ? "instruction" : instruction_.name;
+        std::string name = find_name();
         if (instruction.d.t == mop_r)
         {
             qstring part;
@@ -701,7 +708,7 @@ void Translator::execute(const minsn_t &instruction, const CallFacts *facts)
         {
             Call call;
             call.kind = Call::Kind::instruction;
-            call.name = instruction_.name.empty() ? "instruction" : instruction_.name;
+            call.name = find_name();
             for (const mop_t *operand : {&instruction.l, &instruction.r})
                 if (operand->t != mop_z)
                     call.arguments.push_back({read(*operand), ""});

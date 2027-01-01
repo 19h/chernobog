@@ -3,6 +3,7 @@
 #include "common/warn_off.h"
 #include <pro.h>
 #include "common/warn_on.h"
+#include <chrono>
 #include <optional>
 
 namespace chernobog::symbolic
@@ -30,6 +31,8 @@ struct ReadNotes
     // The offset that the database has for what is at offset 0 of the frame in Hex-Rays. Nothing
     // for a function that was not read as a whole.
     std::optional<int64_t> frame_start;
+    // How long Hex-Rays needed for its microcode, as a part of the time for everything.
+    std::chrono::microseconds generating{0};
 };
 
 // For tests. They make the reader do what it otherwise does only when it has to.

@@ -925,7 +925,7 @@ void test_others()
         check(!run.get(rax, 4) && run.get(rbx, 8), "und");
     }
     Translator::Instruction cpuid;
-    cpuid.name = "cpuid";
+    cpuid.find_name = [](uint64_t) { return std::string("cpuid"); };
     {
         Run run;
         run.set(rbx, 3, 4);

@@ -20,6 +20,7 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <unordered_set>
 
 namespace chernobog::symbolic
 {
@@ -57,6 +58,13 @@ Microcode generate(const decomp_ranges_t &ranges, std::string &problem)
     default:
         return nullptr;
     }
+}
+
+std::string find_name(uint64_t address)
+{
+    qstring name;
+    print_insn_mnem(&name, ea_t(address));
+    return name.c_str();
 }
 
 bool is_call(mcode_t operation) { return operation == m_call || operation == m_icall; }
@@ -187,6 +195,15 @@ class Reader
     }
 
   private:
+    Microcode generate_for(const decomp_ranges_t &ranges)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        Microcode microcode = generate(ranges, notes_.reason);
+        notes_.generating += std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start);
+        return microcode;
+    }
+
     // Whether the block begins with the rest of an instruction of the block before it.
     bool is_rest(size_t number) const
     {
@@ -223,7 +240,7 @@ class Reader
     void find_sources()
     {
         if (options_.part_size == 0 && !options_.without_microcode)
-            if (Microcode whole = generate(decomp_ranges_t(start_), notes_.reason))
+            if (Microcode whole = generate_for(decomp_ranges_t(start_)))
             {
                 notes_.reason.clear();
                 notes_.frame_start = whole->stkoff_vd2ida(0);
@@ -271,7 +288,7 @@ class Reader
         {
             rangevec_t ranges;
             ranges.push_back(whole);
-            microcode = generate(decomp_ranges_t(ranges), notes_.reason);
+            microcode = generate_for(decomp_ranges_t(ranges));
             if (!microcode && count > 1)
             {
                 read_part(pieces, count / 2);
@@ -676,13 +693,13 @@ class Reader
     std::vector<uint32_t> find_known_targets(ea_t jump) const
     {
         std::vector<uint32_t> targets;
+        std::unordered_set<uint32_t> known;
         xrefblk_t reference;
         for (bool found = reference.first_from(jump, XREF_NOFLOW | XREF_CODE); found;
              found = reference.next_from())
         {
             const auto block = first_blocks_.find(reference.to);
-            if (block != first_blocks_.end() &&
-                std::count(targets.begin(), targets.end(), block->second) == 0)
+            if (block != first_blocks_.end() && known.insert(block->second).second)
                 targets.push_back(block->second);
         }
         return targets;
@@ -772,9 +789,7 @@ class Reader
         if (!group.is_decoded)
             return result;
         const insn_t &instruction = group.instruction;
-        qstring name;
-        if (print_insn_mnem(&name, group.address))
-            result.name = name.c_str();
+        result.find_name = find_name;
         result.addresses = find_addresses(group, &result.has_other_number);
         if (PH.id != PLFM_386)
             return result;
@@ -832,6 +847,9 @@ class Reader
         std::vector<Group> groups;
         const auto add = [&](ea_t address) { groups.push_back(decode(address)); };
         const bool is_fake = (source.flags & MBL_FAKE) != 0;
+        // They are large. Few instructions are shorter than this on average.
+        if (!is_fake && source.start < source.end)
+            groups.reserve(size_t(source.end - source.start) / 4 + 1);
         if (!is_fake)
             for (ea_t address = source.start; address < source.end; address += groups.back().size)
                 add(address);
@@ -1019,9 +1037,8 @@ class Reader
     // Only the changed registers of the instruction are known.
     void forget(const Group &group)
     {
-        qstring name;
-        print_insn_mnem(&name, group.address);
-        notes_.unknown.emplace_back(group.address, name.c_str());
+        const std::string name = find_name(group.address);
+        notes_.unknown.emplace_back(group.address, name);
         Translator::Effects effects;
         const uint32_t feature = group.instruction.get_canon_feature(PH);
         // Instructions without operands can use memory, too.
@@ -1040,7 +1057,7 @@ class Reader
                 effects.writes_memory |=
                     is_changed &&
                     !(PH.id == PLFM_386 &&
-                      forget_x86_memory(translator_, group.instruction, operand, name.c_str()));
+                      forget_x86_memory(translator_, group.instruction, operand, name));
             }
             if (operand.type != o_reg || !is_changed)
                 continue;
@@ -1057,7 +1074,7 @@ class Reader
                     effects.registers.emplace_back(micro, 1);
         for (const mreg_t flag : {mr_cf, mr_zf, mr_sf, mr_of, mr_pf})
             effects.registers.emplace_back(flag, 1);
-        translator_.forget(name.c_str(), effects);
+        translator_.forget(name, effects);
     }
 
     ReadNotes &notes_;

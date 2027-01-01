@@ -79,7 +79,8 @@ class Checker
     }
 
   private:
-    void need(bool condition, const std::string &what) const
+    // No std::string, because nearly all of these texts are never used.
+    void need(bool condition, const char *what) const
     {
         if (!condition)
             refuse("block " + std::to_string(block_) + ", step " + std::to_string(at_) + ": " +

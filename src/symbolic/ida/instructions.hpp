@@ -46,8 +46,9 @@ class Translator
     {
         uint64_t address = 0;
         uint32_t size = 0;
-        // Of the assembler language.
-        std::string name;
+        // What the assembler language calls the instruction at an address. It is asked only for
+        // instructions without a model, because IDA needs long for it.
+        std::string (*find_name)(uint64_t address) = nullptr;
         // The register with the distance of a shift, and the bits of it that the processor uses.
         // Flags do not change when they are zero.
         mreg_t shift_register = mr_none;
@@ -110,6 +111,7 @@ class Translator
     // The number of bits of an operand. It is never zero.
     static uint32_t bits_of(const mop_t &operand);
     uint32_t outside(uint32_t bits, const std::string &name, std::vector<uint32_t> of = {});
+    std::string find_name() const;
     uint32_t read_address_of(const mop_t &operand);
     uint32_t read_place(Place place);
     void write_place(uint32_t offset, uint32_t step);
