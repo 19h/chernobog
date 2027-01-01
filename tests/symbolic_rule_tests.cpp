@@ -977,6 +977,42 @@ void test_others()
         check(!run.get(rax, 4) && !run.get(rdx, 8) && run.is(rbx, 8, 0xfedcba9876543210),
               "a call changes only free registers");
     }
+    for (const bool has_known : {false, true})
+    {
+        // A function without a type, and one with any number of arguments. Registers with the
+        // same value are still different arguments.
+        CallFacts open;
+        open.has_more_arguments = open.has_unknown_result = true;
+        const mreg_t first = reg2mreg(R_di), second = reg2mreg(R_si), third = reg2mreg(R_dx);
+        if (has_known)
+        {
+            open.arguments.resize(1);
+            open.arguments[0].location.set_reg1(R_di);
+            open.arguments[0].size = 4;
+        }
+        Run run;
+        run.set(first, 7, 8);
+        run.execute(make(m_mov, reg(first, 8), mop_t(), reg(second, 8)));
+        run.execute(make(m_call, global(0x5000, NOSIZE), mop_t(), mop_t()), &open);
+        const Call &call = run.outside.calls.at(0);
+        check(call.more.size() == (has_known ? 5 : 6) && call.arguments.size() == has_known &&
+                  call.more[has_known ? 0 : 1] == Place{uint32_t(second), 8} &&
+                  call.more[has_known ? 1 : 2] == Place{uint32_t(third), 8},
+              "the registers for more arguments");
+    }
+    {
+        // An argument with 16 bytes is in two of them.
+        CallFacts open;
+        open.has_more_arguments = true;
+        open.arguments.resize(1);
+        open.arguments[0].location.set_reg2(R_di, R_si);
+        open.arguments[0].size = 16;
+        Run run;
+        run.execute(make(m_call, global(0x5000, NOSIZE), mop_t(), mop_t()), &open);
+        const Call &call = run.outside.calls.at(0);
+        check(call.more.size() == 4 && call.more[0] == Place{uint32_t(reg2mreg(R_dx)), 8},
+              "the registers behind an argument in two of them");
+    }
     {
         // Without facts, a call can do everything except choose what the code reads.
         Run run;

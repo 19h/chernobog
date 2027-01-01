@@ -1,6 +1,7 @@
 chernobog code 1
 name next_factorial
 architecture x86-64 64
+fixed
 start 201530
 stack 40
 registers 4112
@@ -148,13 +149,7 @@ at 201544 5
 %84 address 64 2014e0
 %85 write %84 208
 %86 address 64 2014e0
-%87 read 64 56
-%88 read 64 64
-%89 read 64 16
-%90 read 64 24
-%91 read 64 72
-%92 read 64 80
-%93 call function factorial %86 argument %87 % argument %88 % argument %89 % argument %90 % argument %91 % argument %92 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%87 call function factorial %86 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 2
 block 2

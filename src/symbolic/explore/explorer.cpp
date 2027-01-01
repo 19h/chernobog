@@ -286,9 +286,19 @@ class Pass : public Effects
         effect.before = state.memory;
         for (Term argument : arguments)
             escape(argument);
+        for (const Place &place : called.more)
+        {
+            effect.more.emplace_back(place, state.read(place));
+            escape(effect.more.back().second);
+        }
+        const auto is_known = [&](const Place &place)
+        {
+            return std::any_of(called.more.begin(), called.more.end(),
+                               [&](const Place &other) { return other.contains(place); });
+        };
         for (const Place &place : list_argument_registers(code_, called))
             if (const Term value = state.read(place);
-                model_->regions.find_origins(value).count(model_->stack) != 0 &&
+                !is_known(place) && model_->regions.find_origins(value).count(model_->stack) != 0 &&
                 std::find(arguments.begin(), arguments.end(), value) == arguments.end())
             {
                 escape(value);

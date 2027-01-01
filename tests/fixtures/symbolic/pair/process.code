@@ -1,6 +1,7 @@
 chernobog code 1
 name process
 architecture x86-64 64
+fixed
 start 201200
 stack 40
 registers 4112
@@ -304,12 +305,7 @@ at 20124c 2
 %25 write %24 192
 %26 read 64 24
 %27 read 16 240
-%28 read 64 56
-%29 read 64 64
-%30 read 64 16
-%31 read 64 72
-%32 read 64 80
-%33 call function % %26 argument %28 % argument %29 % argument %30 % argument %26 % argument %31 % argument %32 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%28 call function % %26 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 6
 block 6

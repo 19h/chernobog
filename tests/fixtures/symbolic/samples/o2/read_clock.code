@@ -1,6 +1,7 @@
 chernobog code 1
 name read_clock
 architecture x86-64 64
+fixed
 start 2016d0
 stack 40
 registers 4112

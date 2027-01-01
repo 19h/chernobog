@@ -1,6 +1,7 @@
 chernobog code 1
 name inspect
 architecture x86-64 64
+fixed
 start 201270
 stack 40
 registers 4112
@@ -72,13 +73,7 @@ at 201274 5
 %12 address 64 2011e0
 %13 write %12 208
 %14 address 64 2011e0
-%15 read 64 56
-%16 read 64 64
-%17 read 64 16
-%18 read 64 24
-%19 read 64 72
-%20 read 64 80
-%21 call function measure %14 argument %15 % argument %16 % argument %17 % argument %18 % argument %19 % argument %20 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%15 call function measure %14 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 2
 block 2
@@ -195,13 +190,7 @@ at 20128c 5
 %6 address 64 201200
 %7 write %6 208
 %8 address 64 201200
-%9 read 64 56
-%10 read 64 64
-%11 read 64 16
-%12 read 64 24
-%13 read 64 72
-%14 read 64 80
-%15 call function process %8 argument %9 % argument %10 % argument %11 % argument %12 % argument %13 % argument %14 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%9 call function process %8 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 5
 block 5

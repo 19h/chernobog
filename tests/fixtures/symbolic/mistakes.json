@@ -1468,5 +1468,47 @@
     "old": "            if (low > most_joined)",
     "new": "            if (low > 0)",
     "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "nobody checks where more arguments are",
+    "file": "src/symbolic/code/code.cpp",
+    "old": "{&call.more, &call.results, &call.spoiled})",
+    "new": "{&call.results, &call.spoiled})",
+    "tests": ["chernobog_symbolic_code_tests"]
+  },
+  {
+    "name": "a register that a call preserves has no argument",
+    "file": "src/symbolic/code/code.cpp",
+    "old": "    for (const Place &place : call.more)\n        if (std::find(",
+    "new": "    for (const Place &place : std::vector<Place>())\n        if (std::find(",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the code has no more arguments as text",
+    "file": "src/symbolic/code/text.cpp",
+    "old": "            text_ << \" more \" << place.offset << ' ' << place.size;",
+    "new": "            (void)place;",
+    "tests": ["chernobog_symbolic_code_tests"]
+  },
+  {
+    "name": "a known argument can be another one, too",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "                                 [&](const Place &other) { return other.overlaps(place); }))",
+    "new": "                                 [&](const Place &other) { return other == place; }))",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "the second register of an argument is free for another one",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "        add(location.reg2(), 0, argument.size - std::min(argument.size, word));",
+    "new": "",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "nobody compares registers for more arguments",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "        for (const auto *values : {&effect.more, &effect.others})",
+    "new": "        for (const auto *values : {&effect.others})",
+    "tests": ["chernobog_symbolic_function_tests"]
   }
 ]

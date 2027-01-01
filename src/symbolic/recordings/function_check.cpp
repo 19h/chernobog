@@ -530,10 +530,11 @@ class RunFollower : public Outside
                 compare("argument " + std::to_string(at + 1), *recorded, evaluation,
                         effect.arguments[at]);
         }
-        for (const auto &[place, value] : effect.others)
-            if (const MaybeNumber recorded = found.read(place);
-                recorded && !is_changed(block, effect, place))
-                compare("argument in " + code_.name_of(place), *recorded, evaluation, value);
+        for (const auto *values : {&effect.more, &effect.others})
+            for (const auto &[place, value] : *values)
+                if (const MaybeNumber recorded = found.read(place);
+                    recorded && !is_changed(block, effect, place))
+                    compare("argument in " + code_.name_of(place), *recorded, evaluation, value);
     }
     // Whether the instruction changes the place before the call.
     bool is_changed(uint32_t block, const Effect &effect, Place place) const

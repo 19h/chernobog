@@ -46,6 +46,8 @@ struct Effect
     const Call *call = nullptr;
     Term target = nullptr;
     std::vector<Term> arguments;
+    // What is in the registers of `Call::more`.
+    std::vector<std::pair<Place, Term>> more;
     // Addresses in the frame that are in other registers for arguments.
     std::vector<std::pair<Place, Term>> others;
     std::vector<std::pair<Place, Term>> results;

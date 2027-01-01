@@ -33,6 +33,27 @@ std::vector<Place> remove_places(std::vector<Place> places, const std::vector<Pl
     return rest;
 }
 
+// The micro registers that have an argument, or a part of it.
+std::vector<std::pair<mreg_t, uint32_t>> list_registers(const CallFacts::Argument &argument,
+                                                        uint32_t word)
+{
+    std::vector<std::pair<mreg_t, uint32_t>> registers;
+    const auto add = [&](int number, uint32_t offset, uint32_t size)
+    {
+        if (const mreg_t micro = reg2mreg(number); micro != mr_none && size != 0)
+            registers.emplace_back(micro + mreg_t(offset), size);
+    };
+    const argloc_t &location = argument.location;
+    if (location.atype() == ALOC_REG1)
+        add(location.reg1(), uint32_t(location.regoff()), argument.size);
+    else if (location.atype() == ALOC_REG2)
+    {
+        add(location.reg1(), 0, std::min(argument.size, word));
+        add(location.reg2(), 0, argument.size - std::min(argument.size, word));
+    }
+    return registers;
+}
+
 const char *name_of_operation(mcode_t code)
 {
     switch (code)
@@ -956,13 +977,17 @@ void Translator::add_call(Call call, const CallFacts *facts)
             call.arguments.push_back(
                 {read_location(argument.location, argument.size), argument.name});
         if (facts->has_more_arguments)
+        {
+            std::vector<Place> used;
+            for (const CallFacts::Argument &argument : facts->arguments)
+                for (const Place &place :
+                     find_places(list_registers(argument, code_.address_bits / 8)))
+                    used.push_back(place);
             for (const Place &place : registers_.list_arguments())
-            {
-                const uint32_t value = read_place(place);
-                if (std::none_of(call.arguments.begin(), call.arguments.end(),
-                                 [&](const Call::Argument &other) { return other.value == value; }))
-                    call.arguments.push_back({value, ""});
-            }
+                if (std::none_of(used.begin(), used.end(),
+                                 [&](const Place &other) { return other.overlaps(place); }))
+                    call.more.push_back(place);
+        }
         call.results = facts->has_unknown_result ? std::vector<Place>{registers_.result()}
                                                  : find_places(facts->results);
         call.spoiled = remove_places(facts->free, call.results);

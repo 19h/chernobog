@@ -1,6 +1,7 @@
 chernobog code 1
 name add_squares
 architecture x86-64 64
+fixed
 start 2017b0
 stack 40
 registers 4112
@@ -87,13 +88,7 @@ at 2017b5 5
 %26 address 64 2017a0
 %27 write %26 208
 %28 address 64 2017a0
-%29 read 64 56
-%30 read 64 64
-%31 read 64 16
-%32 read 64 24
-%33 read 64 72
-%34 read 64 80
-%35 call function square %28 argument %29 % argument %30 % argument %31 % argument %32 % argument %33 % argument %34 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%29 call function square %28 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 2
 block 2
@@ -117,13 +112,7 @@ at 2017c1 5
 %14 address 64 2017a8
 %15 write %14 208
 %16 address 64 2017a8
-%17 read 64 56
-%18 read 64 64
-%19 read 64 16
-%20 read 64 24
-%21 read 64 72
-%22 read 64 80
-%23 call function store %16 argument %17 % argument %18 % argument %19 % argument %20 % argument %21 % argument %22 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%17 call function store %16 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 3
 block 3
@@ -153,13 +142,7 @@ at 2017cc 5
 %20 address 64 2017a0
 %21 write %20 208
 %22 address 64 2017a0
-%23 read 64 56
-%24 read 64 64
-%25 read 64 16
-%26 read 64 24
-%27 read 64 72
-%28 read 64 80
-%29 call function square %22 argument %23 % argument %24 % argument %25 % argument %26 % argument %27 % argument %28 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%23 call function square %22 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 4
 block 4

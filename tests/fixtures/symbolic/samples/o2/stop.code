@@ -1,6 +1,7 @@
 chernobog code 1
 name stop
 architecture x86-64 64
+fixed
 start 201b0e
 stack 40
 registers 4112

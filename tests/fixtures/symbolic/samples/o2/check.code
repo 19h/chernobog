@@ -1,6 +1,7 @@
 chernobog code 1
 name check
 architecture x86-64 64
+fixed
 start 201690
 stack 40
 registers 4112
@@ -155,13 +156,7 @@ at 20169f 5
 %15 address 64 201670
 %16 write %15 208
 %17 address 64 201670
-%18 read 64 56
-%19 read 64 64
-%20 read 64 16
-%21 read 64 24
-%22 read 64 72
-%23 read 64 80
-%24 call function leave %17 argument %18 % argument %19 % argument %20 % argument %21 % argument %22 % argument %23 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32 no-return
+%18 call function leave %17 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32 no-return
 stop
 block 4
 stop

@@ -1,6 +1,7 @@
 chernobog code 1
 name sum_matrix
 architecture x86-64 64
+fixed
 start 2012c0
 stack 40
 registers 4112

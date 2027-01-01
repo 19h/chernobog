@@ -1,6 +1,7 @@
 chernobog code 1
 name find_process
 architecture x86-64 64
+fixed
 start 201650
 stack 40
 registers 4112
@@ -108,13 +109,7 @@ at 201663 5
 %45 address 64 201580
 %46 write %45 208
 %47 address 64 201580
-%48 read 64 56
-%49 read 64 64
-%50 read 64 16
-%51 read 64 24
-%52 read 64 72
-%53 read 64 80
-%54 call function call_system %47 argument %48 % argument %49 % argument %50 % argument %51 % argument %52 % argument %53 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+%48 call function call_system %47 more 56 8 more 64 8 more 16 8 more 24 8 more 72 8 more 80 8 result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
 go
 to 2
 block 2

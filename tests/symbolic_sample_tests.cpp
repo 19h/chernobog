@@ -286,7 +286,7 @@ void test_results(const Build &build)
         if (check(calls.size() == 1, s.name + " has one call"))
         {
             check(calls[0].second->target == s.t.address(64, build.functions.at("leave").start) &&
-                      s.is_proved(s.t.equal(s.t.resize(calls[0].second->arguments.at(0), 32),
+                      s.is_proved(s.t.equal(s.t.resize(calls[0].second->more.at(0).second, 32),
                                             s.t.number(32, 3))),
                   s.name + " calls leave(3)");
             check(s.model.nodes[calls[0].first].edges.empty(), s.name + ": it does not come back");
@@ -314,7 +314,7 @@ void test_results(const Build &build)
             check(build.is_optimized()
                       ? call.call->kind == Call::Kind::system && call.call->name == "sys_getpid"
                       : call.target == s.t.address(64, build.functions.at("call_system").start) &&
-                            s.is_proved(s.t.equal(call.arguments.at(0), s.t.number(64, 39))),
+                            s.is_proved(s.t.equal(call.more.at(0).second, s.t.number(64, 39))),
                   s.name + " asks the kernel");
             for (const auto &[place, term] : call.results)
                 if (place == s.place_of("rax"))
@@ -367,7 +367,7 @@ void test_ends(const Build &build)
     {
         const auto calls = next.list_calls();
         check(calls.size() == 1 && calls[0].second->target == factorial &&
-                  calls[0].second->arguments.at(0) == n,
+                  calls[0].second->more.at(0).second == n,
               next.name + " calls the other function");
         next.check_result(calls.at(0).second->results.at(0).second);
     }
@@ -385,7 +385,7 @@ void test_calls(const Build &build)
         if (check(calls.size() == 1 && calls[0].second->target == s.t.address(64, code.start) &&
                       s.is_proved(s.t.equal(s.reach(calls[0].first),
                                             s.t.bit_not(s.t.below(n, s.t.number(64, 2))))) &&
-                      calls[0].second->arguments.at(0) == s.t.subtract(n, one),
+                      calls[0].second->more.at(0).second == s.t.subtract(n, one),
                   s.name + " calls itself"))
             s.check_result(s.t.choose(s.t.below(n, s.t.number(64, 2)), one,
                                       s.t.multiply(n, calls[0].second->results.at(0).second)));

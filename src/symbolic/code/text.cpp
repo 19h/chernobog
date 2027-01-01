@@ -158,6 +158,8 @@ class Writer
             text_ << " %" << call.target;
         for (const Call::Argument &argument : call.arguments)
             text_ << " argument %" << argument.value << ' ' << escape(argument.name);
+        for (const Place &place : call.more)
+            text_ << " more " << place.offset << ' ' << place.size;
         for (const Place &place : call.results)
             text_ << " result " << place.offset << ' ' << place.size;
         for (const Place &place : call.spoiled)
@@ -467,6 +469,8 @@ class Parser
                 const uint32_t value = operand();
                 call.arguments.push_back({value, name()});
             }
+            else if (what == "more")
+                call.more.push_back(place());
             else if (what == "result")
                 call.results.push_back(place());
             else if (what == "spoiled")

@@ -92,7 +92,9 @@ chernobog do not run for it.
 - Instructions for strings, such as `movs`, go up or down as the direction flag says. The
   microcode has one of the two.
 - What a call uses and changes comes from the type of the function in the database. Without a
-  type, it can use every register for arguments, and its result is unknown.
+  type, its result is unknown, and the word `more` lists the registers in which it can have
+  arguments. A function with any number of arguments has those registers there that come
+  behind the known ones.
 - A system call can change all memory that it can reach, and on x86-64 also RCX and R11. When
   its number is not known, the number and all registers for arguments are its arguments. On
   Linux, `arch_prctl` sets the start of FS or GS: `choose` tells for which number, request and

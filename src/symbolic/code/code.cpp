@@ -284,7 +284,7 @@ class Checker
             need(bits_of(call.target) == code_.address_bits, "an address with the wrong bits");
         for (const Call::Argument &argument : call.arguments)
             bits_of(argument.value);
-        for (const std::vector<Place> *places : {&call.results, &call.spoiled})
+        for (const std::vector<Place> *places : {&call.more, &call.results, &call.spoiled})
             for (const Place &place : *places)
                 check_place(place);
     }
@@ -360,6 +360,10 @@ std::vector<Place> list_argument_registers(const Code &code, const Call &call)
              std::any_of(call.results.begin(), call.results.end(), changes)))
             places.push_back(each.place);
     }
+    // The database can have others for this function.
+    for (const Place &place : call.more)
+        if (std::find(places.begin(), places.end(), place) == places.end())
+            places.push_back(place);
     return places;
 }
 

@@ -139,6 +139,8 @@ struct Call
     uint32_t target = Step::none;
     std::string name;
     std::vector<Argument> arguments;
+    // Registers for more arguments, in their order. Nobody knows whether the function has them.
+    std::vector<Place> more;
     // Registers with a result, and others that can have any value afterwards.
     std::vector<Place> results, spoiled;
     bool reads_memory = true, writes_memory = true, returns = true;
@@ -245,7 +247,8 @@ struct ConstantValue
 std::optional<ConstantValue> read_constant(const Code &code, uint64_t address, uint32_t bits);
 
 // The registers of a call in which a function can get arguments on this architecture, whatever
-// the database says about it. On an unknown one, all that the call does not preserve.
+// the database says about it, and those for more arguments. On an unknown one, all that the call
+// does not preserve.
 std::vector<Place> list_argument_registers(const Code &code, const Call &call);
 
 // Throws std::invalid_argument when something does not fit, such as the bits of an operand.

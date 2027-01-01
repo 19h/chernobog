@@ -313,6 +313,8 @@ Code make_random(Random &random)
             if (call.kind == Call::Kind::function)
                 call.target = sized(64);
             call.arguments = {{any(), "an argument"}, {any(), ""}};
+            if (random.below(2))
+                call.more = {{24, 8}, {32, 4}};
             call.results = {{0, 8}};
             call.spoiled = {{8, 8}, {16, 4}};
             call.reads_memory = random.below(2);
@@ -367,7 +369,16 @@ void test_text()
             const Code again = parse_code(text);
             check(to_text(again) == text, "the text of the parsed code is the same");
             check(again.name == code.name && again.is_fixed == code.is_fixed &&
-                      again.calls.size() == code.calls.size() && again.numbers == code.numbers,
+                      again.numbers == code.numbers &&
+                      std::equal(again.calls.begin(), again.calls.end(), code.calls.begin(),
+                                 code.calls.end(),
+                                 [](const Call &a, const Call &b)
+                                 {
+                                     return a.name == b.name && a.target == b.target &&
+                                            a.arguments.size() == b.arguments.size() &&
+                                            a.more == b.more && a.results == b.results &&
+                                            a.spoiled == b.spoiled && a.returns == b.returns;
+                                 }),
                   "nothing gets lost in the text");
             const Block &before = code.blocks[0], &after = again.blocks[0];
             check(before.has_all_targets == after.has_all_targets &&
@@ -482,6 +493,14 @@ void test_wrong_code()
             });
     refuses("marks in the wrong order",
             [](Code &code) { code.blocks[0].marks = {{1, 1, 2}, {2, 1, 1}}; });
+    refuses("an argument in a register that is not there",
+            [](Code &code)
+            {
+                Call call;
+                call.kind = Call::Kind::system;
+                call.more = {{60, 8}};
+                Builder(code, code.blocks[0]).call(call);
+            });
     refuses("a function without an address",
             [](Code &code) { Builder(code, code.blocks[0]).call(Call()); });
     refuses("constant memory without bytes",

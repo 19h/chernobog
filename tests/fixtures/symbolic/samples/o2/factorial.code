@@ -1,6 +1,7 @@
 chernobog code 1
 name factorial
 architecture x86-64 64
+fixed
 start 2015b0
 stack 40
 registers 4112
