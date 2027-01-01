@@ -569,9 +569,9 @@ class Pass : public Effects
 
     // The values that a function has at the edges to a node, as one value for the node: the
     // conditions on the way from its dominator decide. Edges that go elsewhere have `other`,
-    // or do not matter when that is nothing.
+    // or do not matter when that is nothing. A fact also has what was proved about the way.
     Term choose_by_way(uint32_t node, const std::function<Term(uint32_t, const ModelEdge &)> &value,
-                       Term other)
+                       Term other, bool is_fact = false)
     {
         const std::vector<uint32_t> &between = list_between(node);
         std::unordered_map<uint32_t, Term> results;
@@ -590,6 +590,8 @@ class Pass : public Effects
                         here = next->second;
                 if (!here)
                     continue;
+                if (is_fact && edge.proved)
+                    here = t_.bit_and(edge.proved, here);
                 result = result ? t_.choose(edge.condition, here, result) : here;
             }
             return result;
@@ -640,7 +642,7 @@ class Pass : public Effects
             const bool is_short = list_between(node).size() <= most_nodes_of_facts;
             const Term reached = is_short ? choose_by_way(
                                                 node, [&](uint32_t, const ModelEdge &)
-                                                { return t_.truth(true); }, t_.truth(false))
+                                                { return t_.truth(true); }, t_.truth(false), true)
                                           : t_.truth(true);
             if (reached->op == Op::number && reached->value == 0)
                 return false;
@@ -732,7 +734,12 @@ class Pass : public Effects
         ModelNode &entry = model_->nodes[node_];
         // Nothing else is possible.
         if (entry.edges.size() == 1 && entry.leave == ModelNode::Leave::no)
-            entry.edges[0].condition = t_.truth(true);
+        {
+            ModelEdge &only = entry.edges[0];
+            if (!entry.impossible.empty() || entry.leave_condition)
+                only.proved = only.condition;
+            only.condition = t_.truth(true);
+        }
     }
 
     void add_edge(const Block &block, uint32_t way, Term condition)
@@ -956,6 +963,12 @@ class Pass : public Effects
         return t_.resize(variable.term, bits);
     }
 
+    // What holds when execution takes an edge.
+    static Term fact_of(const ModelEdge &edge)
+    {
+        return edge.proved ? edge.proved : edge.condition;
+    }
+
     // The numbers that a term can have when execution goes from a node to this loop.
     Range range_before_loop(uint32_t from, Term term)
     {
@@ -963,7 +976,7 @@ class Pass : public Effects
         if (is_new)
             for (const ModelEdge &edge : model_->nodes[from].edges)
                 if (edge.target == node_)
-                    found->second.push_back(Ranges({edge.condition}, &ranges_at(from)));
+                    found->second.push_back(Ranges({fact_of(edge)}, &ranges_at(from)));
         std::optional<Range> all;
         for (Ranges &each : found->second)
         {
@@ -1427,7 +1440,7 @@ class Pass : public Effects
             {
                 if (edge.target != node)
                     continue;
-                std::vector<Term> facts{edge.condition};
+                std::vector<Term> facts{fact_of(edge)};
                 const Range range = Ranges(facts, &ranges_at(each)).range_of(rounds);
                 uint64_t here = range.wraps() || range.is_all() ? ~uint64_t(0) : range.last();
                 if (!head.limit)

@@ -67,7 +67,8 @@ std::string to_text(const Model &model)
         for (const ModelEdge &edge : node.edges)
         {
             write("  " + std::string(edge.goes_back ? "back " : "") + "to " +
-                  std::to_string(edge.target) + " if " + show(edge.condition));
+                  std::to_string(edge.target) + " if " + show(edge.condition) +
+                  (edge.proved ? ", so " + show(edge.proved) : ""));
             for (size_t at = 0; at < edge.values.size(); ++at)
                 write("    " + show(model.nodes[edge.target].variables[at].term) + " = " +
                       show(edge.values[at]));

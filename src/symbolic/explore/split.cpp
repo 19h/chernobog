@@ -32,6 +32,14 @@ struct Part
     bool chooses_target = false;
 };
 
+// What the conditions of a node depend on.
+struct Tests
+{
+    std::vector<Term> inputs;
+    // Inputs, and what they, or something that is calculated with them, are compared with.
+    std::vector<std::pair<Term, Term>> numbers;
+};
+
 // A loop that can be split.
 struct Key
 {
@@ -48,6 +56,30 @@ struct Key
     std::set<Way> taken;
     size_t copies = 0;
 };
+
+// For each node. Long conditions do not choose between the parts of a function.
+std::vector<Tests> list_tests(const Model &model)
+{
+    constexpr size_t most_terms = 2000, most_compared = 200;
+    std::vector<Tests> result(model.nodes.size());
+    for (size_t number = 0; number < model.nodes.size(); ++number)
+    {
+        std::vector<Term> conditions;
+        for (const ModelEdge &edge : model.nodes[number].edges)
+            conditions.push_back(edge.condition);
+        for (Term term : list_terms(conditions, most_terms))
+        {
+            if (term->op == Op::input)
+                result[number].inputs.push_back(term);
+            if ((term->op == Op::equal || term->op == Op::below || term->op == Op::less) &&
+                is_constant(term->of[1]))
+                for (Term inner : list_terms({term->of[0]}, most_compared))
+                    if (inner->op == Op::input)
+                        result[number].numbers.emplace_back(inner, term->of[1]);
+        }
+    }
+    return result;
+}
 
 // The blocks that do more than to choose the next one.
 std::vector<bool> find_acting(const Code &code)
@@ -83,9 +115,9 @@ class Finder
 {
   public:
     Finder(const Code &code, Model &model, const Graph &graph, const std::vector<bool> &acting,
-           const SplitOptions &options, size_t copies)
+           const std::vector<Tests> &tests, const SplitOptions &options, size_t copies)
         : code_(code), model_(model), t_(model.terms), graph_(graph), acting_(acting),
-          options_(options), most_copies_(options.most_blocks - copies)
+          tests_(tests), options_(options), most_copies_(options.most_blocks - copies)
     {
     }
 
@@ -109,6 +141,9 @@ class Finder
             left_out_ = std::move(open.front());
             open.pop_front();
             find_parts();
+            find_tests();
+            if (std::none_of(key_.parts.begin(), key_.parts.end(), decides))
+                continue;
             keep_finite();
             find_tests();
             keep_deciding();
@@ -222,31 +257,41 @@ class Finder
             }
             key_.parts.push_back(std::move(part));
         }
+        number_parts();
     }
 
     // The part with this term.
     Part *find_part(Term term)
     {
-        const auto found = std::find_if(key_.parts.begin(), key_.parts.end(),
-                                        [&](const Part &part) { return part.term == term; });
-        return found == key_.parts.end() ? nullptr : &*found;
+        const auto found = part_numbers_.find(term);
+        return found == part_numbers_.end() ? nullptr : &key_.parts[found->second];
+    }
+    void number_parts()
+    {
+        part_numbers_.clear();
+        for (size_t number = 0; number < key_.parts.size(); ++number)
+            part_numbers_[key_.parts[number].term] = number;
+    }
+    static bool decides(const Part &part)
+    {
+        return part.chooses_target || part.tests.size() >= least_tests;
     }
 
     // Leaves out what can get a value that does not follow from the others.
     void keep_finite()
     {
-        for (bool goes_on = true; goes_on;)
+        for (size_t before = key_.parts.size() + 1; key_.parts.size() < before;)
         {
-            goes_on = false;
+            before = key_.parts.size();
             std::unordered_map<Term, bool> known;
-            for (size_t number = key_.parts.size(); number-- != 0;)
-                if (!std::all_of(ways_.begin(), ways_.end(), [&](const WayIn &way)
-                                 { return is_finite(value_of(way, key_.parts[number]), known); }))
-                {
-                    key_.parts.erase(key_.parts.begin() + ptrdiff_t(number));
-                    goes_on = true;
-                    break;
-                }
+            const auto has_others = [&](const Part &part)
+            {
+                return !std::all_of(ways_.begin(), ways_.end(), [&](const WayIn &way)
+                                    { return is_finite(value_of(way, part), known); });
+            };
+            key_.parts.erase(std::remove_if(key_.parts.begin(), key_.parts.end(), has_others),
+                             key_.parts.end());
+            number_parts();
         }
     }
     static Term value_of(const WayIn &way, const Part &part)
@@ -255,9 +300,24 @@ class Finder
     }
     bool is_finite(Term root, std::unordered_map<Term, bool> &known)
     {
-        for (Term term : list_terms({root}))
-            if (known.count(term) == 0)
+        // Each term is looked at once, after its operands.
+        std::vector<std::pair<Term, size_t>> open{{root, 0}};
+        while (!open.empty())
+        {
+            auto &[term, next] = open.back();
+            if (next == 0 && known.count(term) != 0)
+                open.pop_back();
+            else if (next < term->of.size())
+            {
+                const Term operand = term->of[next++];
+                open.emplace_back(operand, 0);
+            }
+            else
+            {
                 known[term] = is_finite_with(term, known);
+                open.pop_back();
+            }
+        }
         return known.at(root);
     }
     bool is_finite_with(Term term, const std::unordered_map<Term, bool> &known)
@@ -297,26 +357,17 @@ class Finder
             const Block &block = code_.blocks[number];
             if (!node.is_reached)
                 continue;
-            std::vector<Term> conditions;
-            for (const ModelEdge &edge : node.edges)
-                conditions.push_back(edge.condition);
-            const std::vector<Term> terms = list_terms(conditions);
             const bool is_table =
                 block.end == Block::End::table || block.end == Block::End::computed;
-            for (Term term : terms)
-            {
-                if (Part *const part = find_part(term))
+            for (Term input : tests_[number].inputs)
+                if (Part *const part = find_part(input))
                 {
                     part->chooses_target |= is_table && node.edges.size() >= least_tests;
                     choosers_.insert(number);
                 }
-                if ((term->op != Op::equal && term->op != Op::below && term->op != Op::less) ||
-                    !is_constant(term->of[1]))
-                    continue;
-                for (Term inner : list_terms({term->of[0]}))
-                    if (Part *const part = find_part(inner))
-                        part->tests.insert(term->of[1]);
-            }
+            for (const auto &[input, compared] : tests_[number].numbers)
+                if (Part *const part = find_part(input))
+                    part->tests.insert(compared);
         }
     }
 
@@ -325,7 +376,7 @@ class Finder
     {
         std::vector<Term> open;
         for (const Part &part : key_.parts)
-            if (part.chooses_target || part.tests.size() >= least_tests)
+            if (decides(part))
                 open.push_back(part.term);
         std::unordered_set<Term> used(open.begin(), open.end());
         while (!open.empty())
@@ -340,6 +391,7 @@ class Finder
         key_.parts.erase(std::remove_if(key_.parts.begin(), key_.parts.end(), [&](const Part &part)
                                         { return used.count(part.term) == 0; }),
                          key_.parts.end());
+        number_parts();
     }
 
     // What the parts can have after a way. Nothing when that is not known.
@@ -476,9 +528,12 @@ class Finder
     Terms &t_;
     const Graph &graph_;
     const std::vector<bool> &acting_;
+    const std::vector<Tests> &tests_;
     const SplitOptions &options_;
     size_t most_copies_;
     Key key_;
+    // The places in `Key::parts`.
+    std::unordered_map<Term, size_t> part_numbers_;
     std::vector<WayIn> ways_;
     // Variables that have too many values.
     std::set<size_t> left_out_;
@@ -697,6 +752,7 @@ std::optional<Split> split_loops(const Code &code, Model &model, const std::set<
 {
     const Graph graph = make_graph(code);
     const std::vector<bool> acting = find_acting(code);
+    const std::vector<Tests> tests = list_tests(model);
     std::vector<Key> keys;
     size_t copies = code.blocks.size();
     for (uint32_t node : graph.order())
@@ -707,7 +763,8 @@ std::optional<Split> split_loops(const Code &code, Model &model, const std::set<
             refused.count(node) != 0 || std::any_of(keys.begin(), keys.end(), touches) ||
             copies >= options.most_blocks)
             continue;
-        std::optional<Key> key = Finder(code, model, graph, acting, options, copies).find(node);
+        std::optional<Key> key =
+            Finder(code, model, graph, acting, tests, options, copies).find(node);
         if (!key || std::any_of(keys.begin(), keys.end(),
                                 [&](const Key &other) { return key->loop.count(other.head) != 0; }))
             continue;

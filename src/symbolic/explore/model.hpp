@@ -58,6 +58,9 @@ struct ModelEdge
     uint32_t way = 0;
     // One bit, for the case that the start of the edge is reached.
     Term condition = nullptr;
+    // For the only way that is left, because the others were proved to be impossible: what its
+    // condition was. It always holds there, and the rules do not know that.
+    Term proved = nullptr;
     bool goes_back = false;
     // The new values of `ModelNode::variables` of the target, and its memory.
     std::vector<Term> values;

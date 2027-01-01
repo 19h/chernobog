@@ -4,6 +4,7 @@
 #include "symbolic/code/builder.hpp"
 #include "symbolic/code/machine.hpp"
 #include "symbolic/prove/question.hpp"
+#include "symbolic/prove/search.hpp"
 #include "symbolic/terms/ranges.hpp"
 #include "symbolic/terms/state.hpp"
 #include "symbolic_random.hpp"
@@ -975,6 +976,209 @@ void test_other_questions()
     check(small.ask() == Answer::impossible, "a small question next to a large one");
 }
 
+// Z3 does not look at the time while it compares many stores with many addresses.
+void test_many_stores()
+{
+    Terms t;
+    Term memory = t.memory("memory");
+    Term sum = t.number(8, 0);
+    for (size_t at = 0; at < 200; ++at)
+    {
+        const std::string name = std::to_string(at);
+        memory = t.keep(Op::store, 0, {memory, t.input("a" + name, 64), t.input("v" + name, 8)});
+        sum = t.keep(Op::add, 8, {sum, t.keep(Op::load, 8, {memory, t.input("b" + name, 64)})});
+    }
+    Question question(t, Limits(), true);
+    question.require(t.equal(sum, t.number(8, 1)));
+    check(question.ask() == Answer::unknown && question.reason() == "too many stores",
+          "a question with many stores");
+}
+
+// Conditions that hold for some inputs, so that there is something to find.
+class Conditions
+{
+  public:
+    Conditions(Terms &terms, uint64_t seed) : t_(terms), random_{seed}, inputs_(seed) {}
+
+    // An operation on inputs, or on other operations.
+    Term write(Op op, uint32_t bits, uint32_t depth)
+    {
+        const auto next = [&](uint32_t size) { return write(size, depth); };
+        switch (op)
+        {
+        case Op::equal:
+        case Op::below:
+        case Op::less:
+        {
+            const uint32_t size = pick_bits();
+            return t_.keep(op, 1, {next(size), next(size)});
+        }
+        case Op::bit_not:
+        case Op::negate:
+        case Op::leading_zeros:
+        case Op::trailing_zeros:
+        case Op::ones:
+            return t_.keep(op, bits, {next(bits)});
+        case Op::parity:
+            return t_.keep(op, 1, {next(8)});
+        case Op::zero_extend:
+        case Op::sign_extend:
+            return t_.keep(op, bits, {next(bits == 1 ? 1 : bits / 2)});
+        case Op::extract:
+            return t_.keep(op, bits, {next(bits * 2)}, random_.below(bits + 1));
+        case Op::join:
+            return t_.keep(op, bits * 2, {next(bits), next(bits)});
+        case Op::choose:
+            return t_.keep(op, bits, {next(1), next(bits), next(bits)});
+        case Op::named:
+            return t_.named("f", bits, {next(32), next(8)});
+        case Op::load:
+        {
+            Term memory = t_.memory("memory");
+            for (uint32_t left = random_.below(4); left-- != 0;)
+                memory =
+                    t_.keep(Op::store, 0,
+                            {random_.happens(4)
+                                 ? t_.keep(Op::choose, 0, {next(1), memory, t_.memory("other")})
+                                 : memory,
+                             place(), next(random_.happens(2) ? 32 : 8)});
+            return t_.keep(op, std::max(bits, 8u), {memory, place()});
+        }
+        default:
+            return t_.keep(op, bits, {next(bits), next(bits)});
+        }
+    }
+    uint32_t pick_bits()
+    {
+        static constexpr uint32_t sizes[] = {1, 8, 16, 32, 64, 128};
+        return sizes[random_.below(6)];
+    }
+    // That the term has the value of some inputs, or something that follows from it.
+    Term require(Term term)
+    {
+        Evaluation evaluation(t_, inputs_);
+        const Number value = evaluation.value_of(term);
+        if (term->bits == 1)
+            return value.is_zero() ? t_.keep(Op::bit_not, 1, {term}) : term;
+        const Number one(term->bits, 1);
+        if (random_.happens(4) && !value.is_ones())
+            return t_.keep(Op::below, 1, {term, t_.number(add(value, one))});
+        if (random_.happens(4) && !value.is_zero())
+            return t_.keep(Op::below, 1, {t_.number(subtract(value, one)), term});
+        return t_.keep(Op::equal, 1, {term, t_.number(value)});
+    }
+    Term write(uint32_t bits, uint32_t depth)
+    {
+        static const Op ops[] = {
+            Op::add,         Op::add,         Op::subtract,    Op::multiply, Op::divide,
+            Op::remainder,   Op::bit_and,     Op::bit_or,      Op::bit_xor,  Op::bit_not,
+            Op::negate,      Op::shift_left,  Op::shift_right, Op::choose,   Op::shift_right_signed,
+            Op::zero_extend, Op::sign_extend, Op::load,        Op::load,     Op::named,
+            Op::equal,       Op::below,       Op::less};
+        if (depth == 0)
+            return random_.happens(5) ? t_.number(random_.number(bits))
+                                      : t_.input("i" + std::to_string(random_.below(4)), bits);
+        for (;;)
+            if (const Term term = write(ops[random_.below(23)], bits, depth - 1);
+                term->bits == bits)
+                return term;
+    }
+
+  private:
+    // Near to others, so that loads find the bytes of stores.
+    Term place()
+    {
+        return t_.keep(
+            Op::add, 64,
+            {t_.input(random_.happens(4) ? "q" : "p", 64), t_.number(64, random_.below(6))});
+    }
+
+    Terms &t_;
+    Random random_;
+    RandomInputs inputs_;
+};
+
+// Solutions that are found without Z3.
+void test_search(size_t count)
+{
+    constexpr size_t most_terms = 20000;
+    const auto find = [&](Search &search, Terms &t, const std::vector<Term> &conditions)
+    {
+        const bool is_found = search.find(t, conditions, most_terms);
+        check(search.count_wrong() == 0, "the search has calculated something else than others");
+        if (!is_found)
+            return false;
+        Evaluation evaluation(t, search.solution());
+        for (Term condition : conditions)
+            check(!evaluation.value_of(condition).is_zero(),
+                  "a solution is none: " + to_text(t, condition));
+        return true;
+    };
+    // Each operation alone can nearly always get a value.
+    for (Op op : {Op::add,         Op::subtract,       Op::multiply,
+                  Op::divide,      Op::remainder,      Op::divide_signed,
+                  Op::bit_and,     Op::bit_or,         Op::bit_xor,
+                  Op::bit_not,     Op::negate,         Op::shift_left,
+                  Op::shift_right, Op::choose,         Op::shift_right_signed,
+                  Op::zero_extend, Op::sign_extend,    Op::extract,
+                  Op::join,        Op::equal,          Op::below,
+                  Op::less,        Op::parity,         Op::leading_zeros,
+                  Op::ones,        Op::trailing_zeros, Op::remainder_signed,
+                  Op::load,        Op::named})
+    {
+        size_t found = 0;
+        for (size_t number = 0; number < count; ++number)
+        {
+            Terms t;
+            Conditions conditions(t, mix(number + 1) + uint64_t(op));
+            Search search;
+            const uint32_t bits = conditions.pick_bits();
+            found += find(search, t, {conditions.require(conditions.write(op, bits, 0))});
+        }
+        if (!check(found * 100 >= count * 95, std::string("solutions for ") + name_of(op)))
+            std::printf("%s: %zu of %zu solutions were found\n", name_of(op), found, count);
+    }
+    // A product with an odd number has one solution, also in a sum.
+    for (uint32_t bits : {8u, 16u, 32u, 64u, 128u, 512u})
+        for (uint64_t seed = 1; seed <= 20; ++seed)
+        {
+            Random random{mix(seed) + bits};
+            Terms t;
+            Search search;
+            const Term x = t.input("x", bits), one = t.number(bits, 1);
+            const Term factor = t.bit_or(t.number(random.number(bits)), one);
+            const Term sum = t.keep(Op::add, bits,
+                                    {t.keep(Op::multiply, bits, {x, factor}), t.number(bits, 77)});
+            check(find(search, t, {t.keep(Op::equal, 1, {sum, t.number(random.number(bits))})}),
+                  "the only solution of a product with " + std::to_string(bits) + " bits");
+        }
+    // Several conditions about the same inputs. One search after the other goes on with what the
+    // last one has.
+    size_t found = 0;
+    Search search;
+    for (size_t number = 0; number < count * 4; ++number)
+    {
+        Terms t;
+        Conditions conditions(t, mix(number + 1));
+        std::vector<Term> all;
+        for (uint32_t at = 0; at < 3 + number % 8; ++at)
+            all.push_back(conditions.require(conditions.write(at == 0 ? 32 : 1, 2)));
+        if (!find(search, t, all))
+            continue;
+        ++found;
+        const Number before = search.solution().input("i0", 32);
+        check(find(search, t, all) && search.solution().input("i0", 32) == before,
+              "a solution is found again at once");
+    }
+    std::printf("search: %zu of %zu solutions were found\n", found, count * 4);
+    check(found * 100 >= count * 4 * 99, "the search finds most solutions");
+    Terms t;
+    const Term a = t.input("a", 64), b = t.input("b", 64);
+    check(!find(search, t, {t.below(a, b), t.below(b, a)}), "there is no solution");
+    // The second lowest bit of a square is never 1.
+    check(!find(search, t, {t.extract(t.multiply(a, a), 1, 1)}), "a square has no such bit");
+}
+
 // What Z3 calls a solution is none.
 void test_wrong_solutions()
 {
@@ -1028,6 +1232,8 @@ int main(int count, char **arguments)
     test_conditions(is_long ? 30000 : 3000);
     test_limits();
     test_other_questions();
+    test_many_stores();
+    test_search(is_long ? 10000 : 500);
     test_wrong_solutions();
     test_programs(1, is_long ? 4000 : 400);
     test_rules(has("--verbose"), is_long ? 400 : 60, is_long ? 30 : 2);

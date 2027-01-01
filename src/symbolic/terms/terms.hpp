@@ -167,8 +167,9 @@ class Terms
     std::unordered_map<std::string, uint32_t> new_names_;
 };
 
-// All terms that these are made of, and they themselves. Operands come first.
-std::vector<Term> list_terms(const std::vector<Term> &roots);
+// All terms that these are made of, and they themselves. Operands come first. The list is empty
+// when there are more than `most`.
+std::vector<Term> list_terms(const std::vector<Term> &roots, size_t most = ~size_t(0));
 
 // Calculates with two numbers or more, for all operations that only calculate. A division by
 // zero has a result.

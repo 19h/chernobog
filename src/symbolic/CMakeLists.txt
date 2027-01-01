@@ -20,6 +20,7 @@ add_library(
     memory/resolve.cpp
     memory/rules.cpp
     prove/question.cpp
+    prove/search.cpp
     terms/evaluate.cpp
     terms/ranges.cpp
     terms/rules.cpp
@@ -32,7 +33,8 @@ target_link_libraries(
 target_include_directories(chernobog_symbolic_terms SYSTEM PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
 
 # The comparison with execution recordings.
-add_library(chernobog_symbolic_recordings STATIC recordings/translation_check.cpp)
+add_library(chernobog_symbolic_recordings STATIC recordings/recorded_registers.cpp
+                                                 recordings/translation_check.cpp)
 target_link_libraries(chernobog_symbolic_recordings PUBLIC chernobog_symbolic_core chernobog::trace)
 
 foreach(_library IN ITEMS chernobog_symbolic_core chernobog_symbolic_terms

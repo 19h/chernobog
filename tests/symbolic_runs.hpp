@@ -511,7 +511,13 @@ class Follower : public Outside
             for (const ModelEdge &edge : node.impossible)
                 if (!evaluation.value_of(edge.condition).is_zero())
                     problem = "the impossible way to " + std::to_string(edge.target) + " is taken";
+            if (node.leave == ModelNode::Leave::no && node.leave_condition &&
+                !evaluation.value_of(node.leave_condition).is_zero())
+                problem = "the jump goes elsewhere";
         }
+        for (size_t at = 0; at < node.facts.size() && problem.empty() && !refuted; ++at)
+            if (evaluation.value_of(node.facts[at]).is_zero())
+                problem = "a fact is wrong: #" + std::to_string(node.facts[at]->number);
         ++numbers_.visits;
         if (problem.empty())
             return;

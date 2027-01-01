@@ -115,9 +115,10 @@ model says so, with the condition.
 
 ## Ways that are impossible
 
-The rules for terms decide many conditions. Z3 gets the others, with all facts about the same
-inputs: can this condition hold? Numbers that are likely to fit are tried first. This is a
-function of the test, where the second bit of a square decides whether block 2 is executed:
+The rules for terms decide many conditions. For the others, there is a question with all facts
+about the same inputs: can this condition hold? A [search](terms.md#questions) looks for a
+solution first, and Z3 answers what is left. This is a function of the test, where the second
+bit of a square decides whether block 2 is executed:
 
 ```text
 node 1
@@ -129,10 +130,22 @@ node 1
 Without block 2, the model is made again. Here that turned a value without a limit into a
 number of rounds. This goes on until nothing more is impossible.
 
+When only one way is left, its condition always holds, and that is a fact for what follows. The
+rules did not know it before the proof, so the model keeps it. In this function, the limit for
+the index of a table follows from its square:
+
+```text
+node 1
+  fact (below (multiply (zero-extend:64 (extract 0:8 r0)) (zero-extend:64 (extract 0:8 r0))) 0x10)
+  to 2 if 0x1, so (below (extract 0:8 r0) 0x4)
+  never to 7, when (not (below (extract 0:8 r0) 0x4))
+```
+
 Only the answer "impossible" removes a way. In the end, all of these proofs are made again in
 the last model. That is enough, because the first impossible way that an execution took would
 contradict its proof. Z3 has 2 seconds for all questions about a function. What is not
-answered by then stays, and counts as unknown.
+answered by then stays, and counts as unknown. So do conditions that have more than 20,000
+terms together with their facts.
 
 ## Loops that choose what comes next
 
@@ -176,10 +189,11 @@ false under the facts of its node, by these rules or by Z3.
 
 **Tested:** a function and its model are executed with the same inputs, and after every block
 all registers that are still needed, all written bytes, all arguments and the way out are
-compared. Random functions have nested loops, loops with several entries, a frame, pointers
-that meet, calls and tables of jumps. In half of the runs, nothing from outside points into
-the frame. There, only an index without a limit may refute an assumption. It can lead out of
-the frame, or to a saved register whose address is given away that way.
+compared. All facts have to hold. Random functions have nested loops, loops with several
+entries, a frame, pointers that meet, calls and tables of jumps. In half of the runs, nothing
+from outside points into the frame. There, only an index without a limit may refute an
+assumption. It can lead out of the frame, or to a saved register whose address is given away
+that way.
 
 The same functions are tested again without what is impossible. Random functions whose blocks
 were put into one loop get their order back. In all of them where a register has the number,
@@ -209,5 +223,5 @@ the same blocks, with the same registers after each one.
 | All of it, until nothing changes | `src/symbolic/explore/describe.cpp` |
 | Execution of a model with numbers | `src/symbolic/explore/model_machine.cpp` |
 | Memory after calls and loops | `src/symbolic/memory/changes.cpp` |
-| Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible |
+| Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible. `--questions` after that tells how long each question took, and how it was answered |
 | Mistakes | [`tests/symbolic_mistakes.py`](../../development/testing.md#mistakes-on-purpose) |

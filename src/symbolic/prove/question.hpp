@@ -24,6 +24,9 @@ struct Limits
     uint32_t milliseconds = 10000;
     // More than all questions have together when this one begins.
     uint32_t megabytes = 1024;
+    // Stores, multiplied by the addresses in the question. Z3 compares each store with each
+    // address, and does not look at its other limits while it does.
+    size_t pairs = 30000;
 };
 
 // Every question has its own context, so that one that fails cannot spoil another one.

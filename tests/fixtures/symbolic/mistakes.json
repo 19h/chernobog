@@ -394,7 +394,7 @@
   {
     "name": "the conditions of two ways back hold at the same time",
     "file": "src/symbolic/explore/explorer.cpp",
-    "old": "                std::vector<Term> facts{edge.condition};",
+    "old": "                std::vector<Term> facts{fact_of(edge)};",
     "new": "                std::vector<Term> facts;\n                for (const ModelEdge &other : model_->nodes[each].edges)\n                    facts.push_back(other.condition);",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
@@ -411,6 +411,48 @@
     "old": "            if (!model_->nodes[entry.dominator].is_reached)\n                return false;",
     "new": "",
     "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what a proof tells is forgotten",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                only.proved = only.condition;",
+    "new": "                only.proved = nullptr;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a proof about one way holds for all",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                result = result ? t_.choose(edge.condition, here, result) : here;",
+    "new": "                result = !result ? here : is_fact && edge.proved ? t_.bit_and(here, result) : t_.choose(edge.condition, here, result);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a solution is not calculated again",
+    "file": "src/symbolic/prove/search.cpp",
+    "old": "            if (try_once(most_terms))\n            {",
+    "new": "            if (calculate_all(true), try_once(most_terms) || goals.size() == 1)\n            {\n                return true;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a search takes back nothing of its terms",
+    "file": "src/symbolic/prove/search.cpp",
+    "old": "            nodes[old_values[at].first].value = old_values[at].second;",
+    "new": "            (void)old_values[at];",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a search changes a store at the wrong byte",
+    "file": "src/symbolic/prove/search.cpp",
+    "old": "stored.set_bit(distance * 8 + bit,",
+    "new": "stored.set_bit(byte * 8 + bit,",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a search divides by a factor as it multiplies",
+    "file": "src/symbolic/prove/search.cpp",
+    "old": "invert(shift_right(others, zeros))",
+    "new": "shift_right(others, zeros)",
+    "tests": ["chernobog_symbolic_term_tests"]
   },
   {
     "name": "questions with the same parts are the same",
@@ -460,5 +502,26 @@
     "old": "            if (!node.is_reached)\n                continue;",
     "new": "            if (!node.is_reached || key_.loop.count(number) == 0)\n                continue;",
     "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a question that is too long rules the way out",
+    "file": "src/symbolic/explore/ways.cpp",
+    "old": "            return Answer::unknown;\n        }\n        std::string text;",
+    "new": "            return Answer::impossible;\n        }\n        std::string text;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a fact of one node holds in all others",
+    "file": "src/symbolic/explore/ways.cpp",
+    "old": "if (nodes.count(node) == 0 || !known.insert(fact).second)",
+    "new": "if (!known.insert(fact).second)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "Z3 gets questions that it cannot stop",
+    "file": "src/symbolic/prove/question.cpp",
+    "old": "data_->stores.size() * data_->places.size() > data_->limits.pairs",
+    "new": "data_->stores.size() > data_->limits.pairs",
+    "tests": ["chernobog_symbolic_term_tests"]
   }
 ]

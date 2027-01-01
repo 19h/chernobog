@@ -1,9 +1,7 @@
 #include "translation_check.hpp"
-#include "symbolic/code/machine.hpp"
+#include "recorded_registers.hpp"
 #include "trace/accesses.hpp"
-#include "trace/register_part.hpp"
 #include <algorithm>
-#include <cctype>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -13,104 +11,6 @@ namespace chernobog::symbolic
 namespace
 {
 constexpr size_t most_problems = 4;
-
-// Where a recording has a register of the code.
-struct Link
-{
-    Place place;
-    std::string name;
-    trace::RegisterPart part;
-    // Only one bit of it, which the code has as a byte.
-    std::optional<unsigned> bit;
-};
-
-struct Links
-{
-    std::vector<Link> list;
-    std::vector<std::string> missing;
-    // The bits of each cell that a register of the code has.
-    std::vector<uint64_t> covered;
-};
-
-std::optional<Link> find_link(const trace::rxt::Architecture &architecture, const Register &found)
-{
-    Link link;
-    link.place = found.place;
-    link.name = found.name;
-    try
-    {
-        link.part = trace::find_register(architecture, found.name);
-        if (link.part.size < found.place.size)
-            return std::nullopt;
-        link.part.size = uint8_t(found.place.size);
-        return link;
-    }
-    catch (const std::invalid_argument &)
-    {
-    }
-    catch (const trace::UnavailableError &)
-    {
-        return std::nullopt;
-    }
-    std::string wanted = found.name;
-    std::transform(wanted.begin(), wanted.end(), wanted.begin(),
-                   [](unsigned char letter) { return char(std::toupper(letter)); });
-    for (const trace::rxt::Register &entry : architecture.registers)
-        for (const trace::BitField &field : trace::describe_layout(architecture.isa, entry).fields)
-            if (wanted == field.name && field.count == 1)
-            {
-                link.part = {entry.cell, 0, 8};
-                link.bit = field.first;
-                return link;
-            }
-    return std::nullopt;
-}
-
-Links find_links(const trace::rxt::Architecture &architecture, const Code &code)
-{
-    Links links;
-    links.covered.resize(architecture.cells);
-    for (const Register &found : code.registers)
-    {
-        if (found.is_temporary)
-            continue;
-        const std::optional<Link> link = find_link(architecture, found);
-        if (!link)
-        {
-            links.missing.push_back(found.name);
-            continue;
-        }
-        links.list.push_back(*link);
-        if (link->bit)
-            links.covered[link->part.cell] |= uint64_t(1) << *link->bit;
-        else
-            for (unsigned at = link->part.offset;
-                 at < unsigned(link->part.offset) + link->part.size; ++at)
-                links.covered[link->part.cell + at / 8] |= uint64_t(0xff) << (at % 8 * 8);
-    }
-    return links;
-}
-
-using Cells = std::vector<std::optional<uint64_t>>;
-
-MaybeNumber read_link(const Link &link, const Cells &cells)
-{
-    if (link.bit)
-    {
-        const std::optional<uint64_t> cell = cells[link.part.cell];
-        return cell ? MaybeNumber(Number(8, *cell >> *link.bit & 1)) : std::nullopt;
-    }
-    uint8_t bytes[Number::most_bits / 8];
-    for (unsigned at = 0; at < link.part.size; ++at)
-    {
-        const unsigned byte = link.part.offset + at;
-        const std::optional<uint64_t> cell = cells[link.part.cell + byte / 8];
-        if (!cell)
-            return std::nullopt;
-        bytes[at] = uint8_t(*cell >> (byte % 8 * 8));
-    }
-    return Number::from_bytes(bytes, link.part.size);
-}
 
 std::string to_text(const MaybeNumber &number) { return number ? "0x" + number->to_text() : "?"; }
 std::string to_text(uint64_t address) { return "0x" + Number(64, address).to_text(); }
@@ -223,7 +123,7 @@ class RecordedWorld : public World
 struct Translation
 {
     const Code *code = nullptr;
-    const Links *links = nullptr;
+    const RegisterLinks *links = nullptr;
     Position position;
 };
 
@@ -243,7 +143,7 @@ class Comparison
         links_.reserve(functions.size());
         for (const Code &code : functions)
         {
-            links_.push_back(find_links(config.architecture, code));
+            links_.push_back(find_register_links(config.architecture, code));
             result_.not_recorded.insert(links_.back().missing.begin(), links_.back().missing.end());
             for (uint32_t block = 0; block < code.blocks.size(); ++block)
                 for (uint32_t mark = 0; mark < code.blocks[block].marks.size(); ++mark)
@@ -414,11 +314,8 @@ class Comparison
                         RecordedWorld &world, InstructionCheck &check)
     {
         const Translation &translation = *candidate.translation;
-        const Links &links = *translation.links;
-        RegisterFile registers(translation.code->register_bytes);
-        for (const Link &link : links.list)
-            if (const MaybeNumber value = read_link(link, before))
-                registers.write(link.place.offset, *value);
+        const RegisterLinks &links = *translation.links;
+        RegisterFile registers = read_registers(links, before, translation.code->register_bytes);
         const Outcome outcome =
             Machine(*translation.code, world, registers).execute(translation.position);
 
@@ -459,13 +356,13 @@ class Comparison
     }
 
     template <typename Add>
-    static void compare_registers(const Links &links, const Cells &before, const Cells &after,
-                                  const RegisterFile &registers, InstructionCheck &check,
-                                  const Add &add)
+    static void compare_registers(const RegisterLinks &links, const Cells &before,
+                                  const Cells &after, const RegisterFile &registers,
+                                  InstructionCheck &check, const Add &add)
     {
-        for (const Link &link : links.list)
+        for (const RegisterLink &link : links.list)
         {
-            const MaybeNumber recorded = read_link(link, after);
+            const MaybeNumber recorded = read_register(link, after);
             const MaybeNumber calculated = registers.read(link.place);
             if (recorded && !calculated)
                 check.unknown.insert(link.name);
@@ -538,7 +435,7 @@ class Comparison
     const trace::Store &store_;
     const trace::Mapping &mapping_;
     size_t most_runs_;
-    std::vector<Links> links_;
+    std::vector<RegisterLinks> links_;
     // By the address in the database.
     std::unordered_map<uint64_t, Translation> translations_;
     TranslationCheck result_;

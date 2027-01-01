@@ -1,6 +1,7 @@
 #pragma once
 #include "model.hpp"
 #include "symbolic/prove/question.hpp"
+#include "symbolic/prove/search.hpp"
 #include <chrono>
 
 // Which ways out of the nodes of a model execution can take. Z3 answers what the rules for terms
@@ -13,6 +14,12 @@ struct WayOptions
     Limits limits;
     // For all questions of a function. The answer to what is left is `unknown`.
     std::chrono::milliseconds most{2000};
+    // Questions with more terms have the answer `unknown`.
+    size_t most_terms = 20000;
+    // How many terms are calculated to find a solution before Z3 gets a question.
+    size_t most_searched = 200000;
+    // Gets a line for each question.
+    std::function<void(const std::string &line)> explain;
 };
 
 class Ways
@@ -45,6 +52,7 @@ class Ways
     using Clock = std::chrono::steady_clock;
 
     WayOptions options_;
+    Search search_;
     Clock::duration used_{};
     std::map<Way, Answer> answers_;
     // By everything that is in the question.

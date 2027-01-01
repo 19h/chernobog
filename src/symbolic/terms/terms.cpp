@@ -317,7 +317,7 @@ Term Terms::resize_signed(Term a, uint32_t bits)
     return bits > a->bits ? make(Op::sign_extend, bits, {a}) : extract(a, 0, bits);
 }
 
-std::vector<Term> list_terms(const std::vector<Term> &roots)
+std::vector<Term> list_terms(const std::vector<Term> &roots, size_t most)
 {
     std::unordered_set<Term> seen;
     std::vector<Term> found, open(roots);
@@ -327,6 +327,8 @@ std::vector<Term> list_terms(const std::vector<Term> &roots)
         open.pop_back();
         if (!term || !seen.insert(term).second)
             continue;
+        if (found.size() >= most)
+            return {};
         found.push_back(term);
         open.insert(open.end(), term->of.begin(), term->of.end());
     }

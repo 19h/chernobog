@@ -5,73 +5,12 @@ namespace chernobog::symbolic
 {
 namespace
 {
-// Numbers for the inputs that are tried before Z3 gets a question.
-constexpr uint32_t most_tries = 32;
 // Longer questions are asked again instead of being remembered.
 constexpr size_t most_known_terms = 3000;
 
-uint64_t mix(uint64_t value)
-{
-    value = (value ^ value >> 30) * 0xbf58476d1ce4e5b9;
-    value = (value ^ value >> 27) * 0x94d049bb133111eb;
-    return value ^ value >> 31;
-}
-
-// Inputs that are often next to a number of the question.
-class Guess : public Environment
-{
-  public:
-    using KnownBits = std::map<std::pair<std::string, uint32_t>, std::pair<uint64_t, uint64_t>>;
-
-    Guess(const std::vector<uint64_t> &numbers, const KnownBits &known, uint64_t seed)
-        : numbers_(numbers), known_(known), seed_(seed)
-    {
-    }
-
-    Number input(const std::string &name, uint32_t bits) override
-    {
-        Number result = number(std::hash<std::string>{}(name) + bits, bits);
-        if (const auto found = known_.find({name, bits}); found != known_.end())
-            result.set_word(0, (result.low() & ~found->second.first) | found->second.second);
-        return result;
-    }
-    uint8_t byte(const std::string &, uint64_t address) override
-    {
-        const uint64_t value = mix(address / 8 + seed_);
-        return uint8_t(value % 2 == 0 ? value >> 8 : address % 8 == 0 ? pick(value) : 0);
-    }
-    Number named(const std::string &name, uint32_t bits, const std::vector<Number> &of) override
-    {
-        uint64_t place = std::hash<std::string>{}(name);
-        for (const Number &each : of)
-            place = mix(place + each.low());
-        return number(place, bits);
-    }
-    uint64_t locate(uint64_t address) override { return address + (seed_ % 2) * 0x10000; }
-
-  private:
-    uint64_t pick(uint64_t value) const
-    {
-        const uint64_t base = numbers_[size_t(value >> 32) % numbers_.size()];
-        return base + (value >> 16) % 3 - 1;
-    }
-    Number number(uint64_t place, uint32_t bits) const
-    {
-        Number result(bits);
-        const uint64_t value = mix(place + mix(seed_));
-        result.set_word(0, value % 4 == 0 ? mix(value) : pick(value));
-        for (uint32_t word = 1; word * 64 < bits; ++word)
-            result.set_word(word, value % 4 == 0 ? mix(value + word) : 0);
-        return result;
-    }
-
-    const std::vector<uint64_t> &numbers_;
-    const KnownBits &known_;
-    uint64_t seed_;
-};
-
-// What decides about a term: inputs and places in memory.
-std::vector<Term> list_atoms(Term term)
+// What decides about a term: inputs and places in memory. Nothing when the term is made of more
+// than `most` others.
+std::optional<std::vector<Term>> list_atoms(Term term, size_t most)
 {
     std::vector<Term> atoms, open{term};
     std::unordered_set<Term> seen;
@@ -81,6 +20,8 @@ std::vector<Term> list_atoms(Term term)
         open.pop_back();
         if (!seen.insert(next).second)
             continue;
+        if (seen.size() > most)
+            return std::nullopt;
         if (next->op == Op::input || next->op == Op::load || next->op == Op::named)
             atoms.push_back(next);
         else
@@ -113,27 +54,6 @@ std::string describe(const Terms &terms, const std::vector<Term> &all)
     }
     return text;
 }
-
-bool can_all_hold(const Terms &terms, const std::vector<Term> &conditions,
-                  const std::vector<Term> &all)
-{
-    std::vector<uint64_t> numbers{0, 1};
-    Guess::KnownBits known;
-    for (Term term : all)
-        if (term->op == Op::number)
-            numbers.push_back(terms.number_of(term).low());
-        else if (term->op == Op::input && (term->zeros | term->ones) != 0)
-            known[{terms.name_of(term), term->bits}] = {term->zeros, term->ones};
-    for (uint32_t attempt = 0; attempt < most_tries; ++attempt)
-    {
-        Guess guess(numbers, known, attempt);
-        Evaluation evaluation(terms, guess);
-        if (std::none_of(conditions.begin(), conditions.end(),
-                         [&](Term condition) { return evaluation.value_of(condition).is_zero(); }))
-            return true;
-    }
-    return false;
-}
 } // namespace
 
 Ways::Ways(const WayOptions &options) : options_(options) {}
@@ -141,38 +61,72 @@ Ways::Ways(const WayOptions &options) : options_(options) {}
 void Ways::ask(Model &model)
 {
     answers_.clear();
-    std::unordered_map<Term, std::vector<Term>> atoms;
-    const auto atoms_of = [&](Term term) -> const std::vector<Term> &
+    std::unordered_map<Term, std::optional<std::vector<Term>>> atoms;
+    const auto atoms_of = [&](Term term) -> const std::optional<std::vector<Term>> &
     {
         const auto found = atoms.find(term);
-        return found != atoms.end() ? found->second
-                                    : atoms.emplace(term, list_atoms(term)).first->second;
+        return found != atoms.end()
+                   ? found->second
+                   : atoms.emplace(term, list_atoms(term, options_.most_terms)).first->second;
+    };
+    // The facts with each atom, and the nodes that have them.
+    std::unordered_map<Term, std::vector<std::pair<uint32_t, Term>>> facts;
+    std::vector<bool> has_long_fact(model.nodes.size());
+    for (uint32_t number = 0; number < model.nodes.size(); ++number)
+        for (Term fact : model.nodes[number].facts)
+            if (const std::optional<std::vector<Term>> &here = atoms_of(fact))
+                for (Term atom : *here)
+                    facts[atom].emplace_back(number, fact);
+            else
+                has_long_fact[number] = true;
+    // Empty when they are too long.
+    const auto list_conditions = [&](uint32_t number, Term condition) -> std::vector<Term>
+    {
+        std::unordered_set<uint32_t> nodes;
+        for (uint32_t at = number; at != ModelNode::none; at = model.nodes[at].dominator)
+        {
+            if (has_long_fact[at])
+                return {};
+            nodes.insert(at);
+        }
+        if (!atoms_of(condition))
+            return {};
+        // Facts that share nothing with the condition, or with others that do, do not matter.
+        std::vector<Term> conditions{condition}, open = *atoms_of(condition);
+        std::unordered_set<Term> used(open.begin(), open.end()), known;
+        while (!open.empty())
+        {
+            const auto found = facts.find(open.back());
+            open.pop_back();
+            if (found == facts.end())
+                continue;
+            for (const auto &[node, fact] : found->second)
+            {
+                if (nodes.count(node) == 0 || !known.insert(fact).second)
+                    continue;
+                conditions.push_back(fact);
+                for (Term atom : *atoms_of(fact))
+                    if (used.insert(atom).second)
+                        open.push_back(atom);
+                if (used.size() > options_.most_terms)
+                    return {};
+            }
+        }
+        std::sort(conditions.begin() + 1, conditions.end(), IsOlder());
+        return conditions;
     };
     const auto decide = [&](uint32_t number, Term condition, bool has_limit)
     {
-        // Facts that share nothing with the condition, or with others that do, do not matter.
-        std::vector<Term> facts, conditions{condition};
-        for (uint32_t at = number; at != ModelNode::none; at = model.nodes[at].dominator)
-            facts.insert(facts.end(), model.nodes[at].facts.begin(), model.nodes[at].facts.end());
-        std::unordered_set<Term> used(atoms_of(condition).begin(), atoms_of(condition).end());
-        for (bool goes_on = true; goes_on;)
+        const std::vector<Term> conditions = list_conditions(number, condition);
+        const std::vector<Term> all = list_terms(conditions, options_.most_terms);
+        // Nobody can read such a condition, and an answer takes too long.
+        if (all.empty())
         {
-            goes_on = false;
-            for (Term &fact : facts)
-            {
-                if (!fact)
-                    continue;
-                const std::vector<Term> &here = atoms_of(fact);
-                if (std::none_of(here.begin(), here.end(),
-                                 [&](Term each) { return used.count(each) != 0; }))
-                    continue;
-                used.insert(here.begin(), here.end());
-                conditions.push_back(fact);
-                fact = nullptr;
-                goes_on = true;
-            }
+            if (options_.explain)
+                options_.explain("node " + std::to_string(number) +
+                                 ": unknown after 0 s with many terms: too long");
+            return Answer::unknown;
         }
-        const std::vector<Term> all = list_terms(conditions);
         std::string text;
         if (all.size() <= most_known_terms)
         {
@@ -185,15 +139,32 @@ void Ways::ask(Model &model)
                 return found->second;
         }
         Answer answer = Answer::possible;
-        if (!can_all_hold(model.terms, conditions, all))
+        const Clock::time_point start = Clock::now();
+        const auto explain = [&](const std::string &how)
+        {
+            if (options_.explain)
+                options_.explain(
+                    "node " + std::to_string(number) + ": " + name_of(answer) + " after " +
+                    std::to_string(std::chrono::duration<double>(Clock::now() - start).count()) +
+                    " s with " + std::to_string(conditions.size()) + " conditions of " +
+                    std::to_string(all.size()) + " terms: " + how);
+        };
+        if (search_.find(model.terms, conditions, options_.most_searched))
+            explain("found without Z3");
+        else
         {
             if (has_limit && used_ >= options_.most)
-                return Answer::unknown;
+            {
+                answer = Answer::unknown;
+                explain("no time is left");
+                return answer;
+            }
             Question question(model.terms, options_.limits);
             for (Term each : conditions)
                 question.require(each);
             answer = question.ask();
             ++asked_;
+            explain(question.reason().empty() ? "asked Z3" : question.reason());
         }
         if (!text.empty())
             known_.emplace(std::move(text), answer);

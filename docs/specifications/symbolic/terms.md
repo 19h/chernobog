@@ -80,7 +80,15 @@ for one begins at what the others have at that time.
 
 Z3 does not get the stores. A byte that several of them can have written is a choice between
 their values, by the distance of the addresses. Z3 answers more questions that way. Above
-20,000 choices, it gets the stores after all.
+20,000 choices, it gets the stores after all. It then compares each store with each address,
+and does not look at its limits meanwhile. With more than 30,000 of these pairs, the answer is
+unknown.
+
+Most questions have many solutions, and a search finds one without Z3. It begins with the
+numbers of the last solution, takes a condition that does not hold, and goes backwards from
+there: which operand has to change, and to which number? This ends at an input or at bytes in
+memory. A change after which fewer conditions hold is mostly taken back. The search stops after
+200,000 calculated terms, and proves nothing. Each solution is calculated again.
 
 ## Proof and assumptions
 
@@ -91,7 +99,8 @@ rule has at least one proof for each size.
 and by Z3, with the same results. For random stores and loads with pointers that often meet,
 all values are right whenever the conditions of all assumptions hold. Questions with known
 answers and too little memory or steps never get a wrong answer, and solutions that are changed
-on purpose are noticed.
+on purpose are noticed. The search finds 95 % or more of the solutions for each operation, and
+99 % for up to 10 random conditions at once.
 
 **Assumed:** what the list of assumptions says, and nothing else about the program. Addresses
 wrap around at the end of memory.

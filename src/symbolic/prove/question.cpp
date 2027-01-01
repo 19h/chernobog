@@ -428,7 +428,7 @@ struct Question::Data
     Terms &terms;
     Limits limits;
     bool is_plain;
-    std::unordered_set<Term> inputs;
+    std::unordered_set<Term> inputs, stores, places;
     z3::context context;
     z3::solver solver;
     Writer writer;
@@ -456,7 +456,13 @@ void Question::require(Term condition)
         const Term plain = data_->is_plain ? condition : resolve_loads(data_->terms, condition);
         data_->solver.add(data_->writer.write(plain));
         for (Term term : list_terms({plain}))
+        {
             data_->require_known_bits(term);
+            if (term->op == Op::store)
+                data_->stores.insert(term);
+            if (term->op == Op::store || term->op == Op::load)
+                data_->places.insert(term->of[1]);
+        }
     }
     catch (const z3::exception &error)
     {
@@ -471,6 +477,11 @@ Answer Question::ask()
     if (data_->is_incomplete)
         return Answer::unknown;
     data_->reason.clear();
+    if (data_->stores.size() * data_->places.size() > data_->limits.pairs)
+    {
+        data_->reason = "too many stores";
+        return Answer::unknown;
+    }
     try
     {
         return data_->ask(distort);

@@ -529,6 +529,7 @@ class Shapes
                 go_back_both_ways(),
                 ask_what_is_known(),
                 ask_twice(),
+                jump_after_a_proof(),
                 jump_to_one_of_four(),
                 keep_below_the_stack(),
                 store_in_a_loop(),
@@ -537,8 +538,10 @@ class Shapes
     // The blocks of a function that execution never reaches, although a condition leads there.
     static std::set<uint32_t> list_unreached(const std::string &name)
     {
-        if (name == "known answers" || name == "two questions")
+        if (name == "known answers")
             return {2};
+        if (name == "two questions")
+            return {5};
         return name == "one of four" ? std::set<uint32_t>{1} : std::set<uint32_t>{};
     }
 
@@ -753,8 +756,8 @@ class Shapes
         return code;
     }
 
-    // Two conditions that are made of the same operations: (x + 1) * (x + 1) never has its second
-    // bit, and x * (x + 1) can have it.
+    // Two conditions that are made of the same operations: x * (x + 1) can have its second bit,
+    // and (x + 1) * (x + 1) never has it.
     static Code ask_twice()
     {
         Code code = make_code("two questions", 7);
@@ -764,7 +767,7 @@ class Shapes
             // First the numbers, so that both conditions are made in the same order.
             b.number(64, 2);
             const uint32_t x = b.read({0, 8}), next = b.move(x, 1);
-            const uint32_t product = b.calculate(Op::multiply, block == 0 ? next : x, next);
+            const uint32_t product = b.calculate(Op::multiply, block == 0 ? x : next, next);
             branch(code, block, is_clear(b, product, 2), block + 1, block + 2);
             for (uint32_t way : {block + 1, block + 2})
             {
@@ -777,6 +780,38 @@ class Shapes
     }
 
     // Z3 excludes one target of a jump. Another one is where nobody has found code.
+    // Only Z3 knows that the second branch is always taken. The jump needs what it checks,
+    // because Z3 does not know the table.
+    static Code jump_after_a_proof()
+    {
+        Code code = make_code("proved limit", 8);
+        Constant table;
+        table.address = first_constant;
+        for (uint32_t at = 0; at < 4; ++at)
+            table.pointers[at * 8] = address_of(3 + at);
+        table.bytes.resize(4 * 8);
+        code.constants = {table};
+        const auto read_index = [&](Builder &b)
+        { return b.calculate(Op::bit_and, b.read({0, 8}), b.number(64, 0xff)); };
+        {
+            Builder b(code, code.blocks[0]);
+            const uint32_t x = read_index(b);
+            branch(code, 0,
+                   b.calculate(Op::below, b.calculate(Op::multiply, x, x), b.number(64, 16)), 1, 7);
+        }
+        {
+            Builder b(code, code.blocks[1]);
+            branch(code, 1, b.calculate(Op::below, read_index(b), b.number(64, 4)), 2, 7);
+        }
+        Builder b(code, code.blocks[2]);
+        const uint32_t index = b.calculate(Op::multiply, read_index(b), b.number(64, 8));
+        code.blocks[2].value = b.load(b.calculate(Op::add, b.address(table.address), index), 64);
+        code.blocks[2].end = Block::End::computed;
+        code.blocks[2].targets = {{3, {}}, {4, {}}, {5, {}}, {6, {}}};
+        for (uint32_t block : {3u, 4u, 5u, 6u, 7u})
+            leave(code, block);
+        return code;
+    }
     static Code jump_to_one_of_four()
     {
         Code code = make_code("one of four", 4);
@@ -975,13 +1010,19 @@ void test_shapes()
             check(unreached.count(description.origins[block]) == 0 ||
                       !description.model->nodes[block].is_reached,
                   name + ": block " + std::to_string(block) + " is never reached");
-        // Without time for questions, everything stays that the rules do not decide.
-        DescribeOptions hurried;
+        // Without time for questions, or when they are too long, everything stays that the rules
+        // do not decide.
+        DescribeOptions hurried, brief;
         hurried.ways.most = std::chrono::milliseconds(0);
-        const Description all = describe(subject.code, hurried);
-        for (uint32_t block : unreached)
-            check(all.model->nodes[block].is_reached,
-                  name + ": nobody proved that block " + std::to_string(block) + " is not reached");
+        brief.ways.most_terms = 1;
+        for (const DescribeOptions &options : {hurried, brief})
+        {
+            const Description all = describe(subject.code, options);
+            for (uint32_t block : unreached)
+                check(all.model->nodes[block].is_reached, name + ": nobody proved that block " +
+                                                              std::to_string(block) +
+                                                              " is not reached");
+        }
     }
     print(numbers);
 }
@@ -1061,6 +1102,8 @@ struct FileOptions
     size_t runs = 6;
     // Without what is impossible, and with split loops.
     bool is_described = false;
+    // Writes every question for Z3.
+    bool has_questions = false;
 };
 
 void test_files(const std::vector<std::string> &names, const FileOptions &options)
@@ -1092,8 +1135,12 @@ void test_files(const std::vector<std::string> &names, const FileOptions &option
                 subject.written_bytes = 1;
                 const auto start = std::chrono::steady_clock::now();
                 Description description;
+                DescribeOptions all;
+                if (options.has_questions)
+                    all.ways.explain = [&](const std::string &line)
+                    { std::printf("%s, %s\n", name.c_str(), line.c_str()); };
                 if (options.is_described)
-                    description = describe(subject.code);
+                    description = describe(subject.code, all);
                 else
                     description.model = explore(subject.code);
                 const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
@@ -1157,7 +1204,7 @@ void show(const Subject &subject, const std::string &name, uint64_t seed)
     }
     std::puts(to_text(*explore(subject.code, options)).c_str());
     DescribeOptions all;
-    all.split.explain = options.explain;
+    all.split.explain = all.ways.explain = options.explain;
     const Description description = describe(subject.code, all);
     std::printf("without what is impossible, after %zu loops were split:\n", description.splits);
     std::puts(to_text(*description.model).c_str());
@@ -1170,7 +1217,8 @@ int main(int count, char **arguments)
 {
     // Without anything: some random functions, or many with `--long`. Otherwise files with code,
     // or directories with them, whose models are only made with `--time`. With `--describe`, it
-    // removes what is impossible and splits loops. `--show` writes the model of one function.
+    // removes what is impossible and splits loops, and `--questions` after it writes what Z3 is
+    // asked. `--show` writes the model of one function.
     std::vector<std::string> all(arguments + 1, arguments + count);
     FileOptions options;
     if (all.size() > 1 && all[0] == "--time")
@@ -1182,6 +1230,11 @@ int main(int count, char **arguments)
     {
         all.erase(all.begin());
         options.is_described = true;
+    }
+    if (all.size() > 1 && options.is_described && all[0] == "--questions")
+    {
+        all.erase(all.begin());
+        options.has_questions = true;
     }
     if (options.runs == 0 || options.is_described)
         test_files(all, options);
