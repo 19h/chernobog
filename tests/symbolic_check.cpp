@@ -2,19 +2,22 @@
 // models of whole functions with their recorded calls.
 //
 //   chernobog_symbolic_check --program FILE --functions DIRECTORY [--runs COUNT]
-//       [--models [--calls COUNT]] [--part NUMBER/COUNT] --recording FILE...
+//       [--models [--calls COUNT] [--search MILLISECONDS]] [--part NUMBER/COUNT]
+//       --recording FILE...
 //
 // tests/ida_symbolic_code.py writes the directory. It has the steps of one function in each
 // file, and the place of the program in functions.json. The result is JSON, and the program
 // fails when an instruction or a model did something else than recorded.
 #include "symbolic/code/text.hpp"
 #include "symbolic/recordings/function_check.hpp"
+#include "symbolic/recordings/labels.hpp"
 #include "symbolic/recordings/translation_check.hpp"
 #include "trace/file.hpp"
 #include "trace/json.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -102,6 +105,7 @@ Value describe(const symbolic::FunctionCheck &check)
     entry.set("unknown", std::move(unknown));
     entry.set("wrong", Value::number(check.wrong));
     entry.set("ways", Value::number(check.ways.size()));
+    entry.set("left_out", Value::number(check.left_out));
     const auto list = [](const std::map<std::string, uint64_t> &numbers)
     {
         Value object = Value::object();
@@ -126,9 +130,49 @@ Value describe(const symbolic::FunctionCheck &check)
     return entry;
 }
 
+Value describe(const std::map<symbolic::RecordedStep, symbolic::Seen> &steps)
+{
+    Value list = Value::list();
+    for (const auto &[step, seen] : steps)
+    {
+        Value row = Value::object();
+        row.set("from", Value::address(step.from));
+        if (step.to != symbolic::RecordedStep::elsewhere)
+            row.set("to", Value::address(step.to));
+        row.set("count", Value::number(seen.count));
+        row.set("first", Value::number(seen.first));
+        list.push(std::move(row));
+    }
+    return list;
+}
+
+// How many ways have each label, and why some are unknown.
+Value describe(const symbolic::Labels &labels)
+{
+    std::map<std::string, uint64_t> numbers;
+    for (const auto &[way, entry] : labels.ways)
+    {
+        ++numbers[symbolic::name_of(entry.label)];
+        if (entry.label == symbolic::Label::recorded)
+            numbers["counted exactly"] += entry.is_exact;
+        else if (entry.label == symbolic::Label::proved)
+            numbers["without calls"] += entry.witness->given.empty();
+        else
+            ++numbers[std::string("unknown: ") + symbolic::name_of(entry.reason)];
+        numbers["uncertain"] += entry.is_uncertain;
+    }
+    numbers["questions"] = labels.questions;
+    Value object = Value::object();
+    for (const auto &[name, number] : numbers)
+        object.set(name, Value::number(number));
+    return object;
+}
+
 // Compares whole functions, each one with all recordings.
 int compare_models(const std::vector<symbolic::Code> &functions, const trace::DatabaseImage &image,
-                   const std::vector<std::string> &paths, size_t most_calls)
+                   const std::vector<std::string> &paths,
+                   const symbolic::FunctionCheckOptions &options,
+                   const symbolic::WitnessOptions &search)
 {
     struct Recording
     {
@@ -150,8 +194,6 @@ int compare_models(const std::vector<symbolic::Code> &functions, const trace::Da
     std::vector<std::unique_ptr<Recording>> recordings;
     for (const std::string &path : paths)
         recordings.push_back(std::make_unique<Recording>(path, image, all));
-    symbolic::FunctionCheckOptions options;
-    options.most_calls = most_calls;
     std::vector<Value> rows(functions.size());
     std::atomic<uint64_t> wrong{0};
     trace::for_each_parallel(
@@ -170,20 +212,33 @@ int compare_models(const std::vector<symbolic::Code> &functions, const trace::Da
             row.set("name", Value::text(functions[number].name));
             row.set("conditions", Value::number(description.answers.size()));
             Value checks = Value::object();
+            std::deque<symbolic::RecordedWays> ways;
+            std::deque<symbolic::FunctionCheck> found;
+            std::vector<symbolic::Evidence> evidence;
             for (const auto &each : recordings)
             {
-                const symbolic::FunctionCheck check =
-                    symbolic::check_function(description, each->calls, number, options);
-                wrong += check.wrong != 0;
-                checks.set(each->name, describe(check));
+                symbolic::FunctionCheckOptions wanted = options;
+                wanted.ways = &ways.emplace_back(
+                    symbolic::count_ways(description, each->store, each->mapping));
+                const symbolic::FunctionCheck &check = found.emplace_back(
+                    symbolic::check_function(description, each->calls, number, wanted));
+                evidence.push_back({wanted.ways, &check});
+                wrong += check.wrong != 0 || !wanted.ways->refuted.empty();
+                Value entry = describe(check);
+                entry.set("refuted_steps", describe(wanted.ways->refuted));
+                checks.set(each->name, std::move(entry));
             }
             row.set("recordings", std::move(checks));
+            const auto checked = std::chrono::steady_clock::now();
+            row.set("labels", describe(symbolic::label_ways(description, evidence, search)));
             const auto count = [](const auto &time)
             { return uint64_t(time / std::chrono::milliseconds(1)); };
             const uint64_t model_time = count(described - start),
-                           check_time = count(std::chrono::steady_clock::now() - described);
+                           check_time = count(checked - described),
+                           label_time = count(std::chrono::steady_clock::now() - checked);
             row.set("model_milliseconds", Value::number(model_time));
             row.set("check_milliseconds", Value::number(check_time));
+            row.set("label_milliseconds", Value::number(label_time));
             rows[number] = std::move(row);
             // Whoever waits wants to know why.
             if (model_time + check_time >= 20000)
@@ -255,9 +310,15 @@ int run(const std::map<std::string, std::vector<std::string>> &options)
         throw std::runtime_error("there are no functions in the directory");
     image.isas = {find_isa(functions.front().architecture)};
     if (options.count("--models"))
-        return compare_models(functions, image, get("--recording"),
-                              options.count("--calls") ? size_t(std::stoull(get("--calls").front()))
-                                                       : 16);
+    {
+        symbolic::FunctionCheckOptions check;
+        symbolic::WitnessOptions search;
+        if (options.count("--calls"))
+            check.most_calls = size_t(std::stoull(get("--calls").front()));
+        if (options.count("--search"))
+            search.most = std::chrono::milliseconds(std::stoull(get("--search").front()));
+        return compare_models(functions, image, get("--recording"), check, search);
+    }
 
     uint64_t wrong = 0;
     Value recordings = Value::list();

@@ -37,8 +37,8 @@ target_include_directories(chernobog_symbolic_terms SYSTEM PRIVATE ${CHERNOBOG_Z
 # The comparison with execution recordings.
 add_library(
     chernobog_symbolic_recordings STATIC
-    recordings/function_check.cpp recordings/recorded_calls.cpp recordings/recorded_registers.cpp
-    recordings/translation_check.cpp)
+    recordings/function_check.cpp recordings/labels.cpp recordings/recorded_calls.cpp
+    recordings/recorded_registers.cpp recordings/recorded_ways.cpp recordings/translation_check.cpp)
 target_link_libraries(chernobog_symbolic_recordings PUBLIC chernobog_symbolic_terms
                                                            chernobog::trace)
 

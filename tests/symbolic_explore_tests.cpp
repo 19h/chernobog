@@ -548,7 +548,125 @@ class Shapes
         return name == "one of four" ? std::set<uint32_t>{1} : std::set<uint32_t>{};
     }
 
+    // Functions with the ways for which there is no input. All others have one.
+    struct Promise
+    {
+        Code code;
+        std::set<Ways::Way> open;
+    };
+    static std::vector<Promise> list_promises()
+    {
+        constexpr uint32_t leaves = Ways::Way::leaves;
+        return {{find_in_a_table(), {}},
+                {compare_two_calls(), {}},
+                {point_into_the_frame(), {{0, 0}, {1, 0}, {3, leaves}}},
+                {ask_an_undefined_flag(), {{1, 0}, {1, 1}, {3, leaves}, {4, leaves}}},
+                {store_beside_a_table(false), {}},
+                {store_beside_a_table(true), {}}};
+    }
+
   private:
+    // Two addresses lead to the first way, and the processor refuses to store at one of them.
+    static Code store_beside_a_table(bool is_reversed)
+    {
+        Code code = make_code("beside a table", 3);
+        Constant table;
+        table.address = first_constant;
+        table.bytes.resize(8);
+        code.constants = {table};
+        {
+            Builder b(code, code.blocks[0]);
+            const uint32_t place = b.read({0, 8});
+            b.store(place, b.number(64, 5));
+            const auto is_at = [&](uint64_t distance)
+            { return b.calculate(Op::equal, place, b.address(table.address + distance)); };
+            const uint32_t first = is_at(is_reversed ? 64 : 0);
+            const uint32_t second = is_at(is_reversed ? 0 : 64);
+            branch(code, 0, b.calculate(Op::bit_or, first, second), 1, 2);
+        }
+        leave(code, 1);
+        leave(code, 2);
+        return code;
+    }
+
+    // The first input that fits has other numbers in the table than the program.
+    static Code find_in_a_table()
+    {
+        Code code = make_code("find in a table", 4);
+        Constant table;
+        table.address = first_constant;
+        table.bytes = {3, 1, 4, 1, 5, 9, 7, 6};
+        code.constants = {table};
+        branch(code, 0, below(code, 0, 0, 8), 1, 3);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t found =
+                b.load(b.calculate(Op::add, b.address(table.address), b.read({0, 8})), 8);
+            branch(code, 1, b.calculate(Op::equal, found, b.number(8, 7)), 2, 3);
+        }
+        leave(code, 2);
+        leave(code, 3);
+        return code;
+    }
+
+    // Each of two calls can store another number at the same place.
+    static Code compare_two_calls()
+    {
+        Code code = make_code("two calls", 5);
+        write(code, 0, 2, 0);
+        go(code, 0, 1);
+        add(code, 1, 2, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t place = b.read({3 * 8, 8});
+            b.call(call(b, place));
+            b.write(4 * 8, b.read({5 * 8, 8}));
+            b.write(5 * 8, b.load(place, 64));
+        }
+        branch(code, 1, below(code, 1, 2, 2), 1, 2);
+        {
+            Builder b(code, code.blocks[2]);
+            branch(code, 2, b.calculate(Op::equal, b.read({4 * 8, 8}), b.read({5 * 8, 8})), 3, 4);
+        }
+        leave(code, 3);
+        leave(code, 4);
+        return code;
+    }
+
+    // Only a pointer into the frame gets to the first way, and there the model is wrong.
+    static Code point_into_the_frame()
+    {
+        Code code = make_code("into the frame", 5);
+        for (uint32_t block : {0u, 1u})
+        {
+            Builder b(code, code.blocks[block]);
+            const uint32_t place = b.move(b.read({stack_offset, 8}), uint64_t(0) - 32);
+            const uint32_t input = b.read({0, 8});
+            if (block == 0)
+            {
+                b.store(place, b.number(64, 1));
+                b.store(input, b.number(64, 2));
+                branch(code, 0, b.calculate(Op::equal, input, place), 1, 2);
+            }
+            else
+                branch(code, 1, b.calculate(Op::equal, b.load(place, 64), b.number(64, 1)), 3, 4);
+        }
+        for (uint32_t block : {2u, 3u, 4u})
+            leave(code, block);
+        return code;
+    }
+
+    // An input leads to a question that no input answers.
+    static Code ask_an_undefined_flag()
+    {
+        Code code = make_code("undefined flag", 5);
+        branch(code, 0, below(code, 0, 0, 8), 1, 2);
+        branch(code, 1, Builder(code, code.blocks[1]).undefined(1), 3, 4);
+        for (uint32_t block : {2u, 3u, 4u})
+            leave(code, block);
+        return code;
+    }
+
     // A loop with two entries. Both change the counter as much as a round does.
     static Code count_with_two_entries()
     {
@@ -1789,6 +1907,20 @@ void test_witnesses(size_t count, bool is_explained = false)
     {
         const std::string name = code.name;
         test(std::move(code), name);
+    }
+    for (Shapes::Promise &each : Shapes::list_promises())
+    {
+        const Subject subject(std::move(each.code));
+        const Description description = describe(subject.code);
+        const Witnesses result = check_witnesses(description, subject.code.name, numbers);
+        for (const Ways::Way &way : list_ways(*description.model))
+            check(result.open.count(way) == each.open.count(way),
+                  subject.code.name + ": whether way " + std::to_string(way.way) +
+                      " out of block " + std::to_string(way.node) + " has an input");
+        for (const Ways::Way &way : each.open)
+            check(result.open.count(way) != 0, subject.code.name + ": block " +
+                                                   std::to_string(way.node) +
+                                                   " has an open way less");
     }
     for_each(count,
              [&](size_t at)

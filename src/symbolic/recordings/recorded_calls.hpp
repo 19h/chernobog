@@ -83,10 +83,13 @@ class RecordedCalls
     // The events with which the calls of a function began, in ascending order. A jump from
     // another function is a call, too.
     const std::vector<uint64_t> &list(size_t function) const { return functions_[function].calls; }
+    // The one in which the function executed an event, as far as the recording tells.
+    std::optional<uint64_t> find(size_t function, uint64_t event) const;
     // One of them, with at most so many instructions.
     RecordedRun read(size_t function, uint64_t event, size_t most_instructions) const;
 
     const trace::Store &store() const { return store_; }
+    const trace::Mapping &mapping() const { return mapping_; }
 
   private:
     struct Function

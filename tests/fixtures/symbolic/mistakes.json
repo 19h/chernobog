@@ -782,5 +782,152 @@
     "old": "if (found && found->is_all())",
     "new": "if (false)",
     "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what the last round of a loop has calculated stays",
+    "file": "src/symbolic/explore/model_machine.cpp",
+    "old": "            for (Term term : std::exchange(learned_, {}))\n                evaluation_.change(term);",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a condition of an assumption is never looked at",
+    "file": "src/symbolic/explore/model_machine.cpp",
+    "old": "            evaluation_.watch(condition);",
+    "new": "            (void)condition;",
+    "tests": ["chernobog_symbolic_function_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a program that can move has the numbers of its addresses",
+    "file": "src/symbolic/prove/question.cpp",
+    "old": "return terms_.is_program_fixed()",
+    "new": "return true",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a program that stays where it is moves",
+    "file": "src/symbolic/prove/question.cpp",
+    "old": "return terms_.is_program_fixed()",
+    "new": "return false",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "the text forgets that a program does not move",
+    "file": "src/symbolic/code/text.cpp",
+    "old": "        if (code_.is_fixed)",
+    "new": "        if (false)",
+    "tests": ["chernobog_symbolic_code_tests"]
+  },
+  {
+    "name": "an input chooses a flag that the processor leaves undefined",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "        if (is_undefined(name))\n            return std::nullopt;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an input writes to memory that never changes",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "                    forbidden = &effect;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an input counts although an assumption does not hold",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "        refuted = wrong;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an input counts although it takes another way",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "            is_taken = takes(witness.get(), *at);",
+    "new": "            is_taken = true;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the search for inputs forgets that the program has moved",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "return t_.number(term->bits, term->value + options_.distance);",
+    "new": "return t_.number(term->bits, term->value);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "memory after a call is the same as in another round of a loop",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "(*context.terms)[effect.after] = t_.memory(name(effect.after));",
+    "new": "(*context.terms)[effect.after] = t_.memory(model_.terms.name_of(effect.after) + \"#0\");",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a block that only chooses a copy counts as executed",
+    "file": "src/symbolic/recordings/recorded_ways.cpp",
+    "old": "               description.origins[block] != Split::none;",
+    "new": "               true;",
+    "tests": ["chernobog_symbolic_sample_tests"]
+  },
+  {
+    "name": "a recorded step without a way goes unnoticed",
+    "file": "src/symbolic/recordings/recorded_ways.cpp",
+    "old": "        if (all.empty())\n            result.refuted.emplace(step, seen);",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a recorded block to which nothing leads goes unnoticed",
+    "file": "src/symbolic/recordings/recorded_ways.cpp",
+    "old": "            unreached.insert(address);",
+    "new": "            continue;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a way counts although another one has the same addresses",
+    "file": "src/symbolic/recordings/recorded_ways.cpp",
+    "old": "            if (is_needed)\n                certain.push_back(way);",
+    "new": "            certain.push_back(way);",
+    "tests": ["chernobog_symbolic_function_tests", "chernobog_symbolic_sample_tests"]
+  },
+  {
+    "name": "a call counts as the way to the next block",
+    "file": "src/symbolic/recordings/recorded_ways.cpp",
+    "old": "if (calls.at(last).count != 0 || block.end == Block::End::stop)",
+    "new": "if (block.end == Block::End::stop)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "no other calls are followed for the steps that are missing",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "                follow_call(*call);",
+    "new": "                (void)call;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a way has the event of the instruction after it",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "        take_ways(event());\n        ++at_;",
+    "new": "        ++at_;\n        take_ways(event());",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "only the last recording counts for a label",
+    "file": "src/symbolic/recordings/labels.cpp",
+    "old": "            entry.count += best->count;",
+    "new": "            entry.count = best->count;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a label has the event of another recording",
+    "file": "src/symbolic/recordings/labels.cpp",
+    "old": "                entry.event = best->first;",
+    "new": "                entry.event = 0;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a block has the worst label of the ways to it",
+    "file": "src/symbolic/recordings/labels.cpp",
+    "old": "            label = std::min(label, entry.label);",
+    "new": "            label = entry.label;",
+    "tests": ["chernobog_symbolic_function_tests"]
   }
 ]

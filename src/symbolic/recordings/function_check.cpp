@@ -234,7 +234,7 @@ class RunFollower : public Outside
         case Kind::lost:
             fail("way", "one", "none");
         }
-        take_ways();
+        take_ways(event());
         ++check_.complete;
         throw Done{"complete"};
     }
@@ -396,7 +396,7 @@ class RunFollower : public Outside
         // The name of an input has its place in the code after this character.
         return name.substr(0, name.find('@'));
     }
-    static void count(FunctionCheck::Seen &seen, uint64_t event)
+    static void count(Seen &seen, uint64_t event)
     {
         seen.first = seen.count++ == 0 ? event : std::min(seen.first, event);
     }
@@ -498,15 +498,16 @@ class RunFollower : public Outside
                         [&](uint64_t place, std::optional<uint8_t> byte) { bytes[place] = byte; });
         }
         memory_ += calls.changes_memory;
+        // They were right, because the next instruction is.
+        take_ways(event());
         ++at_;
         ++check_.instructions;
-        take_ways();
     }
-    // They were right, because the next instruction is.
-    void take_ways()
+    // `last` is the instruction before them.
+    void take_ways(uint64_t last)
     {
         for (const Ways::Way &way : taken_)
-            count(check_.ways[way], run_.instructions[at_ < 2 ? 0 : at_ - 2].event);
+            count(check_.ways[way], last);
         taken_.clear();
     }
 
@@ -715,8 +716,7 @@ class RunFollower : public Outside
             if (!holds || holds->is_zero())
                 return;
             ++ways;
-            if (condition->op != Op::number)
-                taken_.push_back({block, way});
+            taken_.push_back({block, way});
         };
         for (const ModelEdge &edge : node.edges)
             add(edge.way, edge.condition);
@@ -805,13 +805,48 @@ FunctionCheck check_function(const Description &description, const RecordedCalls
     if (all.empty())
         return check;
     Subject subject(description, calls.store().recording().config().architecture);
-    const size_t count = std::min(all.size(), options.most_calls);
-    for (size_t at = 0; at < count; ++at)
+    std::set<uint64_t> known;
+    std::set<RecordedStep> seen;
+    const auto follow_call = [&](uint64_t event)
     {
-        const RecordedRun run =
-            calls.read(function, all[at * all.size() / count], options.most_instructions);
+        if (!known.insert(event).second)
+            return;
+        const RecordedRun run = calls.read(function, event, options.most_instructions);
         if (!run.instructions.empty())
             follow(subject, run, calls.store(), options.most_nodes, check);
+        for (size_t at = 0; options.ways && at < run.instructions.size(); ++at)
+        {
+            const std::optional<uint64_t> next =
+                at + 1 < run.instructions.size() ? std::optional(run.instructions[at + 1].address)
+                                                 : std::nullopt;
+            // What comes after the last one is outside of the function.
+            if (next || run.end == RecordedRun::End::left)
+                seen.insert({run.instructions[at].address, next.value_or(RecordedStep::elsewhere)});
+        }
+    };
+    const size_t count = std::min(all.size(), options.most_calls);
+    for (size_t at = 0; at < count; ++at)
+        follow_call(all[at * all.size() / count]);
+    if (!options.ways)
+        return check;
+    // The function does not have all addresses to which it goes.
+    std::set<uint64_t> own;
+    for (const Block &block : description.code->blocks)
+        for (const Mark &mark : block.marks)
+            own.insert(mark.address);
+    const auto is_seen = [&](const RecordedStep &step)
+    {
+        return seen.count(
+                   {step.from, own.count(step.to) != 0 ? step.to : RecordedStep::elsewhere}) != 0;
+    };
+    for (const auto &[step, found] : options.ways->steps)
+    {
+        if (is_seen(step))
+            continue;
+        if (known.size() < count + options.most_more_calls)
+            if (const std::optional<uint64_t> call = calls.find(function, found.first))
+                follow_call(*call);
+        check.left_out += !is_seen(step);
     }
     return check;
 }

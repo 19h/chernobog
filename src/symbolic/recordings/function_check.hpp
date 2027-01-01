@@ -1,6 +1,6 @@
 #pragma once
 #include "recorded_calls.hpp"
-#include "symbolic/explore/describe.hpp"
+#include "recorded_ways.hpp"
 
 // Compares the model of a function with what the function did in a recording.
 namespace chernobog::symbolic
@@ -19,16 +19,11 @@ struct FunctionProblem
 
 struct FunctionCheck
 {
-    struct Seen
-    {
-        uint64_t count = 0;
-        // The last instruction before the first time.
-        uint64_t first = 0;
-    };
-
     // Recorded calls, how many of them were followed, and how many of these to their end.
     uint64_t calls = 0, followed = 0, complete = 0;
     uint64_t instructions = 0;
+    // Steps of `RecordedWays` that are in none of the followed calls.
+    uint64_t left_out = 0;
     // How often execution was in each block of `Description::code`.
     std::map<uint32_t, Seen> blocks;
     // Values that are equal.
@@ -40,7 +35,7 @@ struct FunctionCheck
     std::map<std::pair<std::string, std::string>, Seen> unknown;
     // Why calls were not followed any longer, and how often.
     std::map<std::string, uint64_t> ends;
-    // How often execution took each way of the model that has a condition.
+    // How often execution took each way of the model in the followed calls.
     std::map<Ways::Way, Seen> ways;
     // How many calls had a problem. Only the first ones are listed.
     uint64_t wrong = 0;
@@ -54,6 +49,10 @@ struct FunctionCheckOptions
 {
     // Of each function. They are spread over the recording.
     size_t most_calls = 16;
+    // What the recording shows of the function. When it has steps that are in none of these
+    // calls, others are followed, too.
+    const RecordedWays *ways = nullptr;
+    size_t most_more_calls = 64;
     // Of each call, without those that it called.
     size_t most_instructions = 4000;
     // Of the model. An instruction that repeats itself has many.

@@ -184,8 +184,11 @@ build/src/symbolic/chernobog_symbolic_check --program PROGRAM \
     --functions DIRECTORY/functions --models --recording program.rxt
 ```
 
-It writes how long each function took. With `--part 2/8`, it takes the second of eight parts of
-a large program.
+It writes how long each function took, and how many ways have which
+[label](../specifications/symbolic/models.md#labels). It also fails when a recording has a step
+that a model excludes. The search for inputs gets 2 seconds for each function;
+`--search MILLISECONDS` takes another limit. With `--part 2/8`, it takes the second of eight
+parts of a large program.
 
 ### Every kind of instruction
 

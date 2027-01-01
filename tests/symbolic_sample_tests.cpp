@@ -608,6 +608,7 @@ void test_recordings(const Build &build, const std::filesystem::path &directory)
     for (const PairRecording &each : recordings)
         recorded.push_back(std::make_unique<RecordedCalls>(*each.store, *each.mapping, all));
     uint64_t calls = 0, equal = 0;
+    size_t exact = 0, uncertain = 0;
     for (size_t at = 0; at < all.size(); ++at)
     {
         const std::string &function = all[at]->name, title = build.name + " " + function;
@@ -615,16 +616,41 @@ void test_recordings(const Build &build, const std::filesystem::path &directory)
         std::set<std::string> reasons;
         std::set<Ways::Way, std::less<>> taken;
         uint64_t calls_of_function = 0;
-        for (const auto &each : recorded)
+        for (size_t number = 0; number < recorded.size(); ++number)
         {
-            const FunctionCheck found = check_function(description, *each, at);
+            FunctionCheckOptions options;
+            options.most_calls = 1000;
+            const FunctionCheck found = check_function(description, *recorded[number], at, options);
             check(found.wrong == 0 && found.refuted.empty(), title + " contradicts a recording");
+            // Addresses tell the same, but not in which copy of a block execution was.
+            const RecordedWays ways =
+                count_ways(description, *recordings[number].store, *recordings[number].mapping);
+            check(ways.refuted.empty(), title + " takes a way that the code does not have");
+            for (const auto &[way, seen] : found.ways)
+                if (const auto counted = ways.ways.find(way); counted != ways.ways.end())
+                {
+                    ++exact;
+                    check(counted->second.count == seen.count,
+                          title + ": way " + std::to_string(way.way) + " out of block " +
+                              std::to_string(way.node) + " was taken " +
+                              std::to_string(seen.count) + " times, and not " +
+                              std::to_string(counted->second.count));
+                }
+                else
+                {
+                    ++uncertain;
+                    check(ways.uncertain.count(way) != 0,
+                          title + " has a way that is not recorded");
+                }
+            for (const auto &[way, seen] : ways.ways)
+                check(found.ways.count(way) != 0, title + " has a way that nobody takes");
             calls_of_function += found.calls;
             equal += found.equal;
             for (const auto &[what, seen] : found.unknown)
                 reasons.insert(what.second);
             for (const auto &[way, seen] : found.ways)
-                taken.insert(way);
+                if (description.answers.count(way) != 0)
+                    taken.insert(way);
         }
         calls += calls_of_function;
         // A compiler that optimizes knows the result of `seven`.
@@ -647,9 +673,10 @@ void test_recordings(const Build &build, const std::filesystem::path &directory)
             }
         check(taken.size() == 1 && others == 1, title + " has two ways");
     }
-    std::printf("%s: %zu functions, %llu recorded calls, %llu equal values\n", build.name.c_str(),
-                all.size(), static_cast<unsigned long long>(calls),
-                static_cast<unsigned long long>(equal));
+    std::printf("%s: %zu functions, %llu recorded calls, %llu equal values, %zu ways counted "
+                "exactly and %zu not\n",
+                build.name.c_str(), all.size(), static_cast<unsigned long long>(calls),
+                static_cast<unsigned long long>(equal), exact, uncertain);
 }
 } // namespace
 

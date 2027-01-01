@@ -265,6 +265,35 @@ A return into code that is left out ends the call.
 No part of a model depends on a recording. The comparison can only show that a model is
 wrong. It cannot remove a way that no recorded call took.
 
+### Recorded ways
+
+Not every call can be followed when there are millions. The addresses of all executed
+instructions are compared instead, for the whole recording: the last instruction of a block,
+and the one that the same thread executed after it. After a call, the first instruction of the
+next block counts.
+
+This counts every way exactly that is the only one between two addresses. Copies of a block
+have the same addresses, and so have the parts of an instruction that repeats itself. There,
+the calls that were followed tell the way. When a recording has a step that none of them
+shows, another call is followed that has it.
+
+A step between two addresses for which the model has no way refutes the model. So does a block
+that was executed although nothing leads to it. Every proof that a way is impossible is
+compared with every recorded execution in this way.
+
+### Labels
+
+Each way has one of three labels:
+
+| Label | Meaning |
+|---|---|
+| `recorded` | At least one recording shows it, with how often, and the event of the first time |
+| `proved` | No recording shows it, but there is [an input](#inputs-that-take-a-way) that takes it |
+| `unknown` | Neither of them, with the reason |
+
+A block has the best label of the ways that lead to it. The start of the function is recorded
+when one of its calls is.
+
 ## Proof and assumptions
 
 **Proved:** what a loop does not change, by induction over all of its edges, with the rules of
@@ -297,9 +326,21 @@ step of the code was changed at a time, and a model made from it. 430 of 585 suc
 contradict a recorded call. The others have the same result for the recorded inputs, such as
 an overflow that never happens.
 
-**Assumed:** what the list of assumptions says.
+Every input that was found for a way of a random function is also given to the function itself,
+which takes the same ways. Random inputs take a way for which none was found in about 1 of 100
+cases. In the functions with recordings, every recorded way also has an input, which was found
+without the recordings. Each recorded way was then called impossible, one at a time, and a
+recording refuted that whenever no other way leads to the same block.
+
+**Assumed:** what the list of assumptions says. An input with results of calls is a proof only
+when the called functions can return them.
 
 ## Limits
+
+- One thread executes the function. When another one changes memory meanwhile, a way can be
+  taken that the model calls impossible, or for which no input is found. An example is the
+  second round of a loop that repeats an exchange until nobody disturbs it.
+- When several functions share code, each of them counts all executions of it.
 
 - A loop has no closed form. Its variables tell what one round does.
 - A choice between many ways makes long terms.
@@ -324,6 +365,8 @@ an overflow that never happens.
 | Memory after calls and loops | `src/symbolic/memory/changes.cpp` |
 | Recorded calls | `src/symbolic/recordings/recorded_calls.cpp` |
 | Their comparison with a model | `src/symbolic/recordings/function_check.cpp` |
+| Recorded ways | `src/symbolic/recordings/recorded_ways.cpp` |
+| Labels | `src/symbolic/recordings/labels.cpp` |
 | Test with recordings | `chernobog.symbolic_functions`. The option `--missed` lists changed steps whose model does not contradict a recording. `chernobog_symbolic_check --models` compares [other programs](../../development/testing.md#models-of-functions-against-recordings) |
 | Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible. `--questions` after that tells how long each question took, and how it was answered. `--witnesses COUNT` searches inputs for the ways of so many random functions, and `--show-witnesses SEED` tells for one of them which way has none |
 | Test with sources | `chernobog.symbolic_samples`, for [`samples.c`](../../../tests/fixtures/symbolic/README.md) |

@@ -1,4 +1,5 @@
 #include "recorded_calls.hpp"
+#include "section_addresses.hpp"
 #include "trace/accesses.hpp"
 #include "trace/calls.hpp"
 #include "trace/invocations.hpp"
@@ -447,27 +448,20 @@ void RecordedCalls::find_jumps(trace::Progress *progress)
             const size_t segment = segments[number];
             const trace::Store::Segment &place = store_.segments()[segment];
             const std::shared_ptr<const trace::Section> section = store_.section(segment, false);
-            const trace::rxt::Forms &forms = store_.lane(place.lane).forms;
-            const uint64_t lane_event = store_.instruction_of(place.first);
-            const auto find_address = [&](uint32_t position)
-            {
-                return mapping_.find_address(
-                    place.lane, lane_event + position, store_.history().start(segment).space,
-                    forms[section->chunk.forms()[section->path[position]]].address);
-            };
+            SectionAddresses addresses(store_, mapping_, segment, *section);
             std::vector<std::pair<size_t, uint64_t>> found;
             for (const uint32_t position : query.positions(segment, section))
             {
                 // What comes before the chunk is another question, and not worth it.
                 if (position == section->span_at(position).begin)
                     continue;
-                const std::optional<uint64_t> address = find_address(position);
+                const std::optional<uint64_t> address = addresses.find(position);
                 const auto start = address ? starts_.find(*address) : starts_.end();
                 if (start == starts_.end())
                     continue;
                 const Function &function = functions_[start->second];
                 const uint64_t event = place.first + position;
-                const std::optional<uint64_t> before = find_address(position - 1);
+                const std::optional<uint64_t> before = addresses.find(position - 1);
                 if (!std::binary_search(function.calls.begin(), function.calls.end(), event) &&
                     (!before || function.instructions.count(*before) == 0))
                     found.emplace_back(start->second, event);
@@ -480,6 +474,19 @@ void RecordedCalls::find_jumps(trace::Progress *progress)
         functions_[function].calls.push_back(event);
     for (Function &function : functions_)
         std::sort(function.calls.begin(), function.calls.end());
+}
+
+std::optional<uint64_t> RecordedCalls::find(size_t function, uint64_t event) const
+{
+    const std::vector<uint64_t> &calls = functions_.at(function).calls;
+    const trace::Invocations &all = store_.invocations();
+    if (const uint64_t number = all.at(event); number != 0)
+        if (const std::optional<uint64_t> first = all.get(number).first;
+            first && std::binary_search(calls.begin(), calls.end(), *first))
+            return first;
+    // After a jump from another function, no call began here.
+    const auto next = std::upper_bound(calls.begin(), calls.end(), event);
+    return next == calls.begin() ? std::nullopt : std::optional(*std::prev(next));
 }
 
 RecordedRun RecordedCalls::read(size_t function, uint64_t event, size_t most_instructions) const
