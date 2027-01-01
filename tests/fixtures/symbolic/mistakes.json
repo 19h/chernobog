@@ -971,5 +971,110 @@
     "old": "                                           { return !model_->nodes[edge.target].is_reached; }),",
     "new": "                                           { return edge.target == ~uint32_t(0); }),",
     "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a shorter term needs no proof",
+    "file": "src/symbolic/simplify/shorten.cpp",
+    "old": "        ask_different(t_, before, after, limits_for_guesses()) == Answer::impossible;",
+    "new": "        ask_different(t_, before, after, limits_for_guesses()) != Answer::unknown;",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "an operation with one operand disappears",
+    "file": "src/symbolic/simplify/shorten.cpp",
+    "old": "    return of.size() < term->of.size() && of.size() == 1",
+    "new": "    return of.size() == 1",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "an operand that became a part of another one is still there",
+    "file": "src/symbolic/simplify/shorten.cpp",
+    "old": "                of.erase(of.begin() + ptrdiff_t(other));\n                // The result can belong together with one that did not fit before.\n                other = at + 1;",
+    "new": "                ++other;",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "nobody looks for sums in the operands of another one",
+    "file": "src/symbolic/simplify/shorten.cpp",
+    "old": "        of.push_back((*this)(operand));",
+    "new": "        of.push_back(operand);",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "a term stays in the long form that was found first",
+    "file": "src/symbolic/simplify/shorten.cpp",
+    "old": "                return search_sum(guess->result);",
+    "new": "                return guess->result;",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "the highest bits of a register are left out although something uses them",
+    "file": "src/symbolic/simplify/conditions.cpp",
+    "old": "                    std::max(use.bits, term->op == Op::extract ? uint32_t(term->value) + term->bits",
+    "new": "                    std::max(use.bits, term->op == Op::extract ? uint32_t(term->bits)",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "bits in the middle of a register are looked at together with those below them",
+    "file": "src/symbolic/simplify/conditions.cpp",
+    "old": "                use.is_middle |= term->op == Op::extract && term->value != 0;",
+    "new": "",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "a part decides although there is another one",
+    "file": "src/symbolic/simplify/conditions.cpp",
+    "old": "        if (open.size() == 1 && term != condition && term->bits >= 8 && term->bits <= 64)",
+    "new": "        if (term != condition && term->bits >= 8 && term->bits <= 64)",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "a range has one value too many",
+    "file": "src/symbolic/simplify/conditions.cpp",
+    "old": "    guess.range = {bits, (before + 1) & mask, (last - before - 1) & mask};",
+    "new": "    guess.range = {bits, (before + 1) & mask, (last - before) & mask};",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "a condition without an example that refutes it is never true",
+    "file": "src/symbolic/simplify/conditions.cpp",
+    "old": "            guess.always = !which;",
+    "new": "            guess.always = which;",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "numbers below a limit are those up to it",
+    "file": "src/symbolic/simplify/conditions.cpp",
+    "old": "    if (first == 0)\n        return terms.below(value, number(last + 1));",
+    "new": "    if (first == 0)\n        return terms.below(value, number(last));",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "a range around zero has no sign",
+    "file": "src/symbolic/simplify/conditions.cpp",
+    "old": "    const bool is_signed = range.wraps() && (first ^ sign) < (last ^ sign);",
+    "new": "    const bool is_signed = false;",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "the opposite of a bit is the bit",
+    "file": "src/symbolic/simplify/sums.cpp",
+    "old": "            return combine(mba_smt::Op::Sub, number(1), convert_bit(bit->of[0]));",
+    "new": "            return convert_bit(bit->of[0]);",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "nobody knows that a bit belongs to a register",
+    "file": "src/symbolic/simplify/sums.cpp",
+    "old": "        while ((part->op == Op::extract || part->op == Op::zero_extend ||",
+    "new": "        while ((part->op == Op::zero_extend ||",
+    "tests": ["chernobog_symbolic_simplify_tests"]
+  },
+  {
+    "name": "a number with a single bit below it is no sum",
+    "file": "src/symbolic/simplify/sums.cpp",
+    "old": "            if (low > most_joined)",
+    "new": "            if (low > 0)",
+    "tests": ["chernobog_symbolic_simplify_tests"]
   }
 ]

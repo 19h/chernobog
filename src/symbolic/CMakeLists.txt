@@ -23,6 +23,9 @@ add_library(
     memory/rules.cpp
     prove/question.cpp
     prove/search.cpp
+    simplify/conditions.cpp
+    simplify/shorten.cpp
+    simplify/sums.cpp
     terms/evaluate.cpp
     terms/ranges.cpp
     terms/rules.cpp
@@ -31,7 +34,7 @@ add_library(
 target_link_libraries(
     chernobog_symbolic_terms
     PUBLIC chernobog_symbolic_core
-    PRIVATE libz3)
+    PRIVATE libz3 chernobog_mba_smt_core)
 target_include_directories(chernobog_symbolic_terms SYSTEM PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
 
 # The comparison with execution recordings.
@@ -85,6 +88,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_symbolic_sample_tests PRIVATE chernobog_symbolic_recordings)
     add_test(NAME chernobog.symbolic_samples COMMAND chernobog_symbolic_sample_tests
                                                      "${_symbolic_tests}/fixtures/symbolic/samples")
+    add_executable(chernobog_symbolic_simplify_tests
+                   "${_symbolic_tests}/symbolic_simplify_tests.cpp")
+    target_link_libraries(chernobog_symbolic_simplify_tests PRIVATE chernobog_symbolic_terms)
+    add_test(NAME chernobog.symbolic_simplify COMMAND chernobog_symbolic_simplify_tests)
     add_executable(chernobog_symbolic_term_tests "${_symbolic_tests}/symbolic_term_tests.cpp")
     target_link_libraries(chernobog_symbolic_term_tests PRIVATE chernobog_symbolic_terms
                                                                 Threads::Threads)
