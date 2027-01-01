@@ -420,6 +420,27 @@
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
+    "name": "nobody gets the addresses that a variable has",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            escape(t_.add(value, at->second));",
+    "new": "            (void)value;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable that gets the value of another one is given away alone",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "        for (size_t count = 0; count != known_.given_variables.size();)",
+    "new": "        for (size_t count = 0; count == 0 && !known_.given_variables.empty();)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable with a number added to it is given away without it",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            escape(t_.add(value, at->second));",
+    "new": "            escape(value);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
     "name": "a node is entered after the one before it is gone",
     "file": "src/symbolic/explore/explorer.cpp",
     "old": "            if (!model_->nodes[entry.dominator].is_reached)\n                return false;",

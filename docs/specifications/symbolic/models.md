@@ -89,7 +89,9 @@ A function that is not finished after 80 passes has no model.
 
 An address of the frame is given away as an argument, or when it is stored where others can
 read it. All bytes of the frame from there on count as given away. The frame begins at the
-lowest address that the function uses for it, and has at least 4,096 bytes.
+lowest address that the function uses for it, and has at least 4,096 bytes. When a variable is
+given away, so are the addresses that it gets on each way to its node, and those of other
+variables that it gets its value from.
 
 The database can know fewer arguments than the function has. An address of the frame is also
 given away when a call finds it in another register that the architecture uses for arguments:

@@ -581,6 +581,8 @@ class Shapes
                 wait(),
                 jump_to_two_places(),
                 use_a_saved_place(),
+                give_a_saved_place_away(),
+                give_from_loop_to_loop(),
                 load_after_other_rounds(),
                 use_on_one_way(),
                 replace_later(),
@@ -860,6 +862,106 @@ class Shapes
             branch(code, 1, is_clear(b, b.read({0, 8}), 2), 1, 2);
         }
         leave(code, 2, 64);
+        return code;
+    }
+
+    // Another function gets the address of a saved register. It comes from a variable of the
+    // outer loop, by way of one of the inner loop. Both are variables already when the counter
+    // shows that the call is possible.
+    static Code give_a_saved_place_away()
+    {
+        Code code = make_code("given in a loop", 9);
+        write(code, 0, 2, 0);
+        {
+            Builder b(code, code.blocks[0]);
+            const uint32_t place = enter(b);
+            b.store(place, b.read({first_saved * 8, 8}));
+            b.write(5 * 8, b.move(place, uint64_t(0) - 8));
+        }
+        go(code, 0, 1);
+        const auto ask = [&](Builder &b, uint64_t distance)
+        { return is_clear(b, b.load(b.move(b.read({3 * 8, 8}), distance), 64), 1); };
+        {
+            Builder b(code, code.blocks[1]);
+            b.write(8, b.read({5 * 8, 8}));
+        }
+        go(code, 1, 2);
+        add(code, 2, 2, 1);
+        branch(code, 2, below(code, 2, 2, 3), 4, 3);
+        {
+            Builder b(code, code.blocks[3]);
+            b.call(call(b, b.move(b.read({8, 8}), 8)));
+        }
+        go(code, 3, 4);
+        {
+            Builder b(code, code.blocks[4]);
+            branch(code, 4, ask(b, 0), 6, 5);
+        }
+        {
+            Builder b(code, code.blocks[5]);
+            b.write(8, b.load(b.read({3 * 8, 8}), 64));
+        }
+        go(code, 5, 6);
+        {
+            Builder b(code, code.blocks[6]);
+            branch(code, 6, ask(b, 8), 2, 7);
+        }
+        {
+            Builder b(code, code.blocks[7]);
+            const uint32_t other = b.load(b.move(b.read({3 * 8, 8}), 16), 64);
+            b.write(5 * 8, b.choose(ask(b, 24), b.read({5 * 8, 8}), other));
+        }
+        branch(code, 7, below(code, 7, 2, 9), 1, 8);
+        {
+            Builder b(code, code.blocks[8]);
+            b.write(first_saved * 8, b.load(b.move(b.read({stack_offset, 8}), 32), 64));
+        }
+        leave(code, 8, 64);
+        return code;
+    }
+
+    // The same with three loops, one behind the other, which all have two entries. Only one entry
+    // of each has the address. Each loop has its own variable for it, and only the last one is
+    // given away.
+    static Code give_from_loop_to_loop()
+    {
+        Code code = make_code("given behind loops", 13);
+        const auto ask = [&](uint32_t block, uint32_t yes, uint32_t no)
+        {
+            Builder b(code, code.blocks[block]);
+            const uint32_t answer = b.load(b.move(b.read({3 * 8, 8}), block * 8), 64);
+            branch(code, block, is_clear(b, answer, 1), yes, no);
+        };
+        {
+            Builder b(code, code.blocks[0]);
+            b.store(enter(b), b.read({first_saved * 8, 8}));
+        }
+        const uint32_t numbers[] = {1, 4, 5};
+        for (uint32_t loop = 0; loop < 3; ++loop)
+        {
+            const uint32_t first = loop * 4;
+            ask(first, first + 1, first + 3);
+            {
+                Builder b(code, code.blocks[first + 1]);
+                b.write(numbers[loop] * 8, loop == 0 ? b.move(b.read({stack_offset, 8}), 24)
+                                                     : b.read({numbers[loop - 1] * 8, 8}));
+            }
+            go(code, first + 1, first + 2);
+            if (loop == 2)
+            {
+                Builder b(code, code.blocks[first + 2]);
+                Call other = call(b, b.move(b.read({numbers[loop] * 8, 8}), 8));
+                other.spoiled.clear();
+                b.call(other);
+            }
+            ask(first + 2, first + 3, first + 4);
+            ask(first + 3, first + 2, first + 4);
+        }
+        {
+            Builder b(code, code.blocks[12]);
+            b.write(first_saved * 8, b.load(b.move(b.read({stack_offset, 8}), 32), 64));
+        }
+        leave(code, 12, 64);
         return code;
     }
 

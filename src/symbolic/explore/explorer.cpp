@@ -102,6 +102,9 @@ struct Knowledge
     // belong to it, too.
     std::map<std::string, int64_t> escaped;
     std::set<Given> given;
+    // Variables that somebody else gets, with a number that is added to them. Each address that
+    // such a variable has on the way to its node is given away.
+    std::set<std::pair<std::string, uint64_t>> given_variables;
     uint64_t frame = least_frame;
     // Nodes that only edges back lead to.
     std::set<uint32_t> entered;
@@ -194,6 +197,7 @@ class Pass : public Effects
                 if (work_[node].ranges)
                     work_[node].ranges->forget();
             }
+        give_variables();
         // Nothing leads there at the moment, and the terms of the last pass are gone after this one.
         for (auto &[node, head] : known_.heads)
             if (!work_[node].start)
@@ -484,6 +488,13 @@ class Pass : public Effects
             escape(value->of[2]);
             return;
         }
+        const bool has_number =
+            value->op == Op::add && value->of.size() == 2 && value->of.back()->op == Op::number;
+        if (const Term variable = has_number ? value->of[0] : value;
+            variable->op == Op::input && model_->defined_in.count(variable) != 0 &&
+            results_.count(variable) == 0)
+            known_.given_variables.emplace(t_.name_of(variable),
+                                           has_number ? value->of.back()->value : 0);
         const std::optional<int64_t> lowest = find_lowest(value);
         const uint64_t length =
             lowest ? model_->regions.locate(value, 1, &ranges())->distance.length : 0;
@@ -500,6 +511,42 @@ class Pass : public Effects
             learn("node " + std::to_string(node_) + " gives away " + t_.name_of(object) +
                   (from == anywhere ? "" : " from " + std::to_string(from)));
         }
+    }
+
+    // The addresses that variables have when somebody else gets them. One that a loop has changed
+    // is not among them, because it can be any.
+    void give_variables()
+    {
+        // One of them can get the value of another one.
+        for (size_t count = 0; count != known_.given_variables.size();)
+        {
+            count = known_.given_variables.size();
+            for (uint32_t node : graph_.order())
+                for (const ModelEdge &edge : model_->nodes[node].edges)
+                    for (const Variable &variable : model_->nodes[edge.target].variables)
+                        if (variable.kind == Variable::Kind::value)
+                            give_variable(node, variable);
+        }
+    }
+    void give_variable(uint32_t node, const Variable &variable)
+    {
+        const std::string name = t_.name_of(variable.term);
+        auto at = known_.given_variables.lower_bound({name, 0});
+        if (at == known_.given_variables.end() || at->first != name)
+            return;
+        node_ = node;
+        const Term value = value_at_end(variable);
+        if (value->op != Op::input && !find_lowest(value))
+            return;
+        for (; at != known_.given_variables.end() && at->first == name; ++at)
+            escape(t_.add(value, at->second));
+    }
+    // What a variable gets from the node that was executed.
+    Term value_at_end(const Variable &variable)
+    {
+        const State &end = *model_->nodes[node_].end;
+        return variable.address ? t_.load(end.memory, variable.address, variable.place->size * 8)
+                                : end.read(*variable.place);
     }
 
     // The lowest byte of an object that a store through this address can change, below the
@@ -1525,7 +1572,6 @@ class Pass : public Effects
     void finish(uint32_t node, ModelEdge &edge)
     {
         const ModelNode &target = model_->nodes[edge.target];
-        const State &end = *model_->nodes[node].end;
         node_ = node;
         for (const Variable &variable : target.variables)
         {
@@ -1534,15 +1580,13 @@ class Pass : public Effects
                 edge.values.push_back(edge.goes_back ? t_.add(variable.term, 1) : t_.number(64, 0));
                 continue;
             }
-            const Term value = variable.address
-                                   ? t_.load(end.memory, variable.address, variable.place->size * 8)
-                                   : end.read(*variable.place);
+            const Term value = value_at_end(variable);
             edge.values.push_back(variable.kind == Variable::Kind::distance
                                       ? t_.subtract(value, variable.object)
                                       : t_.extract(value, 0, variable.term->bits));
         }
         if (target.memory)
-            edge.memory = end.memory;
+            edge.memory = model_->nodes[node].end->memory;
     }
 
     static constexpr uint32_t most_depth_of_facts = 60, most_nodes_of_facts = 100, most_growth = 6;
