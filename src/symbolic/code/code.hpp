@@ -187,6 +187,9 @@ struct Block
     bool has_all_targets = false;
 };
 const char *name_of(Block::End end);
+// The address of the instruction to which a step belongs, and for `Step::none` that of the last
+// one. Nothing for a block without instructions.
+std::optional<uint64_t> find_instruction(const Block &block, uint32_t step);
 
 struct Register
 {

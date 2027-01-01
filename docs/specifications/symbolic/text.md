@@ -13,24 +13,32 @@ optimization. The source has a loop around a `switch`, and sums that are hidden 
 operations:
 
 ```text
-u64 flat(u32 a1, u32 a2, u64 a3, u64 a4, u64 a5, u64 a6)
+u32 flat(u32 a, u32 b)
 {
-    if (a2 < a1) {
-        return a1 - a2 + 5;
+    if (b < a) {
+        return a - b + 5;
     }
-    return 2 * a2 + 5;
+    return 2 * b + 5;
 }
 ```
 
-And this is the loop of `digest`, for every `a2`:
+And this is `digest`, for every `size`:
 
 ```text
+// Assumed: data does not point into the frame.
+u32 digest(u8 *data, u32 size)
+{
+    u32 v1, i;
     v1 = 0x811c9dc5;
-    for (i = 0; i < a2; i = i + 1) {
-        v1 = 0x1000193 * (v1 ^ u8[a1 + i]);
+    for (i = 0; i < size; i = i + 1) {
+        v1 = 0x1000193 * (v1 ^ data[i]);
     }
     return v1;
+}
 ```
+
+`tests/fixtures/symbolic/obfuscated.txt` has all three functions of this file, and
+`tests/fixtures/symbolic/samples/` those of `samples.c` with and without optimization.
 
 ### Values
 
@@ -50,6 +58,31 @@ lose their highest bits.
 When the operands of an operation have different sizes, the shorter ones get zeros above them.
 So `a1 + i` has 64 bits when `a1` has 64 and `i` has 32.
 
+### Names and types
+
+Names, arguments and types come from the database, when the caller of this part gives them.
+Without them, parameters are `a1`, `a2` and so on, or have the name of their register, and
+addresses are `m_4010` or `f_4010`. Each name stands for one thing: another one with the same
+name gets a number, as in `count_2`.
+
+| Text | Meaning |
+|---|---|
+| `setting` | The value at an address with a name, in the size of its type |
+| `data[i]`, `*data` | An element behind a pointer |
+| `list->count`, `table[i].next` | A field |
+| `&list->next`, `&values[j + 1]` | The address of one |
+| `u32 *data` | A pointer to numbers of 32 bits. Other variables are numbers only |
+| `u64(data) + 3` | A sum counts bytes, never elements. A pointer to something larger than a byte is a number first |
+
+These are other ways to write an address, and say nothing else. A wrong type in the database
+makes the text odd, but never wrong: where it does not fit, there is an address such as
+`u16[u64(data) + 3]`.
+
+A variable of the decompiler that somebody has named gives its name to the variable that is at
+the same place: in the frame, or in the same register and written by the same instruction. One
+that gets its values on several ways has an instruction for each of them. When no instruction
+is the same, the name is not in the text.
+
 ### Operations
 
 They have the order of C. Brackets are also there where few people know that order.
@@ -68,6 +101,10 @@ They have the order of C. Brackets are also there where few people know that ord
 A shift by the size of the value or more gives 0, or the highest bit everywhere for `>>s`. A
 division by zero has no result.
 
+A number that is much shorter with an operator in front of it is written like that:
+`x & ~7`, `n - 8 * j`, `-8 - x`. A number that is only there when a bit is set is a product or
+a mask: `3 * x - 2 * (x & 1)`.
+
 ### Statements
 
 | Text | Meaning |
@@ -77,14 +114,17 @@ division by zero has no result.
 | `u32[x] = y;` | A store |
 | `v1 = f(x, y);` | A call. Only results that something uses are there. With several of them, each one is in its own register |
 | `v1 = (*x)(y);` | The same with a calculated target |
-| `f(x, rsi: &local_30);` | The database knows no argument in RSI, but the function finds an [address of the frame](models.md#loops) there |
-| `v1 = clock();` | What an instruction gets from elsewhere, such as a counter of the processor |
+| `v1 = f(x, y, ...);` | The database does not know how many [arguments](#possible-arguments) there are |
+| `f(x, rsi: &local_30);` | The database knows no argument in RSI, but the function finds an [address of the frame](models.md#loops) there. What an earlier call has left in a register is not listed |
+| `v1 = sys_getpid();` | A call of the system, with the number that it returns |
+| `v1 = __rdtsc();` | What an instruction gets from elsewhere, such as a counter of the processor |
 | `older = memory;`, `older.u8[x]` | All of memory as it is now, and a value from there later |
 | `return x;` | The way back to the caller |
-| `return (*x)(y);` | A jump out of the function, with the values in the registers for results |
+| `return f(x, ...);` | A jump to another function, with the registers for its arguments. That function returns to the caller |
 | `out rbx = x;` | A register that the caller expects unchanged, but is not |
 | `stop;` | The function does not go on |
 | `if`, `while`, `do`, `for`, `break`, `continue`, `goto` | As in C |
+| `// Assumed: ...` | What has to hold for the text, [in words](#proof-and-assumptions) |
 
 A `for` counts the rounds of its loop from 0. Its variable has the same meaning everywhere in
 the loop.
@@ -92,11 +132,22 @@ the loop.
 A variable can have no value on some ways. Then nothing depends on it there, and it can be any
 number.
 
+### Possible arguments
+
+When the database has no type for a function, it can have an argument in every register for
+arguments. The text has them in their order, up to the last one that this function has given a
+value. `...` stands for the others: they have what the caller or an earlier call has left
+there. `add_squares` calls `square(a, b, ...)`, although `square` has one parameter, because
+`b` is in the second register at that time. A parameter of this function counts as given.
+
+A parameter with fewer bits than its register is written by its name. This says nothing about
+the bits above it. When something uses the whole register, that one has a name of its own.
+
 ## What is left out
 
 | Left out | Reason |
 |---|---|
-| Stores to the frame that the function does not load again | Nobody can notice them, unless another function has an address below them |
+| Stores to the frame that the function does not load again | Nobody can notice them, unless another function has an address below them. A load through a pointer that can meet the store in any round of a loop keeps it |
 | Registers that are saved in the frame, and loaded from there at the end | They are the same for the caller |
 | Conditions after which everything is the same | Nothing depends on them. A condition stays when a loop ends with it and nothing limits the number of rounds |
 | Results of calls that nothing uses | The call itself stays |
@@ -129,9 +180,9 @@ comparison. This is `mixed` from the same file, without its first lines:
 
 | Source | Text |
 |---|---|
-| `((kind ^ 0x5a) - 0x5a + 2 * (~kind & 0x5a)) == 3` | `a3 == 0xffffff97` |
-| `(x ^ y) + 2 * (x & y)` | `a2 + a1` |
-| `(x \| 1) + (x & ~1u) + (x & 1) * 2 + (x \| 0) - (x & 1) + 1 - 1 + (~x & 1)` | `3 * a1 + ((a1 & 1) != 0 ? 0xfffffffe : 0) + 2` |
+| `((kind ^ 0x5a) - 0x5a + 2 * (~kind & 0x5a)) == 3` | `kind == 0xffffff97` |
+| `(x ^ y) + 2 * (x & y)` | `y + x` |
+| `(x \| 1) + (x & ~1u) + (x & 1) * 2 + (x \| 0) - (x & 1) + 1 - 1 + (~x & 1)` | `3 * x - 2 * (x & 1) + 2` |
 
 | Search | How it finds a result |
 |---|---|
@@ -148,11 +199,21 @@ computer. It can change how long a text is, but not what it means.
 ## Proof and assumptions
 
 **Assumed:** the same as for the [model](models.md#assumptions). The text has no assumptions of
-its own.
+its own. Comments in front of it have them in words, one line for each kind:
+
+| Comment | Assumption |
+|---|---|
+| `// Assumed: data does not point into the frame.` | **outside.** The pointer is named after the place where it comes from: a parameter, `the result of malloc`, `a register after f`, `a pointer from memory`, `an address of the program`, or `a calculated number` |
+| `// Assumed: f changes the frame only where it has an address of it.` | **kept**, for a call. For a store through a pointer, it is the same as **outside** |
+| `// Assumed: a calculated address in the frame stays there, at 0x401230.` | **inside**, with the blocks for which it was used |
+
+A line names six things at most, and the number of the others.
 
 **Tested:** the text is read again and executed next to the function with the same inputs.
 Every store that others can see, every call with its target, arguments and the memory that it
-finds, every result and the way out are compared. That covers the random functions that test the
+finds, every result and the way out are compared. So are possible arguments: those that are not
+in the text need to have what the caller or an earlier call has left. Random names and types
+are given to half of the texts, and the meaning has to stay the same. That covers the random functions that test the
 models, with nested loops, loops with several entries, a frame, pointers that meet, calls and
 tables of jumps. A variable that is used without a value gets a random one, and the results
 have to be the same.
@@ -165,16 +226,18 @@ have to become as short as before. Random conditions about a value of 8 bits are
 each of its values, and each one that is a range has to become one. Guesses that are wrong for
 one value of 2<sup>32</sup> have to fail in the proof.
 
+The texts of 48 functions with a known source are stored. Each new one has to be equal to it,
+and a variable with another name changes nothing but this name.
+
 ## Limits
 
-- Assumptions are not in the text.
 - A long expression that is used several times becomes a variable before the conditions behind
   which it is used. The text can therefore load from an address although the function does not
   do that there. The value has no effect then.
 - Functions in which many pointers can meet have long conditions about them. Single lines can
   have thousands of characters then.
-- Names of the database are used when the caller of this part gives them. Without them, names
-  are made from addresses.
+- Variables that point to something have its type only when they get it from a parameter, a
+  field or an address with a type.
 
 ## Source and tests
 
@@ -185,4 +248,6 @@ one value of 2<sup>32</sup> have to fail in the proof.
 | Sums and ranges | `src/symbolic/simplify/` |
 | Fewer statements | `src/symbolic/print/tidy.cpp` |
 | Text | `src/symbolic/print/writer.cpp`, `src/symbolic/print/expression.cpp` |
-| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, with the reader in `tests/symbolic_text.hpp` |
+| Names and types, and the fields at an address | `src/symbolic/print/names.cpp`, `src/symbolic/print/paths.cpp` |
+| Assumptions in words | `src/symbolic/print/assumed.cpp` |
+| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp` |

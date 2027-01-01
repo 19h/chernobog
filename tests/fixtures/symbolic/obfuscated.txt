@@ -1,0 +1,28 @@
+// Assumed: data does not point into the frame.
+u32 digest(u8 *data, u32 size)
+{
+    u32 v1, i;
+    v1 = 0x811c9dc5;
+    for (i = 0; i < size; i = i + 1) {
+        v1 = 0x1000193 * (v1 ^ data[i]);
+    }
+    return v1;
+}
+u32 flat(u32 a, u32 b)
+{
+    if (b < a) {
+        return a - b + 5;
+    }
+    return 2 * b + 5;
+}
+// Assumed: an address of the program does not point into the frame.
+u32 mixed(u32 x, u32 y, u32 kind)
+{
+    if (kind != 0xffffff97) {
+        if ((kind | 0x80000000) == 0xdeadbeef) {
+            return 3 * x - 2 * (x & 1) + 2;
+        }
+        return bias + (y ^ x);
+    }
+    return y + x;
+}

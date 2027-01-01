@@ -66,6 +66,10 @@ class Inputs : public RandomInputs
         behaves = random_.happens(2);
         // Far away from what small numbers and other pointers lead to.
         stack = 0x20000000 + (random_.next() & 0x3ffffff0) + bits / 8;
+        // The lower half of an address alone is an address, too, or it is not.
+        is_high = bits == 64 && mix(seed + 2) % 2 == 0;
+        if (is_high)
+            stack += 0x7ffd00000000;
         size_t count = 0;
         for (const Register *each : subject.registers)
         {
@@ -146,6 +150,8 @@ class Inputs : public RandomInputs
     // the frame, or to the place of a saved register whose address it gives away.
     bool behaves;
     uint64_t stack;
+    // No other number looks like an address of the stack by chance.
+    bool is_high;
     // In the order of `Subject::registers`.
     std::vector<Number> registers;
 
@@ -182,6 +188,7 @@ struct Trace
         std::vector<MaybeNumber> arguments;
         // All registers at the call, and afterwards.
         RegisterFile given, registers;
+        std::vector<Place> results;
         std::vector<std::pair<uint64_t, uint8_t>> writes;
     };
     std::vector<Visit> visits;
@@ -246,7 +253,8 @@ class Direct : public World
     void call(const Call &call, const MaybeNumber &target,
               const std::vector<MaybeNumber> &arguments, RegisterFile &registers) override
     {
-        Trace::Called called{call.name, target, memory, arguments, *given_, registers, {}};
+        Trace::Called called{call.name, target,    memory,       arguments,
+                             *given_,   registers, call.results, {}};
         memory = std::make_shared<Snapshot>(memory);
         const uint32_t bytes = subject_.code.address_bits / 8;
         const uint64_t stack = registers.read(subject_.stack())->low();
@@ -450,9 +458,10 @@ class Follower : public Outside
         for (size_t at = 0; at < arguments.size(); ++at)
             is_wrong = is_wrong || (called.arguments[at] &&
                                     evaluation.find(arguments[at]) != *called.arguments[at]);
-        for (const auto &[place, value] : effect.others)
-            if (const MaybeNumber given = called.given.read(place))
-                is_wrong = is_wrong || evaluation.find(value) != given;
+        for (const auto *values : {&effect.more, &effect.others})
+            for (const auto &[place, value] : *values)
+                if (const MaybeNumber given = called.given.read(place))
+                    is_wrong = is_wrong || evaluation.find(value) != given;
         for (size_t at = 0; at < results.size(); ++at)
             if (const MaybeNumber result = called.registers.read(effect.results[at].first))
                 results[at] = *result;
@@ -572,6 +581,8 @@ class Follower : public Outside
             for (const Effect &effect : node.effects)
                 if (is_any(effect.value) ||
                     std::any_of(effect.arguments.begin(), effect.arguments.end(), is_any) ||
+                    std::any_of(effect.more.begin(), effect.more.end(),
+                                [&](const auto &each) { return is_any(each.second); }) ||
                     std::any_of(effect.others.begin(), effect.others.end(),
                                 [&](const auto &each) { return is_any(each.second); }))
                     return true;

@@ -1,20 +1,18 @@
 #include "expression.hpp"
 #include <algorithm>
-#include <cstdio>
 #include <iterator>
 
 namespace chernobog::symbolic
 {
 namespace
 {
-std::string to_hexadecimal(uint64_t value)
-{
-    char text[24];
-    std::snprintf(text, sizeof text, "%llx", static_cast<unsigned long long>(value));
-    return text;
-}
-
 Token plain(std::string text) { return {Token::Kind::plain, std::move(text)}; }
+
+// A distance in the frame.
+int64_t signed_of(const Number &value)
+{
+    return value.bits() == 32 ? int64_t(int32_t(uint32_t(value.low()))) : int64_t(value.low());
+}
 
 void append(std::vector<Token> &to, std::vector<Token> more)
 {
@@ -29,6 +27,12 @@ bool is_free(Term term)
 }
 // Whether the text has the size of the term without a word about it.
 bool is_full(Term term) { return !is_free(term) && term->op != Op::zero_extend; }
+
+// Whether a number is easier to read with an operator in front of another one: `-8`, `~7`.
+bool is_easier(const Number &other, const Number &value)
+{
+    return 2 * other.to_text().size() <= value.to_text().size();
+}
 } // namespace
 
 std::string ExpressionWriter::type_of(uint32_t bits)
@@ -126,10 +130,10 @@ ExpressionWriter::Piece ExpressionWriter::write_plain(Term term) const
     case Op::number:
         return {{number(t_.number_of(term))}, Level::single, 0};
     case Op::address:
-        return write_address(term->value, bits);
+        return write_address(term->value, bits, true);
     case Op::input:
         if (term == stack_)
-            return write_slot(0);
+            return write_slot(0, true);
         return {{{Token::Kind::variable, name_variable_(term)}}, Level::single, bits};
     case Op::load:
         return write_load(term);
@@ -240,6 +244,10 @@ ExpressionWriter::Piece ExpressionWriter::write_sum(Term term) const
     {
         Term term = nullptr;
         bool is_negative = false;
+        // Of a product with a negative number, the same without the sign.
+        std::optional<Number> factor;
+        // Another way to write it.
+        std::optional<Piece> piece;
     };
     std::vector<Part> parts;
     Number constant(bits);
@@ -247,47 +255,61 @@ ExpressionWriter::Piece ExpressionWriter::write_sum(Term term) const
     bool has_stack = false;
     for (Term operand : term->of)
     {
-        const std::optional<Number> factor = operand->op == Op::multiply && operand->of.size() == 2
-                                                 ? t_.find_number(operand->of.back())
-                                                 : std::nullopt;
+        const std::optional<Number> factor =
+            operand->op == Op::multiply ? t_.find_number(operand->of.back()) : std::nullopt;
         if (const std::optional<Number> value = t_.find_number(operand))
             constant = *value;
         else if (operand->op == Op::address && !address && !has_stack)
             address = operand->value;
         else if (operand == stack_ && !address && !has_stack)
             has_stack = true;
-        else if (factor && factor->is_ones())
-            parts.push_back({operand->of[0], true});
+        else if (factor && factor->is_ones() && operand->of.size() == 2)
+            parts.push_back({operand->of[0], true, {}, {}});
+        else if (factor && is_easier(negate(*factor), *factor))
+            parts.push_back({operand, true, negate(*factor), {}});
+        else if (const auto bit = find_value_of_bit(operand))
+            parts.push_back({operand, bit->second, {}, write_bit(operand->of[0], bit->first)});
         else
-            parts.push_back({operand, false});
+            parts.push_back({operand, false, {}, {}});
     }
+    if (const std::optional<Path> path = paths_.find(term, 0))
+        return write_address_of(*path, bits);
     std::optional<Piece> result;
     if (address || has_stack)
     {
-        result = address ? write_address(*address + constant.low(), bits)
-                         : write_slot(int64_t(constant.low()));
+        result = address ? write_address(*address + constant.low(), bits, parts.empty())
+                         : write_slot(signed_of(constant), parts.empty());
         constant = Number(bits);
     }
     // `a + 4 * i + 8`.
     const auto rank = [](const Part &part)
     {
-        return part.is_negative                ? 3
-               : !is_full(part.term)           ? 2
-               : part.term->op == Op::multiply ? 1
-                                               : 0;
+        return part.is_negative                              ? 3
+               : !part.piece && !is_full(part.term)          ? 2
+               : part.piece || part.term->op == Op::multiply ? 1
+                                                             : 0;
     };
     std::stable_sort(parts.begin(), parts.end(),
                      [&](const Part &a, const Part &b) { return rank(a) < rank(b); });
     if (!result && !parts.empty() && parts[0].is_negative && !constant.is_zero())
     {
-        result = Piece{{number(constant)}, Level::single, 0};
+        result = is_easier(negate(constant), constant)
+                     ? Piece{{plain("-"), number(negate(constant))}, Level::prefix, 0}
+                     : Piece{{number(constant)}, Level::single, 0};
         constant = Number(bits);
     }
     for (const Part &part : parts)
     {
         const bool has_size = result && result->bits == bits;
-        Piece piece = has_size && part.term->op == Op::zero_extend ? write(part.term->of[0], false)
-                                                                   : write(part.term, !has_size);
+        const bool is_shorter = has_size && part.term->op == Op::zero_extend;
+        const Term shown = is_shorter ? part.term->of[0] : part.term;
+        Piece piece = part.piece    ? *part.piece
+                      : part.factor ? write_chain(shown->of, "*", Level::product, bits, part.factor)
+                                    : write(shown, !has_size);
+        // C would count elements here, and not bytes.
+        if (const Type *const target = names_.find_type(paths_.find_target(shown));
+            target && target->size != 1)
+            piece = cast(std::move(piece), shown->bits);
         if (result)
             result = join(std::move(*result), part.is_negative ? "-" : "+", std::move(piece),
                           Level::sum, bits);
@@ -311,10 +333,53 @@ ExpressionWriter::Piece ExpressionWriter::write_sum(Term term) const
     return *result;
 }
 
+std::optional<std::pair<Number, bool>> ExpressionWriter::find_value_of_bit(Term term) const
+{
+    if (term->op != Op::choose || term->of[0]->op != Op::extract)
+        return std::nullopt;
+    const std::optional<Number> yes = t_.find_number(term->of[1]), no = t_.find_number(term->of[2]);
+    const uint64_t place = term->of[0]->value;
+    if (!yes || !no || !no->is_zero() || place >= term->bits)
+        return std::nullopt;
+    // `x & 8`, or `5 * (x & 1)`.
+    Number same(term->bits);
+    same.set_bit(uint32_t(place), true);
+    const Number negative = negate(*yes);
+    if (*yes == same || (place == 0 && !is_easier(negative, *yes)))
+        return std::pair(*yes, false);
+    if (negative == same || place == 0)
+        return std::pair(negative, true);
+    return std::nullopt;
+}
+
+ExpressionWriter::Piece ExpressionWriter::write_bit(Term bit, const Number &value) const
+{
+    const Term whole = bit->of[0];
+    Number same(value.bits());
+    same.set_bit(uint32_t(bit->value), true);
+    Piece piece = write(whole, true);
+    if (whole->bits != value.bits())
+        piece = cast(std::move(piece), value.bits());
+    piece = join(std::move(piece), "&", {{number(same)}, Level::single, 0}, Level::bit_and,
+                 value.bits());
+    return value == same ? piece
+                         : join({{number(value)}, Level::single, 0}, "*", std::move(piece),
+                                Level::product, value.bits());
+}
+
 ExpressionWriter::Piece ExpressionWriter::write_chain(const std::vector<Term> &of,
                                                       const char *operation, Level level,
-                                                      uint32_t bits) const
+                                                      uint32_t bits,
+                                                      const std::optional<Number> &instead) const
 {
+    const auto write_number = [&](const Number &value) -> Piece
+    {
+        const bool is_bits = level == Level::bit_and;
+        const Number other = is_bits ? bit_not(value) : negate(value);
+        if ((is_bits || level == Level::product) && is_easier(other, value))
+            return {{plain(is_bits ? "~" : "-"), number(other)}, Level::prefix, 0};
+        return {{number(value)}, Level::single, 0};
+    };
     std::vector<Term> sorted = of;
     std::stable_sort(sorted.begin(), sorted.end(),
                      [](Term a, Term b) { return is_full(a) && !is_full(b); });
@@ -326,8 +391,10 @@ ExpressionWriter::Piece ExpressionWriter::write_chain(const std::vector<Term> &o
     for (Term operand : sorted)
     {
         const bool has_size = result && result->bits == bits;
-        Piece piece = has_size && operand->op == Op::zero_extend ? write(operand->of[0], false)
-                                                                 : write(operand, false);
+        const std::optional<Number> value = t_.find_number(operand);
+        Piece piece = value && bits > 1 ? write_number(instead ? *instead : *value)
+                      : has_size && operand->op == Op::zero_extend ? write(operand->of[0], false)
+                                                                   : write(operand, false);
         if (!has_size && piece.bits != bits && operand->op != Op::number)
             piece = write(operand, true);
         const uint32_t size = has_size || piece.bits == bits ? bits : 0;
@@ -487,76 +554,148 @@ ExpressionWriter::Piece ExpressionWriter::write_comparison(Term term, bool is_in
     return join(std::move(a), operation, std::move(b), level, 1);
 }
 
-ExpressionWriter::Piece ExpressionWriter::write_address(uint64_t address, uint32_t bits) const
+ExpressionWriter::Piece ExpressionWriter::write_item(const Names::Found &found, uint32_t bits,
+                                                     bool is_free,
+                                                     std::optional<uint64_t> address) const
 {
-    const std::optional<Names::Item> item = names_.find(address);
-    Piece result;
-    result.tokens.push_back(plain("&"));
-    result.tokens.push_back(
-        {Token::Kind::name, item ? item->name : "m_" + to_hexadecimal(address)});
-    result.level = Level::prefix;
-    result.bits = bits;
-    if (item && item->distance != 0)
+    Piece result{{plain("&"),
+                  {address ? Token::Kind::name : Token::Kind::variable, found.item->name, address}},
+                 Level::prefix,
+                 bits};
+    const Type *const type = names_.find_type(found.item->type);
+    // As for other pointers.
+    if (type && type->size != 1 && (!is_free || found.distance != 0))
+        result = cast(std::move(result), bits);
+    if (found.distance != 0)
         result = join(std::move(result), "+",
-                      {{number(Number(64, item->distance))}, Level::single, 0}, Level::sum, bits);
+                      {{number(Number(64, found.distance))}, Level::single, 0}, Level::sum, bits);
     return result;
 }
 
-ExpressionWriter::Piece ExpressionWriter::write_slot(int64_t distance) const
+ExpressionWriter::Piece ExpressionWriter::write_address(uint64_t address, uint32_t bits,
+                                                        bool is_free) const
 {
-    const std::optional<Names::Item> item = names_.find_slot(distance);
+    if (const std::optional<Names::Found> found = names_.find(address))
+        return write_item(*found, bits, is_free, address);
+    return {{plain("&"), {Token::Kind::name, "m_" + to_hexadecimal(address), address}},
+            Level::prefix,
+            bits};
+}
+
+ExpressionWriter::Piece ExpressionWriter::write_slot(int64_t distance, bool is_free) const
+{
+    if (const std::optional<Names::Found> found = names_.find_slot(distance))
+        return write_item(*found, stack_->bits, is_free, std::nullopt);
+    return {{plain("&"),
+             {Token::Kind::variable,
+              distance == 0  ? "return_address"
+              : distance < 0 ? "local_" + to_hexadecimal(uint64_t(0) - uint64_t(distance))
+                             : "stack_" + to_hexadecimal(uint64_t(distance))}},
+            Level::prefix,
+            stack_->bits};
+}
+
+ExpressionWriter::Piece ExpressionWriter::write_path(const Path &path, uint32_t bits) const
+{
     Piece result;
-    result.tokens.push_back(plain("&"));
-    result.tokens.push_back(
-        {Token::Kind::variable, item            ? item->name
-                                : distance == 0 ? "return_address"
-                                : distance < 0
-                                    ? "local_" + to_hexadecimal(uint64_t(0) - uint64_t(distance))
-                                    : "stack_" + to_hexadecimal(uint64_t(distance))});
-    result.level = Level::prefix;
-    result.bits = stack_->bits;
-    if (item && item->distance != 0)
-        result =
-            join(std::move(result), "+", {{number(Number(64, item->distance))}, Level::single, 0},
-                 Level::sum, stack_->bits);
+    size_t next = 0;
+    if (path.item)
+        result.tokens.push_back({path.address ? Token::Kind::name : Token::Kind::variable,
+                                 path.item->name, path.address});
+    else
+    {
+        result = write(path.base, true);
+        const std::optional<Number> number = t_.find_number(path.steps.at(0).index);
+        const bool is_first = number && number->is_zero();
+        if (is_first && path.steps.size() == 1)
+        {
+            result = enclose(std::move(result), Level::prefix);
+            result.tokens.insert(result.tokens.begin(), plain("*"));
+            result.level = Level::prefix;
+            result.bits = bits;
+            return result;
+        }
+        result = enclose(std::move(result), Level::single);
+        if (is_first)
+        {
+            result.tokens.push_back(plain("->"));
+            result.tokens.push_back({Token::Kind::field, path.steps[1].field->name});
+            next = 2;
+        }
+    }
+    for (; next < path.steps.size(); ++next)
+        if (const Path::Step &step = path.steps[next]; step.field)
+        {
+            result.tokens.push_back(plain("."));
+            result.tokens.push_back({Token::Kind::field, step.field->name});
+        }
+        else
+        {
+            result.tokens.push_back(plain("["));
+            append(result.tokens, write(step.index));
+            result.tokens.push_back(plain("]"));
+        }
+    result.level = Level::single;
+    result.bits = bits;
     return result;
+}
+
+ExpressionWriter::Piece ExpressionWriter::write_address_of(const Path &path, uint32_t bits) const
+{
+    Piece result = enclose(write_path(path, bits), Level::prefix);
+    result.tokens.insert(result.tokens.begin(), plain("&"));
+    result.level = Level::prefix;
+    return result;
+}
+
+std::string ExpressionWriter::type_of(Term variable) const
+{
+    const uint32_t target = paths_.find_target(variable);
+    return target == Type::none ? type_of(variable->bits) + " " : names_.to_text(target) + "*";
 }
 
 ExpressionWriter::Piece ExpressionWriter::write_load(Term term) const
 {
-    Piece result{write_place(term->of[1], term->bits), Level::single, term->bits};
-    if (term->of[0] != memory_)
-    {
-        result.tokens.insert(result.tokens.begin(), plain("."));
-        result.tokens.insert(result.tokens.begin(),
-                             {Token::Kind::variable, name_variable_(term->of[0])});
-    }
+    const Term address = term->of[1];
+    const uint32_t bits = term->bits;
+    if (term->of[0] == memory_)
+        return write_place(address, bits);
+    Piece result = write_numbers(address, bits);
+    result.tokens.insert(result.tokens.begin(), plain("."));
+    result.tokens.insert(result.tokens.begin(),
+                         {Token::Kind::variable, name_variable_(term->of[0])});
     return result;
 }
 
-std::vector<Token> ExpressionWriter::write_place(Term address, uint32_t bits) const
+ExpressionWriter::Piece ExpressionWriter::write_place(Term address, uint32_t bits) const
 {
-    std::optional<Names::Item> item;
-    if (const std::optional<uint64_t> found = find_address(address))
-        item = names_.find(*found);
-    else if (const std::optional<int64_t> distance = find_distance(address))
-        item = names_.find_slot(*distance);
-    if (item && item->distance == 0 && item->size * 8 == bits)
-        return {{Token::Kind::variable, item->name}};
-    std::vector<Token> tokens{{Token::Kind::type, type_of(bits)}, plain("[")};
-    append(tokens, write(address, false).tokens);
-    tokens.push_back(plain("]"));
-    return tokens;
+    if (bits % 8 == 0)
+        if (const std::optional<Path> path = paths_.find(address, bits / 8))
+            return write_path(*path, bits);
+    return write_numbers(address, bits);
+}
+
+ExpressionWriter::Piece ExpressionWriter::write_numbers(Term address, uint32_t bits) const
+{
+    Piece result{{{Token::Kind::type, type_of(bits)}, plain("[")}, Level::single, bits};
+    // Several fields can begin there. The one with this size is meant.
+    std::optional<Path> path;
+    if (bits % 8 == 0 && paths_.find(address, 0))
+        path = paths_.find(address, bits / 8);
+    append(result.tokens,
+           (path ? write_address_of(*path, address->bits) : write(address, false)).tokens);
+    result.tokens.push_back(plain("]"));
+    return result;
 }
 
 std::vector<Token> ExpressionWriter::write_target(Term target) const
 {
     if (const std::optional<uint64_t> address = find_address(target))
     {
-        const std::optional<Names::Item> item = names_.find(*address);
-        if (item && item->distance == 0)
-            return {{Token::Kind::name, item->name}};
-        return {{Token::Kind::name, "f_" + to_hexadecimal(*address)}};
+        const std::optional<Names::Found> found = names_.find(*address);
+        if (found && found->distance == 0)
+            return {{Token::Kind::name, found->item->name, address}};
+        return {{Token::Kind::name, "f_" + to_hexadecimal(*address), address}};
     }
     std::vector<Token> tokens{plain("(*")};
     append(tokens, enclose(write(target, false), Level::prefix).tokens);
@@ -580,8 +719,7 @@ std::optional<int64_t> ExpressionWriter::find_distance(Term term) const
         return 0;
     if (term->op == Op::add && term->of.size() == 2 && term->of[0] == stack_)
         if (const std::optional<Number> distance = t_.find_number(term->of[1]))
-            return term->bits == 32 ? int64_t(int32_t(uint32_t(distance->low())))
-                                    : int64_t(distance->low());
+            return signed_of(*distance);
     return std::nullopt;
 }
 } // namespace chernobog::symbolic

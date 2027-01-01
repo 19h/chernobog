@@ -406,6 +406,20 @@
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
+    "name": "nobody counts the jumps of a text",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            ++result_.jumps;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a pointer meets a hidden store only in the same round",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        const bool has_range = own && own->is_inside && !own->distance.is_all();",
+    "new": "        const bool has_range = false;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
     "name": "a node is entered after the one before it is gone",
     "file": "src/symbolic/explore/explorer.cpp",
     "old": "            if (!model_->nodes[entry.dominator].is_reached)\n                return false;",
@@ -1038,7 +1052,7 @@
   {
     "name": "a load from an unknown place reads nothing from the frame",
     "file": "src/symbolic/print/outline.cpp",
-    "old": "                    return !model_.regions.are_apart(place.first, place.second, effect.address,\n                                                     size);",
+    "old": "                    return !model_.regions.are_apart(place.first, place.second, start, reached);",
     "new": "                    return false;",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
@@ -1094,8 +1108,8 @@
   {
     "name": "an address in another register of a call shows nothing of the frame",
     "file": "src/symbolic/print/outline.cpp",
-    "old": "                    for (const auto &[place, value] : effect.others)\n                        show(value);",
-    "new": "                    for (const auto &[place, value] : effect.others)\n                        show(place.size == 0 ? value : nullptr);",
+    "old": "                    for (const auto *values : {&effect.more, &effect.others})",
+    "new": "                    for (const auto *values : {&effect.more})",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -1264,7 +1278,7 @@
     "file": "src/symbolic/print/expression.cpp",
     "old": "        return cast(write(term->of[0], true), bits, 's');",
     "new": "        return cast(write(term->of[0], true), bits);",
-    "tests": ["chernobog_symbolic_explore_tests"]
+    "tests": ["chernobog_symbolic_print_tests"]
   },
   {
     "name": "a comparison with exchanged sides keeps its direction",
@@ -1365,10 +1379,122 @@
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
+    "name": "parameters that nothing uses are missing in front of others",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            for (auto &[type, name] : unused)\n                add_parameter(std::move(type), name);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "two things have the same name",
+    "file": "src/symbolic/print/names.cpp",
+    "old": "!has_part && used.insert(name).second;",
+    "new": "!has_part && (used.insert(name).second || name.size() > 2);",
+    "tests": ["chernobog_symbolic_print_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a word with another meaning is a name",
+    "file": "src/symbolic/print/names.cpp",
+    "old": "    return !has_meaning(name) && !has_part &&",
+    "new": "    return !has_part &&",
+    "tests": ["chernobog_symbolic_print_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable seems to have a field",
+    "file": "src/symbolic/print/names.cpp",
+    "old": "    return !has_meaning(name) && !has_part &&",
+    "new": "    return !has_meaning(name) &&",
+    "tests": ["chernobog_symbolic_print_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a pointer to an array leads to all of it",
+    "file": "src/symbolic/print/names.cpp",
+    "old": "    return found && found->kind == Type::Kind::pointer ? enter_arrays(found->of) : Type::none;",
+    "new": "    return found && found->kind == Type::Kind::pointer ? found->of : Type::none;",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "an element in front of the first one is the first one",
+    "file": "src/symbolic/print/paths.cpp",
+    "old": "        rest += width;\n        --number;",
+    "new": "        rest += width;",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a part of an address that no element has is forgotten",
+    "file": "src/symbolic/print/paths.cpp",
+    "old": "        else\n            others.push_back(part);",
+    "new": "        else if (part.factor < 0)\n            others.push_back(part);",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a field begins where its structure does",
+    "file": "src/symbolic/print/paths.cpp",
+    "old": "            const int64_t rest = distance - int64_t(field.distance);",
+    "new": "            const int64_t rest = distance - int64_t(field.distance == 4 ? 0 : field.distance);",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a field can be larger than what is read there",
+    "file": "src/symbolic/print/paths.cpp",
+    "old": "                   : here->size == size &&\n",
+    "new": "                   : here->size >= size &&\n",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a field that does not fit stays in front of the next one",
+    "file": "src/symbolic/print/paths.cpp",
+    "old": "            path.steps.resize(count);\n        }",
+    "new": "        }",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "an index counts from another address than the array",
+    "file": "src/symbolic/print/paths.cpp",
+    "old": "                    find_in_item(found, int64_t(found->distance) + constant - place, rest, size))",
+    "new": "                    find_in_item(found, int64_t(found->distance), rest, size))",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a pointer with a number leads to its first element",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        const bool is_first = number && number->is_zero();",
+    "new": "        const bool is_first = number.has_value();",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a sum counts elements",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "            target && target->size != 1)",
+    "new": "            target && target->size > 16)",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a small distance in something with a name is missing",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "    if (found.distance != 0)\n        result = join(",
+    "new": "    if (found.distance > 4)\n        result = join(",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "an address in something with a name counts elements",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "    if (type && type->size != 1 && (!is_free || found.distance != 0))",
+    "new": "    if (type && type->size != 1 && !is_free)",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "an address in older memory names another field",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "    if (bits % 8 == 0 && paths_.find(address, 0))",
+    "new": "    if (bits % 8 != 0 && paths_.find(address, 0))",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
     "name": "a shorter term needs no proof",
     "file": "src/symbolic/simplify/shorten.cpp",
-    "old": "        ask_different(t_, before, after, limits_for_guesses()) == Answer::impossible;",
-    "new": "        ask_different(t_, before, after, limits_for_guesses()) != Answer::unknown;",
+    "old": "        ask_different(t_, before, after, limits_for_guesses(patience)) == Answer::impossible;",
+    "new": "        ask_different(t_, before, after, limits_for_guesses(patience)) != Answer::unknown;",
     "tests": ["chernobog_symbolic_simplify_tests"]
   },
   {
@@ -1470,6 +1596,13 @@
     "tests": ["chernobog_symbolic_simplify_tests"]
   },
   {
+    "name": "nobody looks for shorter terms",
+    "file": "src/symbolic/simplify/shorten.cpp",
+    "old": "    const Term shorter = term->bits == 1 ? shorten_condition(term) : shorten_sum(term);",
+    "new": "    const Term shorter = term;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
     "name": "nobody checks where more arguments are",
     "file": "src/symbolic/code/code.cpp",
     "old": "{&call.more, &call.results, &call.spoiled})",
@@ -1491,6 +1624,13 @@
     "tests": ["chernobog_symbolic_code_tests"]
   },
   {
+    "name": "an address in a register for more arguments stays secret",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            escape(effect.more.back().second);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
     "name": "a known argument can be another one, too",
     "file": "src/symbolic/ida/instructions.cpp",
     "old": "                                 [&](const Place &other) { return other.overlaps(place); }))",
@@ -1505,10 +1645,297 @@
     "tests": ["chernobog_symbolic_rule_tests"]
   },
   {
+    "name": "an address in a register for more arguments shows nothing of the frame",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                    for (const auto *values : {&effect.more, &effect.others})",
+    "new": "                    for (const auto *values : {&effect.others})",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "arguments end at the first one that was left there",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        size_t count = values.size();\n        while (count != 0 && is_left(values[count - 1].first, values[count - 1].second))\n            --count;",
+    "new": "        size_t count = 0;\n        while (count != values.size() && !is_left(values[count].first, values[count].second))\n            ++count;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the result of a call is left there",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                                    [&](const Place &each) { return each.overlaps(place); }) &&",
+    "new": "                                    [&](const Place &) { return false; }) &&",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what a call leaves in one register is left in all",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                           { return each.second == input && part_of(each.first, input) == next; });",
+    "new": "                           { return each.second == input; });",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "only one of two values was left there",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                add(next->of[2]);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable of a loop has what was left there",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                add(part_of(*variable->place, model_.nodes[from].edges[at].values[number]));",
+    "new": "                (void)from, (void)at, (void)number;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a parameter is what the caller has left there",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        { return !each.is_guess && each.place && each.place->overlaps(place); };",
+    "new": "        { return each.is_guess && each.place && each.place->overlaps(place); };",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "any argument is the parameter in its register",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        if (value == model_.start.read(place))",
+    "new": "        if (value)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a jump to another function passes results",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        for (const Place &place : jumps ? signature_.passed : signature_.results)",
+    "new": "        for (const Place &place : signature_.results)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a jump to another function has all arguments",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        results.has_more = results.count < results.values.size();",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a call without a type has all arguments",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                statement.has_more = passed < effect.more.size();",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a way that goes on forgets what are results",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "        way.result_count = after.result_count;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
     "name": "nobody compares registers for more arguments",
     "file": "src/symbolic/recordings/function_check.cpp",
     "old": "        for (const auto *values : {&effect.more, &effect.others})",
     "new": "        for (const auto *values : {&effect.others})",
     "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the negative form of a number has no sign",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "            return {{plain(is_bits ? \"~\" : \"-\"), number(other)}, Level::prefix, 0};",
+    "new": "            return {{number(other)}, Level::prefix, 0};",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a negative number at the start of a sum has no sign",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "                     ? Piece{{plain(\"-\"), number(negate(constant))}, Level::prefix, 0}",
+    "new": "                     ? Piece{{number(negate(constant))}, Level::prefix, 0}",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a product with a negative number is added",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "            parts.push_back({operand, true, negate(*factor), {}});",
+    "new": "            parts.push_back({operand, false, negate(*factor), {}});",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a product keeps its number without the sign",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "                      : part.factor ? write_chain(shown->of, \"*\", Level::product, bits, part.factor)",
+    "new": "                      : part.factor ? write_chain(shown->of, \"*\", Level::product, bits)",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a number for a bit is the mask of the bit",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "    return value == same ? piece",
+    "new": "    return value.bits() != 0 ? piece",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a negative number for a bit is added",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        return std::pair(negative, true);",
+    "new": "        return std::pair(negative, false);",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "every bit has the value 1",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "    if (*yes == same || (place == 0 && !is_easier(negative, *yes)))",
+    "new": "    if (*yes == same || !is_easier(negative, *yes))",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "there is nothing without a bit",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "    if (!yes || !no || !no->is_zero() || place >= term->bits)",
+    "new": "    if (!yes || !no || place >= term->bits)",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "any later value is the result of the system",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "               next.name == call.name + \".result\";",
+    "new": "               !next.name.empty();",
+    "tests": ["chernobog_symbolic_expected_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a saved register has its value when another one has it",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                if (found != variables_.end() && found->second->place == place &&",
+    "new": "                if (found != variables_.end() &&",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "possible arguments look as if there were no others",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "        if (has_more)\n            tokens.push_back(plain(arguments.empty() ? \"...\" : \", ...\"));",
+    "new": "        (void)has_more;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a part of any register is the register",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                at >= known && each->bits < code_.address_bits && each->op == Op::extract;",
+    "new": "                each->op == Op::extract;",
+    "tests": ["chernobog_symbolic_expected_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a name belongs to all variables in its register",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "{ return source.first == each.address && source.second.overlaps(each.place); }",
+    "new": "{ return source.second.overlaps(each.place); }",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a name belongs to all registers that an instruction writes",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "{ return source.first == each.address && source.second.overlaps(each.place); }",
+    "new": "{ return source.first == each.address; }",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a name can be empty",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            if (!each.name.empty() &&\n",
+    "new": "            if (\n",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a function collides with its own name",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                if (!address || !names_.find(*address))\n                    used_names_.insert(statement.name);",
+    "new": "                if (address || !names_.find(0))\n                    used_names_.insert(statement.name);",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "anything from an earlier call is an address in the frame",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (term == model_.stack)\n                return own_addresses_[value] = true;",
+    "new": "            if (term->op != Op::load)\n                return own_addresses_[value] = true;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "an address in the frame in another register is not shown",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (term == model_.stack)\n                return own_addresses_[value] = true;",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "an address in the frame that a loop changes is not shown",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                        if (const Holder &holder = holders_[number]; holder.variable != none)",
+    "new": "                        if (const Holder &holder = holders_[number]; holder.variable == none - 1)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a line has the address of the end of its block",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                if (each.node == node)\n                    return each.step;",
+    "new": "                (void)each, (void)node;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "values that meet come from no instruction",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                if (const std::optional<Source> last = find_last_source(from, *holder.place))\n                    add(*last);",
+    "new": "                (void)from, (void)at;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "the first instruction for a register decides about its value at the end",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                if (each.place.overlaps(place))\n                    last = {node, each.step, each.place};",
+    "new": "                if (each.place.overlaps(place) && !last)\n                    last = {node, each.step, each.place};",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a variable with a name takes no number",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "        if (const std::string *const found = find_given_name(variable))\n            return make_plain(*found);",
+    "new": "        if (const std::string *const found = find_given_name(variable))\n            return --count_, make_plain(*found);",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "an assumption names one of two pointers",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "            follow(pointer->of[2], depth + 1);",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "an assumption names registers and not parameters",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "found == parameters_.end() ? name : found->second);",
+    "new": "found == parameters_.end() ? name : name);",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "any register after a call has its result",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "                                    { return each.overlaps(all); });",
+    "new": "                                    { return each.size != 0 || all.size != 0; });",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a pointer in a loop comes from nowhere",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "                                follow(edge.values[number], depth + 1);",
+    "new": "                                (void)depth;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a store that changes nothing of the frame is a call",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "            if (effect.kind == Effect::Kind::store)\n                add_origins(effect.address);\n            else if (effect.call->writes_memory)",
+    "new": "            if (effect.kind == Effect::Kind::store)\n                return;\n            else if (effect.call->writes_memory)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "nobody hears of assumptions that are left out",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "    return rest == 0 ? text : text + \" and \" + std::to_string(rest) + \" more\";",
+    "new": "    return text;",
+    "tests": ["chernobog_symbolic_expected_tests"]
   }
 ]

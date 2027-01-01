@@ -1,4 +1,5 @@
 #pragma once
+#include "names.hpp"
 #include "symbolic/explore/ways.hpp"
 #include <limits>
 
@@ -17,12 +18,21 @@ struct Signature
         std::optional<Place> place;
         uint64_t distance = 0;
         uint32_t bits = 64;
+        // In `Names`.
+        uint32_t type = Type::none;
+        // Nobody knows whether the function has it. It is only there when something uses it, or
+        // one behind it.
+        bool is_guess = false;
     };
     std::vector<Parameter> parameters;
     // Registers.
     std::vector<Place> results;
+    // Of a result in one register.
+    uint32_t result_type = Type::none;
     // Those that have the same value for the caller afterwards.
     std::vector<Place> saved;
+    // Those in which a function can have arguments, when this one ends with a jump to it.
+    std::vector<Place> passed;
 };
 
 // Expressions are terms, too. These are their differences to the ones of a model:
@@ -55,6 +65,8 @@ struct Outline
         std::optional<int64_t> slot;
         // Of a parameter: how the model calls it.
         std::string name;
+        // Instructions that write its value into a register, with that register.
+        std::vector<std::pair<uint64_t, Place>> sources = {};
     };
 
     struct Statement
@@ -79,7 +91,12 @@ struct Outline
         Term address = nullptr, value = nullptr;
         const Call *call = nullptr;
         Term target = nullptr;
+        // The registers of `Call::more` come after those of `Call::arguments`. There, a parameter
+        // with fewer bits than its register tells nothing about the bits above it.
         std::vector<Term> arguments;
+        // There can be more arguments, in registers that this function has given no value: they
+        // have what the caller, or another function, has left there.
+        bool has_more = false;
         // Addresses in the frame in other registers that the function can read.
         std::vector<std::pair<Place, Term>> others;
         std::string name;
@@ -97,10 +114,13 @@ struct Outline
         // The ways of the model that it stands for.
         std::vector<Ways::Way> of;
 
-        // For `outside`: the values for the caller.
-        std::vector<std::pair<Place, Term>> results;
         // When the function jumps elsewhere instead of returning.
         Term jump = nullptr;
+        // For `outside`: the results, or the arguments of a jump with `has_more` as for a call.
+        // Behind this number of them, there are registers that the caller expects unchanged.
+        std::vector<std::pair<Place, Term>> results;
+        size_t result_count = 0;
+        bool has_more = false;
     };
 
     struct Node
@@ -132,6 +152,12 @@ struct Outline
     size_t older_memories = 0;
 };
 
+// Whether a variable is this parameter, or a part of it.
+bool is_same(const Signature::Parameter &parameter, const Outline::Variable &variable);
+// All that occur in it, operands first.
+std::vector<Term> list_terms(const Outline &outline);
+
 // Uses the terms of the model and adds to them. It can also add to its assumptions.
-Outline make_outline(Model &model, const Signature &signature);
+// `patience` tells how many times as long as usual the search for shorter terms can take.
+Outline make_outline(Model &model, const Signature &signature, unsigned patience = 1);
 } // namespace chernobog::symbolic

@@ -167,11 +167,12 @@ class Deciders
 class Outliner
 {
   public:
-    Outliner(Model &model, const Signature &signature)
+    Outliner(Model &model, const Signature &signature, unsigned patience)
         : model_(model), signature_(signature), t_(model.terms), graph_(make_graph_of(model)),
           deciders_(model, graph_), shorten_(model.terms), is_decided_(model.nodes.size()),
           needed_effects_(model.nodes.size()), ranges_(model.nodes.size())
     {
+        shorten_.patience = patience;
         result_.terms = std::make_unique<Terms>();
         result_.terms->fix_program(model.terms.is_program_fixed());
         result_.memory = result_.terms->memory("memory");
@@ -182,6 +183,7 @@ class Outliner
     Outline run()
     {
         find_readings();
+        find_sources();
         find_merged();
         find_shown_part_of_frame();
         find_saved();
@@ -415,6 +417,90 @@ class Outliner
                     slots_.emplace(int64_t(found->distance.start), size);
             }
         }
+    }
+
+    // Instructions that give a register a value.
+
+    struct Source
+    {
+        uint32_t node = 0, step = 0;
+        Place place;
+    };
+    void find_sources()
+    {
+        for (uint32_t node : graph_.order())
+            for (const Writing &each : model_.nodes[node].writings)
+            {
+                // Numbers are everywhere.
+                if (each.value->op == Op::number)
+                    continue;
+                const Source source{node, each.step, each.place};
+                sources_[each.value].push_back(source);
+                if (each.value->op == Op::zero_extend)
+                    sources_[each.value->of[0]].push_back(source);
+            }
+    }
+    // The last one for a register before the end of a node, as long as there is only one way.
+    std::optional<Source> find_last_source(uint32_t node, const Place &place) const
+    {
+        for (uint32_t count = 0; count < most_nodes_back; ++count)
+        {
+            std::optional<Source> last;
+            const ModelNode &here = model_.nodes[node];
+            for (const Writing &each : here.writings)
+                if (each.place.overlaps(place))
+                    last = {node, each.step, each.place};
+            for (const Effect &effect : here.effects)
+                for (const auto &[changed, value] : effect.results)
+                    if (changed.overlaps(place) && (!last || last->step < effect.step))
+                        last = {node, effect.step, changed};
+            if (last)
+                return last;
+            const std::vector<std::pair<uint32_t, uint32_t>> ways = list_ways_to(node);
+            if (ways.size() != 1)
+                return std::nullopt;
+            node = ways[0].first;
+        }
+        return std::nullopt;
+    }
+    std::vector<std::pair<uint64_t, Place>> list_sources(const Holder &holder) const
+    {
+        std::vector<std::pair<uint64_t, Place>> result;
+        const auto add = [&](const Source &source)
+        {
+            if (const auto address =
+                    find_instruction(model_.code->blocks[source.node], source.step))
+                result.emplace_back(*address, source.place);
+        };
+        if (holder.kind == Outline::Variable::Kind::held ||
+            holder.kind == Outline::Variable::Kind::result)
+        {
+            if (const auto found = sources_.find(holder.term); found != sources_.end())
+                std::for_each(found->second.begin(), found->second.end(), add);
+            // Of a call.
+            if (holder.place && holder.point.at != 0)
+                add({holder.point.node,
+                     model_.nodes[holder.point.node].effects[holder.point.at - 1].step,
+                     *holder.place});
+        }
+        else if (holder.kind == Outline::Variable::Kind::merged && holder.place)
+            for (const auto &[from, at] : list_ways_to(holder.point.node))
+                if (const std::optional<Source> last = find_last_source(from, *holder.place))
+                    add(*last);
+        return result;
+    }
+    // The step in a node that calculates a value.
+    uint32_t find_step(Term value, uint32_t node) const
+    {
+        if (const auto found = sources_.find(value); found != sources_.end())
+            for (const Source &each : found->second)
+                if (each.node == node)
+                    return each.step;
+        if (const auto found = readings_.find(value); found != readings_.end())
+            for (const auto &[from, at] : found->second)
+                if (from == node)
+                    return model_.nodes[from].readings[at].step;
+        return Step::none;
     }
 
     uint32_t add_holder(Holder holder)
@@ -1033,8 +1119,9 @@ class Outliner
                 if (effect.kind == Effect::Kind::call)
                 {
                     std::for_each(effect.arguments.begin(), effect.arguments.end(), show);
-                    for (const auto &[place, value] : effect.others)
-                        show(value);
+                    for (const auto *values : {&effect.more, &effect.others})
+                        for (const auto &[place, value] : *values)
+                            show(value);
                 }
                 else if (!is_own(effect))
                     show(effect.value);
@@ -1106,14 +1193,17 @@ class Outliner
     {
         const uint32_t size = effect.value->bits / 8u;
         const std::optional<Location> own = find_slot(effect.address, size);
+        // In another round of a loop, the store is at another place.
+        const bool has_range = own && own->is_inside && !own->distance.is_all();
+        const Term start = has_range ? t_.add(model_.stack, own->distance.start) : effect.address;
+        const uint32_t reached = has_range ? uint32_t(own->distance.length) + size : size;
         return std::any_of(
             read_places_.begin(), read_places_.end(),
             [&](const std::pair<Term, uint32_t> &place)
             {
                 const std::optional<Location> other = find_slot(place.first, place.second);
                 if (!own || !other)
-                    return !model_.regions.are_apart(place.first, place.second, effect.address,
-                                                     size);
+                    return !model_.regions.are_apart(place.first, place.second, start, reached);
                 return can_overlap(own->distance, size, other->distance, place.second);
             });
     }
@@ -1138,6 +1228,39 @@ class Outliner
             }
     }
 
+    // Whether an address in the frame is in a value for sure, or on some ways. What an earlier
+    // call has left in a register can be one, too, but it can be anything else.
+    bool has_own_address(Term value)
+    {
+        const auto [known, is_new] = own_addresses_.emplace(value, false);
+        if (!is_new)
+            return known->second;
+        std::unordered_set<Term> seen;
+        std::vector<Term> open{value};
+        while (!open.empty())
+        {
+            const Term term = open.back();
+            open.pop_back();
+            if (!seen.insert(term).second ||
+                model_.regions.find_origins(term).count(model_.stack) == 0)
+                continue;
+            if (term == model_.stack)
+                return own_addresses_[value] = true;
+            if (term->op == Op::input)
+            {
+                if (const auto found = by_term_.find(term); found != by_term_.end())
+                    for (uint32_t number : found->second)
+                        if (const Holder &holder = holders_[number]; holder.variable != none)
+                            for (const auto &[from, at] : list_ways_to(holder.point.node))
+                                open.push_back(
+                                    model_.nodes[from].edges[at].values.at(holder.variable));
+            }
+            else if (term->op != Op::load)
+                open.insert(open.end(), term->of.begin(), term->of.end());
+        }
+        return false;
+    }
+
     void need_effect(uint32_t node, uint32_t at)
     {
         if (!needed_effects_[node].insert(at).second)
@@ -1149,8 +1272,11 @@ class Outliner
         need(effect.target, point);
         for (Term argument : effect.arguments)
             need(argument, point);
+        for (size_t count = count_passed(effect.more); count-- != 0;)
+            need(narrow_parameter(effect.more[count]), point);
         for (const auto &[place, value] : effect.others)
-            need(value, point);
+            if (has_own_address(value))
+                need(value, point);
         need_node(node);
     }
 
@@ -1256,7 +1382,7 @@ class Outliner
                     need_effect(node, at);
             if (here.leave != ModelNode::Leave::no)
             {
-                for (const auto &[place, value] : list_results(here))
+                for (const auto &[place, value] : list_results(here).values)
                     need(value, end_of(node));
                 if (here.leave == ModelNode::Leave::jumps)
                     need(here.leave_target, end_of(node));
@@ -1312,16 +1438,124 @@ class Outliner
             { return each.kind == Variable::Kind::rounds && each.term->zeros != 0; });
     }
 
-    // What the caller gets when the function ends in a node.
-    std::vector<std::pair<Place, Term>> list_results(const ModelNode &node) const
+    // As in `Outline::Way`.
+    struct Results
     {
-        std::vector<std::pair<Place, Term>> results;
-        for (const Place &place : signature_.results)
-            results.emplace_back(place, node.end->read(place));
+        std::vector<std::pair<Place, Term>> values;
+        size_t count = 0;
+        bool has_more = false;
+    };
+    // What the caller gets when the function ends in a node, or the next function.
+    Results list_results(const ModelNode &node)
+    {
+        Results results;
+        const bool jumps = node.leave == ModelNode::Leave::jumps;
+        for (const Place &place : jumps ? signature_.passed : signature_.results)
+            results.values.emplace_back(place, node.end->read(place));
+        results.count = jumps ? count_passed(results.values) : results.values.size();
+        results.has_more = results.count < results.values.size();
+        results.values.resize(results.count);
+        for (auto &each : results.values)
+            if (jumps)
+                each.second = narrow_parameter(each);
         for (const Place &place : signature_.saved)
             if (const Term value = node.end->read(place); value != model_.start.read(place))
-                results.emplace_back(place, value);
+                results.values.emplace_back(place, value);
         return results;
+    }
+
+    // Arguments of a function without a type.
+
+    // How many of them there are up to the last one that this function has given a value.
+    size_t count_passed(const std::vector<std::pair<Place, Term>> &values)
+    {
+        size_t count = values.size();
+        while (count != 0 && is_left(values[count - 1].first, values[count - 1].second))
+            --count;
+        return count;
+    }
+
+    // A parameter from the database that is still in its register is written as such, although
+    // the register can have more bits.
+    Term narrow_parameter(const std::pair<Place, Term> &argument)
+    {
+        const auto &[place, value] = argument;
+        if (value == model_.start.read(place))
+            for (const Signature::Parameter &each : signature_.parameters)
+                if (!each.is_guess && each.place && each.place->offset == place.offset &&
+                    each.place->size < place.size)
+                    return t_.extract(value, 0, each.place->size * 8);
+        return value;
+    }
+
+    // Whether a register still has what the caller or another function has left there. That
+    // does not count for parameters from the database.
+    bool is_left(Place place, Term value)
+    {
+        const auto [found, is_new] = is_left_.try_emplace({place.offset, value}, false);
+        if (!is_new)
+            return found->second;
+        const auto is_given = [&](const Signature::Parameter &each)
+        { return !each.is_guess && each.place && each.place->overlaps(place); };
+        const Term at_start =
+            std::any_of(signature_.parameters.begin(), signature_.parameters.end(), is_given)
+                ? nullptr
+                : model_.start.read(place);
+        // The part of a larger place, or nothing when it is not there.
+        const auto part_of = [&](const Place &from, Term all) -> Term
+        {
+            return from.contains(place)
+                       ? t_.extract(all, (place.offset - from.offset) * 8, place.size * 8)
+                       : nullptr;
+        };
+        std::vector<Term> open{value};
+        std::set<Term, IsOlder> seen{value};
+        const auto add = [&](Term term)
+        {
+            if (seen.insert(term).second)
+                open.push_back(term);
+        };
+        while (!open.empty())
+        {
+            const Term next = open.back();
+            open.pop_back();
+            if (next == at_start)
+                continue;
+            if (seen.size() > most_left)
+                return false;
+            if (next->op == Op::choose)
+            {
+                add(next->of[1]);
+                add(next->of[2]);
+                continue;
+            }
+            const Term input = next->op == Op::extract ? next->of[0] : next;
+            const auto defined = model_.defined_in.find(input);
+            if (defined == model_.defined_in.end())
+                return false;
+            const ModelNode &node = model_.nodes[defined->second];
+            const auto is_spoiled = [&](const Effect &effect)
+            {
+                return effect.kind == Effect::Kind::call &&
+                       std::none_of(effect.call->results.begin(), effect.call->results.end(),
+                                    [&](const Place &each) { return each.overlaps(place); }) &&
+                       std::any_of(
+                           effect.results.begin(), effect.results.end(), [&](const auto &each)
+                           { return each.second == input && part_of(each.first, input) == next; });
+            };
+            if (std::any_of(node.effects.begin(), node.effects.end(), is_spoiled))
+                continue;
+            const auto variable =
+                std::find_if(node.variables.begin(), node.variables.end(),
+                             [&](const Variable &each) { return each.term == input; });
+            if (variable == node.variables.end() || variable->kind != Variable::Kind::value ||
+                !variable->place || variable->address || part_of(*variable->place, input) != next)
+                return false;
+            const size_t number = size_t(variable - node.variables.begin());
+            for (const auto &[from, at] : list_ways_to(defined->second))
+                add(part_of(*variable->place, model_.nodes[from].edges[at].values[number]));
+        }
+        return is_left_[{place.offset, value}] = true;
     }
 
     // Values that are used several times.
@@ -1518,8 +1752,11 @@ class Outliner
                 visit(effect.target, point, &effect);
                 for (const Term &argument : effect.arguments)
                     visit(argument, point, &argument);
+                for (size_t count = count_passed(effect.more); count-- != 0;)
+                    visit(narrow_parameter(effect.more[count]), point, &effect.more[count]);
                 for (const auto &other : effect.others)
-                    visit(other.second, point, &other);
+                    if (has_own_address(other.second))
+                        visit(other.second, point, &other);
             }
             if (is_decided_[node])
             {
@@ -1536,7 +1773,7 @@ class Outliner
             }
             if (here.leave != ModelNode::Leave::no)
             {
-                for (const auto &[place, value] : list_results(here))
+                for (const auto &[place, value] : list_results(here).values)
                     visit(value, end_of(node), &here.leave);
                 if (here.leave == ModelNode::Leave::jumps)
                     visit(here.leave_target, end_of(node), &here.leave);
@@ -1590,6 +1827,7 @@ class Outliner
             if (holder.slot)
                 if (const std::optional<Location> found = find_slot(holder.slot, 1))
                     variable.slot = int64_t(found->distance.start);
+            variable.sources = list_sources(holder);
             result_.variables.push_back(variable);
         }
         return holder.variable_term;
@@ -1719,8 +1957,14 @@ class Outliner
                 statement.target = write(effect.target, point);
                 for (Term argument : effect.arguments)
                     statement.arguments.push_back(write(argument, point));
+                const size_t passed = count_passed(effect.more);
+                for (size_t number = 0; number < passed; ++number)
+                    statement.arguments.push_back(
+                        write(narrow_parameter(effect.more[number]), point));
+                statement.has_more = passed < effect.more.size();
                 for (const auto &[place, value] : effect.others)
-                    statement.others.emplace_back(place, write(value, point));
+                    if (has_own_address(value))
+                        statement.others.emplace_back(place, write(value, point));
                 for (const auto &[place, result] : effect.results)
                     if (const auto found = by_term_.find(result); found != by_term_.end())
                         for (uint32_t holder : found->second)
@@ -1781,12 +2025,14 @@ class Outliner
                 statement.value = result_.memory;
             else if (holder.address)
             {
+                statement.step = find_step(holder.term, point.node);
                 prepare(holder.address);
                 statement.value = result_.terms->load(result_.memory, write(holder.address, point),
                                                       holder.term->bits);
             }
             else
             {
+                statement.step = find_step(holder.term, point.node);
                 const Form &form = held_forms_.at(number);
                 for (Term part : parts_of(holder.term, form))
                 {
@@ -1898,8 +2144,11 @@ class Outliner
     void leave(Outline::Way &way, uint32_t node)
     {
         const ModelNode &here = model_.nodes[node];
-        for (const auto &[place, value] : list_results(here))
+        const Results results = list_results(here);
+        for (const auto &[place, value] : results.values)
             way.results.emplace_back(place, write(value, end_of(node)));
+        way.result_count = results.count;
+        way.has_more = results.has_more;
         if (here.leave == ModelNode::Leave::jumps)
             way.jump = write(here.leave_target, end_of(node));
     }
@@ -1911,6 +2160,8 @@ class Outliner
                               least_shared_anyway = 12;
     // Longer terms that can be written as a whole are not split.
     static constexpr uint32_t most_split = 300;
+    // Values that a register can have from elsewhere.
+    static constexpr size_t most_left = 200;
     static constexpr size_t most_settled = 50000;
     static constexpr size_t most_merged = 20000, most_narrowed = 5000, most_ways = 64,
                             most_points = 200;
@@ -1929,6 +2180,11 @@ class Outliner
     std::unordered_map<Term, Holder> merged_;
     // The steps that have loaded a value: nodes, and places in `ModelNode::readings`.
     std::unordered_map<Term, std::vector<std::pair<uint32_t, uint32_t>>> readings_;
+    // By the value.
+    std::unordered_map<Term, std::vector<Source>> sources_;
+    static constexpr uint32_t most_nodes_back = 100;
+    // What `has_own_address` has found.
+    std::unordered_map<Term, bool> own_addresses_;
     // For each address.
     std::unordered_map<Term, std::vector<Point>> loaded_at_;
     // Places in the frame that something loads, with their sizes.
@@ -1957,6 +2213,9 @@ class Outliner
     std::unordered_map<Use, Form, HashUse> forms_;
     std::unordered_map<uint32_t, Form> held_forms_;
 
+    // For registers by their offsets, and what is in them.
+    std::map<std::pair<uint32_t, Term>, bool> is_left_;
+
     std::vector<Use> open_;
     std::unordered_set<Use, HashUse> seen_;
     // The nodes whose conditions matter, and the effects that do.
@@ -1975,8 +2234,41 @@ class Outliner
 };
 } // namespace
 
-Outline make_outline(Model &model, const Signature &signature)
+bool is_same(const Signature::Parameter &parameter, const Outline::Variable &variable)
 {
-    return Outliner(model, signature).run();
+    return parameter.place ? variable.place && parameter.place->contains(*variable.place)
+                           : variable.slot && uint64_t(*variable.slot) == parameter.distance;
+}
+
+std::vector<Term> list_terms(const Outline &outline)
+{
+    std::vector<Term> roots;
+    const auto add = [&](Term term) { roots.push_back(term); };
+    for (const Outline::Node &node : outline.nodes)
+    {
+        for (const Outline::Statement &each : node.statements)
+        {
+            for (Term term : {each.address, each.value, each.target})
+                add(term);
+            std::for_each(each.arguments.begin(), each.arguments.end(), add);
+            for (const auto &[place, value] : each.others)
+                add(value);
+        }
+        for (const Outline::Way &way : node.ways)
+        {
+            add(way.condition);
+            add(way.jump);
+            for (const auto &[to, value] : way.values)
+                add(value);
+            for (const auto &[place, value] : way.results)
+                add(value);
+        }
+    }
+    return list_terms(roots);
+}
+
+Outline make_outline(Model &model, const Signature &signature, unsigned patience)
+{
+    return Outliner(model, signature, patience).run();
 }
 } // namespace chernobog::symbolic

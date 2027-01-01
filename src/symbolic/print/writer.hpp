@@ -5,24 +5,6 @@
 // executed again; docs/specifications/symbolic/text.md describes the language.
 namespace chernobog::symbolic
 {
-// What the database calls something. Without it, names are made from addresses.
-class Names
-{
-  public:
-    struct Item
-    {
-        std::string name;
-        // How many bytes after its start the place is, and how many the whole item has. That is
-        // 0 for a function.
-        uint64_t distance = 0, size = 0;
-    };
-
-    virtual ~Names() = default;
-    virtual std::optional<Item> find(uint64_t) const { return std::nullopt; }
-    // In the frame, by the distance to the stack pointer at the start.
-    virtual std::optional<Item> find_slot(int64_t) const { return std::nullopt; }
-};
-
 struct Token
 {
     enum class Kind : uint8_t
@@ -35,11 +17,15 @@ struct Token
         variable,
         // Something at an address of the program, or an operation that is known by name.
         name,
+        // Of a structure.
+        field,
         label,
         comment
     };
     Kind kind = Kind::plain;
     std::string text;
+    // Where a name is in the program.
+    std::optional<uint64_t> address = std::nullopt;
 };
 
 struct Line
@@ -57,11 +43,18 @@ struct Line
 struct Text
 {
     std::vector<Line> lines;
+    // Lines with `goto`.
     size_t jumps = 0;
     // The names of variables, with the terms of the outline.
     std::map<std::string, Term> variables;
+    // As the text has them, each one only once.
+    Names names;
 };
 
-Text write_text(const Code &code, Outline &outline, const Signature &signature, const Names &names);
+// Without names, they are made from addresses.
+Text write_text(const Code &code, Outline &outline, const Signature &signature,
+                const Names &names = {});
 std::string to_text(const Text &text);
+// The addresses of the program whose names a text can need.
+std::vector<uint64_t> list_addresses(const Outline &outline);
 } // namespace chernobog::symbolic

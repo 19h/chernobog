@@ -21,10 +21,10 @@ constexpr size_t most_deciding_parts = 4;
 // Two of more operands are not tried.
 constexpr size_t most_operands = 8;
 
-Limits limits_for_guesses()
+Limits limits_for_guesses(unsigned patience)
 {
     Limits limits;
-    limits.milliseconds = 2000;
+    limits.milliseconds = 2000 * patience;
     return limits;
 }
 
@@ -111,7 +111,7 @@ bool Shortener::prove(Term before, Term after)
     if (distort)
         after = distort(after);
     const bool is_proved =
-        ask_different(t_, before, after, limits_for_guesses()) == Answer::impossible;
+        ask_different(t_, before, after, limits_for_guesses(patience)) == Answer::impossible;
     ++(is_proved ? counts_.proved : counts_.unproved);
     return is_proved;
 }
@@ -159,7 +159,7 @@ Term Shortener::search_sum(Term term)
     {
         if (is_thorough && (counts_.sums >= most_sums || failures_ >= most_failures))
             break;
-        const std::optional<SumGuess> guess = guess_sum(t_, term, is_thorough);
+        const std::optional<SumGuess> guess = guess_sum(t_, term, is_thorough ? patience : 0);
         if (!guess)
             break;
         counts_.sums += is_thorough;

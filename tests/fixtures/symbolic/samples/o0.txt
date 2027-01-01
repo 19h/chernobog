@@ -1,0 +1,181 @@
+// Assumed: an address of the program does not point into the frame.
+u32 add_opaque(u32 a, u32 b)
+{
+    return b + a;
+}
+// Assumed: an address of the program does not point into the frame.
+u32 add_setting(u32 x)
+{
+    return setting + x;
+}
+// Assumed: square and store change the frame only where they have an address of it.
+u32 add_squares(u32 a, u32 b)
+{
+    u32 v1, v2;
+    u32[&local_c] = a;
+    u32[&local_10] = b;
+    v1 = square(a, b, ...);
+    store(&local_14, v1, ...);
+    u32[&local_18] = u32[&local_14];
+    v2 = square(u32[&local_10], ...);
+    return u32[&local_18] + v2;
+}
+// Assumed: syscall changes the frame only where it has an address of it.
+u64 call_system(u64 number, u64 first, u64 second, u64 third, u64 r10, u64 r8, u64 r9)
+{
+    u64 v1;
+    v1 = syscall(number, first, second, third, r10, r8, r9);
+    return v1;
+}
+u32 check(u32 value)
+{
+    if (value == 0) {
+        leave(3, ...);
+        stop;
+    }
+    return 2 * value;
+}
+// Assumed: from and to do not point into the frame.
+void copy(u8 *to, u8 *from, u64 size)
+{
+    u64 i;
+    for (i = 0; i < size; i = i + 1) {
+        to[i] = from[i];
+    }
+    return;
+}
+// Assumed: data does not point into the frame.
+u32 digest(u8 *data, u32 size)
+{
+    u32 v1, i;
+    v1 = 0x811c9dc5;
+    for (i = 0; i < size; i = i + 1) {
+        v1 = 0x1000193 * (v1 ^ data[i]);
+    }
+    return v1;
+}
+// Assumed: factorial changes the frame only where it has an address of it.
+u64 factorial(u64 n)
+{
+    u64 v1;
+    if (n >= 2) {
+        v1 = factorial(n - 1, ...);
+        return n * v1;
+    }
+    return 1;
+}
+u32 find_model(u32 leaf)
+{
+    u32 v2;
+    u8 v1;
+    v1 = cpuid.rax(leaf);
+    v2 = cpuid.rbx();
+    return leaf == 0 ? v2 : u4(v1 >> 4);
+}
+// Assumed: call_system changes the frame only where it has an address of it.
+u64 find_process()
+{
+    u64 v1;
+    v1 = call_system(39, 0, 0, 0, ...);
+    return v1;
+}
+u32 find_secret(u64 x)
+{
+    return x == 0x5555556790a72e34 ? 7 : 1;
+}
+u32 flat(u32 a, u32 b)
+{
+    if (b < a) {
+        return a - b + 5;
+    }
+    return 2 * b + 5;
+}
+void leave(u64 status)
+{
+    call_system(231, status, 0, 0, ...);
+    while (true) {
+    }
+}
+// Assumed: a, b and to do not point into the frame.
+void multiply(u32 *to, u32 *a, u32 *b, u32 size)
+{
+    u32 i, j, v1, k;
+    for (i = 0; i < size; i = i + 1) {
+        for (j = 0; j < size; j = j + 1) {
+            v1 = 0;
+            for (k = 0; k < size; k = k + 1) {
+                v1 = v1 + a[k + i * size] * b[j + size * k];
+            }
+            to[j + i * size] = v1;
+        }
+    }
+    return;
+}
+// Assumed: factorial changes the frame only where it has an address of it.
+u64 next_factorial(u64 n)
+{
+    u64 v1;
+    v1 = factorial(n + 1, ...);
+    return v1;
+}
+u64 read_clock()
+{
+    u64 v1;
+    v1 = __rdtsc();
+    return v1;
+}
+u32 seven()
+{
+    return 7;
+}
+// Assumed: values does not point into the frame.
+void sort(u32 *values, u32 count)
+{
+    u32 *v1, *v3;
+    u32 i, j, v2, v4;
+    for (i = 0; i != count && i + 1 != count; i = i + 1) {
+        for (j = 0; j + 1 < count - i; j = j + 1) {
+            v1 = &values[j + 1];
+            v2 = *v1;
+            v3 = &values[j];
+            v4 = *v3;
+            if (v2 <s v4) {
+                *v1 = v4;
+                *v3 = v2;
+            }
+        }
+    }
+    return;
+}
+u32 square(u32 x)
+{
+    return x * x;
+}
+void stop()
+{
+    __builtin_trap();
+    stop;
+}
+// Assumed: place does not point into the frame.
+void store(u32 *place, u32 value)
+{
+    *place = value;
+    return;
+}
+// Assumed: matrix does not point into the frame.
+u32 sum_matrix(u32 *matrix, u32 rows, u32 columns)
+{
+    u32 v1, i, j;
+    v1 = 0;
+    for (i = 0; i < rows; i = i + 1) {
+        for (j = 0; j < columns; j = j + 1) {
+            v1 = v1 + matrix[u64(i) * columns + j];
+        }
+    }
+    return v1;
+}
+void wait_always()
+{
+    while (true) {
+    }
+}

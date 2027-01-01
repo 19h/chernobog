@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <iostream>
 #include <map>
+#include <regex>
 
 using namespace symbolic_tests;
 
@@ -441,11 +442,17 @@ void test_structure(size_t count)
 class RandomTerms
 {
   public:
-    RandomTerms(Outline &outline, uint32_t address_bits, uint64_t seed)
-        : outline_(outline), t_(*outline.terms), address_bits_(address_bits), random_{seed}
+    RandomTerms(Outline &outline, uint32_t address_bits, uint64_t seed, const RandomNames &names)
+        : outline_(outline), t_(*outline.terms), names_(names), address_bits_(address_bits),
+          random_{seed}
     {
         older_ = t_.memory("older");
+        for (uint32_t &each : targets)
+            each = names.pointers[random_.below(uint32_t(names.pointers.size()))];
     }
+
+    // The types of the variables that are as large as an address.
+    uint32_t targets[3];
 
     Term make(uint32_t bits, uint32_t depth)
     {
@@ -526,11 +533,42 @@ class RandomTerms
             return t_.join(again(bits - low), again(low));
         }
         case Op::choose:
+            if (random_.happens(2) && bits > 1)
+            {
+                // A sum with a number that is only there when a bit is set.
+                const uint32_t from = make_size();
+                const uint32_t most = std::min(from, bits);
+                const uint32_t place =
+                    random_.happens(2)
+                        ? 0
+                        : random_.below(random_.happens(2) ? most : std::min(most, 8u));
+                Number value(bits, 1 + random_.below(9));
+                if (random_.happens(2))
+                {
+                    value = Number(bits);
+                    value.set_bit(place, true);
+                }
+                if (random_.happens(2))
+                    value = negate(value);
+                const Term whole = random_.happens(3) ? again(from) : make_input(from);
+                const Term bit = t_.extract(whole, place, 1);
+                return t_.add(again(bits), t_.choose(bit, t_.number(value), t_.number(bits, 0)));
+            }
             return t_.choose(again(1), again(bits), again(bits));
         case Op::load:
-            return bits % 8 != 0 ? again(bits)
-                                 : t_.load(random_.happens(3) ? older_ : outline_.memory,
-                                           again(address_bits_), bits);
+            for (size_t attempt = 0; attempt < 6 && bits % 8 == 0; ++attempt)
+                if (const auto known = make_known(8);
+                    known && type_of(known->type).size * 8 == bits)
+                    return t_.load(random_.happens(5) ? older_ : outline_.memory, known->address,
+                                   bits);
+            return bits % 8 != 0
+                       ? again(bits)
+                       : t_.load(random_.happens(3) ? older_ : outline_.memory,
+                                 random_.happens(3) ? again(address_bits_) : make_place(3), bits);
+        case Op::bit_and:
+            if (random_.happens(4))
+                return t_.bit_and(again(bits), t_.number(bit_not(Number(bits, random_.below(20)))));
+            return t_.bit_and(again(bits), again(bits));
         case Op::named:
             return t_.named("f", bits, {again(make_size()), again(make_size())});
         default:
@@ -544,19 +582,122 @@ class RandomTerms
     }
 
   private:
+    Term make_input(uint32_t bits)
+    {
+        return t_.input("x" + std::to_string(random_.below(3)) + "_" + std::to_string(bits), bits);
+    }
     Term make_leaf(uint32_t bits)
     {
         if (bits == address_bits_ && random_.happens(4))
-            return random_.happens(2)
-                       ? t_.address(bits, 0x4000 + random_.below(64))
-                       : t_.add(outline_.stack, uint64_t(int64_t(random_.below(64)) - 32));
+            return make_place(0);
         if (random_.happens(4))
             return t_.number(random_.number(bits));
-        return t_.input("x" + std::to_string(random_.below(3)) + "_" + std::to_string(bits), bits);
+        return make_input(bits);
+    }
+    struct Known
+    {
+        Term address = nullptr;
+        uint32_t type = Type::none;
+    };
+    const Type &type_of(uint32_t type) const { return names_.names.types[type]; }
+    // A place in something that has a type. It can be anywhere between whole structures and
+    // the numbers in them.
+    std::optional<Known> make_known(uint32_t depth)
+    {
+        const uint32_t bits = address_bits_;
+        const auto enter = [&](Term address, uint32_t type)
+        {
+            if (random_.happens(2))
+                return Known{address, type};
+            const Term index =
+                random_.happens(2) ? t_.number(bits, random_.below(4))
+                : random_.happens(2)
+                    ? t_.resize(make_input(32), bits)
+                    : t_.add(make_input(bits), t_.number(bits, uint64_t(random_.below(5)) - 2));
+            return Known{t_.add(address, t_.multiply(index, t_.number(bits, type_of(type).size))),
+                         type};
+        };
+        const auto pick = [&](const auto &all)
+        { return std::next(all.begin(), random_.below(uint32_t(all.size()))); };
+        Known known;
+        const uint32_t kind = random_.below(4);
+        if (kind == 0 && !names_.names.items.empty())
+        {
+            const auto item = pick(names_.names.items);
+            known = {t_.address(bits, item->first), item->second.type};
+        }
+        else if (kind == 1 && !names_.names.slots.empty())
+        {
+            const auto slot = pick(names_.names.slots);
+            known = {t_.add(outline_.stack, uint64_t(slot->first)), slot->second.type};
+        }
+        else
+        {
+            const auto variable = [&](uint32_t number)
+            { return t_.input("x" + std::to_string(number) + "_" + std::to_string(bits), bits); };
+            const uint32_t number = random_.below(3);
+            Term pointer = variable(number);
+            if (random_.happens(3))
+                pointer = t_.choose(make(1, 1), pointer, variable(random_.below(3)));
+            known = {pointer, names_.names.target_of(targets[number])};
+            if (known.type != Type::none)
+                known = enter(pointer, known.type);
+        }
+        for (;; --depth)
+        {
+            if (known.type == Type::none || type_of(known.type).kind == Type::Kind::function)
+                return std::nullopt;
+            const Type &type = type_of(known.type);
+            if (depth == 0)
+                return known;
+            if (type.kind == Type::Kind::array)
+                known = enter(known.address, type.of);
+            else if (type.kind == Type::Kind::structure && !type.fields.empty())
+            {
+                const Type::Field &field = *pick(type.fields);
+                known = {t_.add(known.address, field.distance), field.type};
+            }
+            else if (type.kind == Type::Kind::pointer)
+            {
+                known.address =
+                    t_.load(random_.happens(5) ? older_ : outline_.memory, known.address, bits);
+                if (names_.names.target_of(known.type) == Type::none)
+                    return std::nullopt;
+                known = enter(known.address, names_.names.target_of(known.type));
+            }
+            else
+                return known;
+        }
+    }
+    // An address as the parts of arrays and structures have it.
+    Term make_place(uint32_t depth)
+    {
+        const uint32_t bits = address_bits_;
+        if (random_.happens(2))
+            if (const auto known = make_known(random_.below(8)))
+                return known->address;
+        const auto make_number = [&]
+        { return t_.number(bits, uint64_t(int64_t(random_.below(80)) - 20)); };
+        Term place = random_.happens(3)   ? t_.address(bits, 0x4000 + random_.below(64))
+                     : random_.happens(2) ? t_.add(outline_.stack, make_number())
+                     : random_.happens(3) && depth != 0
+                         ? t_.load(outline_.memory, make_place(depth - 1), bits)
+                         : make_input(bits);
+        for (size_t count = random_.below(3); count != 0; --count)
+        {
+            static const uint32_t sizes[] = {1, 2, 4, 8, 12, 16, 24, 40};
+            const Term index =
+                random_.happens(2) ? t_.resize(make_input(32), bits) : make_input(bits);
+            const Number factor(bits, sizes[random_.below(8)]);
+            place = t_.add(
+                place, t_.multiply(index, t_.number(random_.happens(8) ? negate(factor) : factor)));
+        }
+        return random_.happens(3) ? place : t_.add(place, make_number());
     }
 
     Outline &outline_;
     Terms &t_;
+    const RandomNames &names_;
     const uint32_t address_bits_;
     Random random_;
     Term older_ = nullptr;
@@ -598,6 +739,25 @@ void test_expressions(size_t count)
 {
     std::map<Op, size_t> ops;
     size_t letters = 0;
+    // Fields and elements of pointers, of things with a name and of each other, and addresses.
+    std::map<std::string, size_t> notations{
+        {"\\w->\\w", 0},
+        {"\\)->\\w", 0},
+        {"->[\\w.]+->", 0},
+        {"->[\\w.]+\\[", 0},
+        {"\\]\\.\\w", 0},
+        {"\\]->\\w", 0},
+        {"\\]\\[", 0},
+        {"[ (~-]\\*\\w", 0},
+        {"[ (]&[\\w.]+->", 0},
+        {"[ (]&\\w+\\[", 0},
+        {"[ (]&\\w+\\.\\w", 0},
+        // Numbers with a shorter form.
+        {" & ~[1-9]", 0},
+        {"- [1-9]\\d* \\* ", 0},
+        {"[(]-[1-9]\\d* \\* ", 0},
+        {"[+-] \\d \\* \\([^()]+ & 1\\)", 0},
+        {"[+-] \\((u\\d+\\()?\\w+\\)? & (2|4|8|16|32|64)\\)", 0}};
     for (uint64_t seed = 1; seed <= count; ++seed)
     {
         const uint32_t address_bits = seed % 3 == 0 ? 32 : 64;
@@ -606,11 +766,33 @@ void test_expressions(size_t count)
         outline.terms = std::make_unique<Terms>();
         outline.memory = outline.terms->memory("memory");
         outline.stack = outline.terms->input("stack", address_bits);
-        RandomTerms make(outline, address_bits, random.next());
+        RandomNames given(random.next(), address_bits);
+        given.add_items({0x4000, 0x4004, 0x4020, 0x4038, 0x4080, 0x4100});
+        given.add_slots(-60, 80);
+        RandomTerms make(outline, address_bits, random.next(), given);
         const uint32_t bits = random.happens(3) ? 1 : make.make_size();
         const Term term = make.make(bits, 1 + random.below(5));
-        const Names names;
-        const ExpressionWriter writer(outline, names,
+        Signature signature;
+        std::set<std::string> used{"older"};
+        for (Term each : list_terms({term}))
+            if (each->op == Op::input && each != outline.stack)
+            {
+                // The pointers are parameters.
+                const Place place{uint32_t(64 * outline.variables.size()),
+                                  uint32_t(each->bits / 8)};
+                used.insert(outline.terms->name_of(each));
+                if (each->bits != address_bits)
+                    continue;
+                outline.variables.push_back(
+                    {each, Outline::Variable::Kind::parameter, place, std::nullopt, ""});
+                const uint32_t number = uint32_t(outline.terms->name_of(each)[1] - '0');
+                signature.parameters.push_back(
+                    {"", place, 0, each->bits, make.targets[number], false});
+            }
+        if (random.happens(4))
+            given.names = Names();
+        given.names.make_unique(used);
+        const ExpressionWriter writer(outline, signature, given.names,
                                       [&](Term each) { return outline.terms->name_of(each); });
         const bool is_inverted = bits == 1 && random.happens(2);
         const std::string type = ExpressionWriter::type_of(bits);
@@ -619,8 +801,7 @@ void test_expressions(size_t count)
         {
             ++ops[each->op];
             if (each->op == Op::input && each != outline.stack)
-                text += "    " + ExpressionWriter::type_of(each->bits) + " " +
-                        outline.terms->name_of(each) + ";\n";
+                text += "    " + writer.type_of(each) + outline.terms->name_of(each) + ";\n";
         }
         text += "    return ";
         for (const Token &token :
@@ -628,11 +809,14 @@ void test_expressions(size_t count)
             text += token.text;
         text += ";\n}\n";
         letters += text.size();
+        const std::string expression = text.substr(text.find("    return "));
+        for (auto &[notation, number] : notations)
+            number += std::regex_search(expression, std::regex(notation));
         const std::string what = "expression " + std::to_string(seed) + ": " +
                                  to_text(*outline.terms, term) + "\n" + text;
         try
         {
-            const TextReader reader(text, address_bits);
+            const TextReader reader(text, address_bits, given.names);
             for (uint64_t run = 0; run < 6; ++run)
             {
                 RandomInputs inputs(seed * 10 + run);
@@ -684,6 +868,9 @@ void test_expressions(size_t count)
                         Op::parity})
         check(ops[op] >= count / 100,
               std::string("expressions with ") + name_of(op) + ": only " + std::to_string(ops[op]));
+    for (const auto &[notation, number] : notations)
+        check(number >= count / 3000,
+              "expressions with " + notation + ": only " + std::to_string(number));
     std::cout << "expressions: " << count << " with " << letters << " letters\n";
 }
 } // namespace

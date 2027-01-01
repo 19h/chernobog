@@ -183,6 +183,13 @@ class Pass : public Effects
                     if (const Step &step = block.steps[each.step]; step.op == Op::outside)
                         for (uint32_t operand : code_.names[size_t(step.value)].of)
                             each.of.push_back(steps.value_of(operand));
+                for (uint32_t at = 0; at < block.steps.size(); ++at)
+                    if (const Step &step = block.steps[at]; step.op == Op::write)
+                    {
+                        const Term value = steps.value_of(step.of[0]);
+                        const Place place{uint32_t(step.value), value->bits / 8u};
+                        entry.writings.push_back({at, place, value});
+                    }
                 leave(block, steps);
                 if (work_[node].ranges)
                     work_[node].ranges->forget();

@@ -389,7 +389,7 @@ class LinearSum
 };
 } // namespace
 
-std::optional<SumGuess> guess_sum(Terms &terms, Term term, bool is_thorough)
+std::optional<SumGuess> guess_sum(Terms &terms, Term term, unsigned patience)
 {
     if (term->bits < 8 || term->bits > 64 || term->bits % 8 != 0 ||
         !(is_on_bits(term->op) || term->op == Op::add || term->op == Op::multiply))
@@ -422,7 +422,7 @@ std::optional<SumGuess> guess_sum(Terms &terms, Term term, bool is_thorough)
         sum.add(each, 1);
         consider(sum.make());
     };
-    if (!is_thorough)
+    if (patience == 0)
     {
         consider_sum(converted);
         return guess;
@@ -434,8 +434,8 @@ std::optional<SumGuess> guess_sum(Terms &terms, Term term, bool is_thorough)
     program.blocks[0].statements.push_back(
         mba_smt::Statement::assign(program.widths.size() - 1, converted));
     mba_smt::Options options;
-    options.budget_ms = most_milliseconds;
-    options.query_ms = most_milliseconds_each;
+    options.budget_ms = most_milliseconds * patience;
+    options.query_ms = most_milliseconds_each * patience;
     for (const mba_smt::Proposal &each :
          mba_smt::Analysis(std::move(program), std::move(options)).run())
     {

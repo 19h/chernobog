@@ -26,6 +26,8 @@ class Shortener
 
     // For tests: every guess is changed before the proof.
     std::function<Term(Term)> distort;
+    // How many times as long as usual a search or a proof can take.
+    unsigned patience = 1;
 
   private:
     size_t find_cost(Term term);
@@ -55,8 +57,9 @@ struct SumGuess
     std::vector<Term> sources;
     Term result = nullptr;
 };
-// A thorough search can take as long as some questions. The other one only sorts the parts.
-std::optional<SumGuess> guess_sum(Terms &terms, Term term, bool is_thorough);
+// A thorough search can take as long as some questions. Without `patience`, a search only sorts
+// the parts.
+std::optional<SumGuess> guess_sum(Terms &terms, Term term, unsigned patience);
 
 // The values of one part, from `start` on and around the end of all numbers, for which a
 // condition holds.

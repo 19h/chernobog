@@ -1,0 +1,326 @@
+u32 add_opaque(u32 a, u32 b)
+{
+    return b + a;
+}
+u32 add_setting(u32 x)
+{
+    return setting + x;
+}
+// Assumed: square and store change the frame only where they have an address of it.
+u32 add_squares(u32 a, u32 b, u64 rax)
+{
+    u32 v1, v2, v3;
+    u64[&local_18] = rax;
+    v1 = square(a, b, ...);
+    store(&local_14, v1, ...);
+    v2 = u32[&local_14];
+    v3 = square(b, ...);
+    return v2 + v3;
+}
+u32 check(u32 value)
+{
+    if (value == 0) {
+        leave(3, ...);
+        stop;
+    }
+    return 2 * value;
+}
+// Assumed: to does not point into the frame.
+void copy(u8 *to, u8 *from, u64 size)
+{
+    u64 i, v1, j;
+    if (size != 0) {
+        if (size >= 4) {
+            i = 0;
+            do {
+                to[4 * i] = from[4 * i];
+                to[4 * i + 1] = from[4 * i + 1];
+                to[4 * i + 2] = from[4 * i + 2];
+                to[4 * i + 3] = from[4 * i + 3];
+                v1 = 4 * i + 4;
+                i = i + 1;
+            } while (v1 != (size & ~3));
+            if (u2(size) == 0) {
+                return;
+            }
+        }
+        else {
+            v1 = 0;
+        }
+        j = 0;
+        do {
+            to[v1 + j] = from[v1 + j];
+            j = j + 1;
+        } while (j != u2(size));
+        return;
+    }
+    return;
+}
+u32 digest(u8 *data, u32 size)
+{
+    u64 i, v2, j;
+    u32 v1;
+    if (size != 0) {
+        if (size >= 4) {
+            v1 = 0x811c9dc5;
+            i = 0;
+            do {
+                v2 = 4 * i + 4;
+                v1 = 0x1000193 * ((0x1000193 * ((0x1000193 * ((0x1000193 * (v1 ^ data[4 * i])) ^ data[4 * i + 1])) ^ data[4 * i + 2])) ^ data[4 * i + 3]);
+                i = i + 1;
+            } while (v2 != (size & ~3));
+            if (u2(size) == 0) {
+                return v1;
+            }
+        }
+        else {
+            v2 = 0;
+            v1 = 0x811c9dc5;
+        }
+        j = 0;
+        do {
+            v1 = 0x1000193 * (v1 ^ data[v2 + j]);
+            j = j + 1;
+        } while (j != u2(size));
+        return v1;
+    }
+    return 0x811c9dc5;
+}
+u64 factorial(u64 n)
+{
+    u64 v1, i, j;
+    if (n >= 2) {
+        if (n - 2 < 7) {
+            v1 = 1;
+            i = 0;
+        }
+        else {
+            v1 = 1;
+            for (j = 0;; j = j + 1) {
+                v1 = v1 * (n - 8 * j) * (n - 8 * j - 1) * (n - 8 * j - 2) * (n - 8 * j - 3) * (n - 8 * j - 4) * (n - 8 * j - 5) * (n - 8 * j - 6) * (n - 8 * j - 7);
+                if (8 * j + 8 == ((n - 1) & ~7)) {
+                    break;
+                }
+            }
+            if (u3(n) == 1) {
+                return v1;
+            }
+            i = 0;
+        }
+        do {
+            v1 = v1 * (n + (n - 2 < 7 ? 0 : -8 - 8 * j) - i);
+            i = i + 1;
+        } while (i != u3(n) - 1);
+        return v1;
+    }
+    return 1;
+}
+u32 find_model(u32 leaf)
+{
+    u32 v2;
+    u8 v1;
+    v1 = cpuid.rax(leaf);
+    v2 = cpuid.rbx();
+    return leaf == 0 ? v2 : u4(v1 >> 4);
+}
+// Assumed: sys_getpid changes the frame only where it has an address of it.
+u64 find_process()
+{
+    u64 v1;
+    v1 = sys_getpid();
+    return v1;
+}
+u32 find_secret(u64 x)
+{
+    return x == 0x5555556790a72e34 ? 7 : 1;
+}
+u32 flat(u32 a, u32 b)
+{
+    if (b < a) {
+        return a - b + 5;
+    }
+    return 2 * b + 5;
+}
+void leave(u32 status)
+{
+    sys_exit_group(status);
+    while (true) {
+    }
+}
+// Assumed: a, b and to do not point into the frame.
+void multiply(u32 *to, u32 *a, u32 *b, u32 size)
+{
+    u64 j, k;
+    u32 v1, i, v2, v3, v4;
+    if (size != 0) {
+        v1 = 0;
+        i = 0;
+        do {
+            j = 0;
+            do {
+                if (size == 1) {
+                    v2 = 0;
+                    v3 = 0;
+                }
+                else {
+                    v3 = 0;
+                    v4 = u32(j);
+                    for (k = 0;; k = k + 1) {
+                        v3 = v3 + a[v1 + 2 * u32(k)] * b[v4] + a[v1 + 2 * u32(k) + 1] * b[v4 + size];
+                        if (2 * k + 2 == (size & ~1)) {
+                            break;
+                        }
+                        v4 = v4 + 2 * size;
+                    }
+                    if ((size & 1) != 0) {
+                        v2 = 2 * u32(k) + 2;
+                    }
+                    else {
+                        goto L10;
+                    }
+                }
+                v3 = v3 + b[u32(j) + v2 * size] * a[v2 + size * i];
+L10:
+                to[u32(j) + size * i] = v3;
+                j = j + 1;
+            } while (j != size);
+            v1 = v1 + size;
+            i = i + 1;
+        } while (size != i);
+        return;
+    }
+    return;
+}
+u64 next_factorial(u64 n)
+{
+    return f_2015b0(n + 1, ...);
+}
+u64 read_clock()
+{
+    u64 v1;
+    v1 = __rdtsc();
+    return v1;
+}
+u32 seven()
+{
+    return 7;
+}
+// Assumed: values does not point into the frame.
+void sort(u32 *values, u32 count)
+{
+    u32 *v4, *v6;
+    u64 i, v2, j, v8;
+    u32 v1, v3, v5, v7;
+    if (count >= 2) {
+        i = 0;
+        do {
+            if (i + 2 == count) {
+                v1 = values[1];
+                v2 = 1;
+                v3 = *values;
+            }
+            else {
+                v3 = *values;
+                for (j = 0;; j = j + 1) {
+                    v4 = &values[2 * j + 1];
+                    v5 = *v4;
+                    if (v5 >=s v3) {
+                        v3 = *v4;
+                    }
+                    else {
+                        *v4 = v3;
+                        values[2 * j] = v5;
+                    }
+                    v6 = &values[2 * j + 2];
+                    v7 = *v6;
+                    if (v7 <s v3) {
+                        *v6 = v3;
+                        *v4 = v7;
+                    }
+                    else {
+                        v3 = *v6;
+                    }
+                    if (2 * j + 2 == ((u64(count) - i - 1) & ~1)) {
+                        break;
+                    }
+                }
+                if (((i & 1) != 0) != ((count & 1) != 0)) {
+                    goto L7;
+                }
+                v1 = values[2 * j + 3];
+                v2 = 2 * j + 3;
+            }
+            if (v1 <s v3) {
+                v8 = 4 * v2;
+                u32[u64(values) + v8] = v3;
+                u32[u64(values) + v8 - 4] = v1;
+            }
+L7:
+            i = i + 1;
+        } while (i + 1 != count && i != count);
+        return;
+    }
+    return;
+}
+u32 square(u32 x)
+{
+    return x * x;
+}
+void stop()
+{
+    __builtin_trap();
+    stop;
+}
+// Assumed: place does not point into the frame.
+void store(u32 *place, u32 value)
+{
+    *place = value;
+    return;
+}
+// Assumed: matrix does not point into the frame.
+u32 sum_matrix(u32 *matrix, u32 rows, u32 columns)
+{
+    u32 *v2, *v3;
+    u64 i, v4, j, k;
+    u32 v1;
+    if (rows != 0) {
+        v1 = 0;
+        v2 = matrix;
+        v3 = &matrix[7];
+        i = 0;
+        do {
+            if (columns != 0) {
+                if (columns < 8) {
+                    v4 = 0;
+                }
+                else {
+                    j = 0;
+                    do {
+                        v4 = 8 * j + 8;
+                        v1 = v1 + v3[8 * j - 7] + v3[8 * j - 6] + v3[8 * j - 5] + v3[8 * j - 4] + v3[8 * j - 3] + v3[8 * j - 2] + v3[8 * j - 1] + v3[8 * j];
+                        j = j + 1;
+                    } while (v4 != (columns & ~7));
+                    if (u3(columns) == 0) {
+                        goto L5;
+                    }
+                }
+                k = 0;
+                do {
+                    v1 = v1 + v2[v4 + k];
+                    k = k + 1;
+                } while (k != u3(columns));
+            }
+L5:
+            v2 = &v2[columns];
+            v3 = &v3[columns];
+            i = i + 1;
+        } while (i != rows);
+        return v1;
+    }
+    return 0;
+}
+void wait_always()
+{
+    while (true) {
+    }
+}

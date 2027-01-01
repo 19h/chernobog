@@ -296,12 +296,36 @@ class Writer
                 for (uint32_t at = random_.below(3); at-- != 0;)
                     call.arguments.push_back({random_.happens(3) ? address(b) : take(b, 64), ""});
                 call.results = {{0, 8}};
+                const bool has_more = random_.happens(2);
+                if (has_more && random_.happens(2))
+                    call.more.push_back({0, 8});
                 for (uint32_t at = 1; at < first_saved; ++at)
+                {
+                    // It preserves this one, and can still have an argument there.
                     if (at != 2)
                         call.spoiled.push_back({at * 8, 8});
+                    if (has_more && (at != 2 || random_.happens(2)))
+                        call.more.push_back({at * 8, 8});
+                }
                 call.writes_memory = !random_.happens(4);
                 b.call(std::move(call));
                 values_.clear();
+            }
+            else if (random_.happens(2))
+            {
+                // Of the system. Its result comes in a step of its own.
+                Call call;
+                call.kind = Call::Kind::system;
+                call.name = "sys_ask";
+                call.arguments.push_back({take(b, 32), "number"});
+                call.spoiled = {{8, 8}};
+                call.writes_memory = random_.happens(2);
+                b.call(std::move(call));
+                values_.clear();
+                const uint32_t size = random_.happens(3) ? 4 : 8;
+                // Something else can follow, too.
+                b.write(0,
+                        b.outside(size * 8, random_.happens(4) ? "clock" : "sys_ask.result", {}));
             }
             break;
         case 7:
@@ -543,6 +567,9 @@ class Shapes
                 jump_through_a_table(),
                 follow_a_table(),
                 go_back_both_ways(),
+                go_back_in_the_middle(),
+                choose_after_a_proof(),
+                enter_by_a_large_number(),
                 ask_what_is_known(),
                 ask_twice(),
                 jump_after_a_proof(),
@@ -554,6 +581,10 @@ class Shapes
                 wait(),
                 jump_to_two_places(),
                 use_a_saved_place(),
+                load_after_other_rounds(),
+                use_on_one_way(),
+                replace_later(),
+                give_in_another_register(),
                 compare_a_choice()};
     }
     // All of what some functions do, when the result is in the first register.
@@ -572,6 +603,37 @@ class Shapes
                            "    u64[r1] = 5;\n"
                            "    return r0;\n"
                            "}\n"},
+                {"back in the middle", "u64 back in the middle(u64 r5, u64 r2, u64 r3, u64 r4)\n"
+                                       "{\n"
+                                       "    u64 v1;\n"
+                                       "    while (true) {\n"
+                                       "        v1 = f(r5);\n"
+                                       "        if ((v1 & 1) == 0) {\n"
+                                       "            u64[r2] = v1;\n"
+                                       "            if ((v1 & 2) != 0) {\n"
+                                       "                continue;\n"
+                                       "            }\n"
+                                       "        }\n"
+                                       "        else {\n"
+                                       "            u64[r3] = v1;\n"
+                                       "        }\n"
+                                       "        u64[r4] = v1;\n"
+                                       "        if ((v1 & 4) != 0) {\n"
+                                       "            break;\n"
+                                       "        }\n"
+                                       "    }\n"
+                                       "    return v1;\n"
+                                       "}\n"},
+                {"other register", "u64 other register(u64 r2, u64 r3)\n"
+                                   "{\n"
+                                   "    u64 v1, v2;\n"
+                                   "    v1 = &local_20;\n"
+                                   "    do {\n"
+                                   "        v2 = f(r2, r1: v1);\n"
+                                   "        v1 = (v2 & 1) != 0 ? u64[r3] : v1;\n"
+                                   "    } while ((v2 & 2) == 0);\n"
+                                   "    return v2;\n"
+                                   "}\n"},
                 {"wait", "u64 wait(u8 r0)\n"
                          "{\n"
                          "    while ((r0 & 1) != 0) {\n"
@@ -581,9 +643,9 @@ class Shapes
                 {"two places", "u64 two places(u64 r2, u64 r0, u64 r1)\n"
                                "{\n"
                                "    if (r0 >= 5) {\n"
-                               "        return (*r2)(r0);\n"
+                               "        return (*r2)(...);\n"
                                "    }\n"
-                               "    return (*r1)(r0);\n"
+                               "    return (*r1)(...);\n"
                                "}\n"}};
     }
     // The blocks of a function that execution never reaches, although a condition leads there.
@@ -661,6 +723,142 @@ class Shapes
             b.call(call(b, place));
         }
         go(code, 1, 2);
+        leave(code, 2, 64);
+        return code;
+    }
+
+    // Each round stores to another place in the frame, which the function never loads again, and
+    // loads from a pointer. It can only find what an earlier round has stored.
+    static Code load_after_other_rounds()
+    {
+        Code code = make_code("other rounds", 3);
+        write(code, 0, 2, 0);
+        {
+            Builder b(code, code.blocks[0]);
+            enter(b);
+        }
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t round = b.read({2 * 8, 8});
+            const uint32_t index = b.calculate(Op::bit_and, round, b.number(64, 3));
+            const uint32_t place = b.calculate(Op::add, b.read({stack_offset, 8}),
+                                               b.calculate(Op::multiply, index, b.number(64, 8)));
+            const uint32_t pointer =
+                b.calculate(Op::add, b.read({0, 8}),
+                            b.calculate(Op::multiply, index, b.number(64, uint64_t(0) - 16)));
+            b.write(4 * 8, b.calculate(Op::add, b.read({4 * 8, 8}), b.load(pointer, 64)));
+            b.store(place, round);
+            // It changes all memory that others know.
+            Call other = call(b, round);
+            other.results = {{5 * 8, 8}};
+            other.spoiled.clear();
+            b.call(other);
+        }
+        add(code, 1, 2, 1);
+        branch(code, 1, below(code, 1, 2, 4), 1, 2);
+        leave(code, 2, 64);
+        return code;
+    }
+
+    // Two ways meet, and only one of them has loaded something. It is used there, and again later.
+    static Code use_on_one_way()
+    {
+        Code code = make_code("one way", 6);
+        const auto calculate = [](Builder &b)
+        {
+            const uint32_t loaded = b.load(b.read({8, 8}), 64);
+            const uint32_t larger = b.calculate(Op::multiply, loaded, b.read({2 * 8, 8}));
+            return b.calculate(Op::bit_xor, larger, b.read({3 * 8, 8}));
+        };
+        {
+            Builder b(code, code.blocks[0]);
+            branch(code, 0, is_clear(b, b.read({0, 8}), 1), 1, 2);
+        }
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t value = calculate(b);
+            b.write(4 * 8, b.calculate(Op::divide, value, b.number(64, 7)));
+            b.write(5 * 8, b.calculate(Op::divide, value, b.number(64, 9)));
+        }
+        go(code, 1, 3);
+        write(code, 2, 4, 1);
+        go(code, 2, 3);
+        {
+            Builder b(code, code.blocks[3]);
+            branch(code, 3, is_clear(b, b.read({0, 8}), 2), 4, 5);
+        }
+        {
+            Builder b(code, code.blocks[4]);
+            b.write(0, calculate(b));
+        }
+        go(code, 4, 5);
+        leave(code, 5);
+        return code;
+    }
+
+    // A branch gives a register one of two values. Later, another function can replace it. In the
+    // end, the register has one of three, of which the last one is not there at that branch. The
+    // last way to the end does not tell which of them it is.
+    static Code replace_later()
+    {
+        Code code = make_code("replaced later", 7);
+        {
+            Builder b(code, code.blocks[0]);
+            branch(code, 0, is_clear(b, b.load(b.read({0, 8}), 64), 1), 1, 2);
+        }
+        write(code, 1, 4, 5);
+        go(code, 1, 3);
+        {
+            Builder b(code, code.blocks[2]);
+            b.write(4 * 8, b.read({5 * 8, 8}));
+        }
+        go(code, 2, 3);
+        {
+            Builder b(code, code.blocks[3]);
+            branch(code, 3, is_clear(b, b.read({8, 8}), 1), 5, 4);
+        }
+        {
+            Builder b(code, code.blocks[4]);
+            Call other = call(b, b.read({2 * 8, 8}));
+            other.results = {{4 * 8, 8}};
+            other.spoiled.clear();
+            b.call(other);
+            branch(code, 4, is_clear(b, b.read({8, 8}), 2), 5, 6);
+        }
+        {
+            Builder b(code, code.blocks[5]);
+            b.store(b.move(b.read({3 * 8, 8}), 8), b.number(64, 9));
+        }
+        go(code, 5, 6);
+        {
+            Builder b(code, code.blocks[6]);
+            b.store(b.read({3 * 8, 8}), b.read({4 * 8, 8}));
+        }
+        leave(code, 6);
+        return code;
+    }
+
+    // A variable of a loop can have an address of the frame, and is in a register that is not for
+    // an argument.
+    static Code give_in_another_register()
+    {
+        Code code = make_code("other register", 3);
+        {
+            Builder b(code, code.blocks[0]);
+            b.write(8, enter(b));
+        }
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t place = b.read({8, 8});
+            Call other = call(b, b.read({2 * 8, 8}));
+            other.spoiled = {{8, 8}};
+            b.call(other);
+            const uint32_t next = b.load(b.read({3 * 8, 8}), 64);
+            b.write(8, b.choose(is_clear(b, b.read({0, 8}), 1), place, next));
+            branch(code, 1, is_clear(b, b.read({0, 8}), 2), 1, 2);
+        }
         leave(code, 2, 64);
         return code;
     }
@@ -996,6 +1194,53 @@ class Shapes
         return code;
     }
 
+    // Where the register is 3, the table leads to one place only. The conditions of the other ones
+    // do not show that they cannot hold, but together with the first one they do.
+    static Code choose_after_a_proof()
+    {
+        Code code = make_code("table after a proof", 5);
+        {
+            Builder b(code, code.blocks[0]);
+            branch(code, 0, b.calculate(Op::equal, b.read({2 * 8, 8}), b.number(64, 3)), 1, 4);
+        }
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t next = b.move(b.read({2 * 8, 8}), 1);
+            code.blocks[1].value = b.calculate(Op::bit_and, next, b.number(64, 3));
+        }
+        code.blocks[1].end = Block::End::table;
+        code.blocks[1].targets = {{3, {0}}, {2, {1, 2}}, {2, {}}};
+        write(code, 2, 0, 5);
+        go(code, 2, 3);
+        leave(code, 3);
+        leave(code, 4);
+        return code;
+    }
+
+    // Two blocks lead to each other, and both can be the first one. Execution gets there when the
+    // counter is large, which looks possible until the number of rounds has a limit.
+    static Code enter_by_a_large_number()
+    {
+        Code code = make_code("large number", 7);
+        write(code, 0, 2, 0);
+        go(code, 0, 1);
+        branch(code, 1, below(code, 1, 2, 20), 2, 3);
+        add(code, 2, 2, 1);
+        branch(code, 2, below(code, 2, 2, 10), 1, 6);
+        {
+            // The first pass finds only one of the two ways.
+            Builder b(code, code.blocks[3]);
+            branch(code, 3, b.number(1, 0), 4, 5);
+        }
+        for (uint32_t block : {4u, 5u})
+        {
+            add(code, block, 0, 1);
+            branch(code, block, below(code, block, 0, 9), 9 - block, 6);
+        }
+        leave(code, 6);
+        return code;
+    }
+
     // Both ways of a branch lead to the start of the loop, so that its condition tells nothing
     // about the number of rounds.
     static Code go_back_both_ways()
@@ -1011,6 +1256,40 @@ class Shapes
         }
         branch(code, 2, below(code, 2, 2, 5), 1, 1);
         leave(code, 3);
+        return code;
+    }
+
+    // A round can begin again before the condition at the end of the loop.
+    static Code go_back_in_the_middle()
+    {
+        Code code = make_code("back in the middle", 6);
+        // Nothing counts the rounds.
+        {
+            Builder b(code, code.blocks[0]);
+            enter(b);
+        }
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            b.call(call(b, b.read({5 * 8, 8})));
+            branch(code, 1, is_clear(b, b.read({0, 8}), 1), 2, 3);
+        }
+        for (uint32_t block : {2u, 3u})
+        {
+            Builder b(code, code.blocks[block]);
+            b.store(b.read({block * 8, 8}), b.read({0, 8}));
+        }
+        {
+            Builder b(code, code.blocks[2]);
+            branch(code, 2, is_clear(b, b.read({0, 8}), 2), 4, 1);
+        }
+        go(code, 3, 4);
+        {
+            Builder b(code, code.blocks[4]);
+            b.store(b.read({4 * 8, 8}), b.read({0, 8}));
+            branch(code, 4, is_clear(b, b.read({0, 8}), 4), 1, 5);
+        }
+        leave(code, 5, 64);
         return code;
     }
 
@@ -1449,7 +1728,7 @@ size_t add_calls(Code &code, uint64_t start, Random &random)
             if (block.steps[at].op != Op::call)
                 continue;
             Call &call = code.calls[size_t(block.steps[at].value)];
-            if (!random.happens(4))
+            if (call.kind == Call::Kind::function && !random.happens(4))
             {
                 block.steps[call.target].value = start;
                 // `Nested` needs them.
@@ -1950,8 +2229,9 @@ Witnesses check_witnesses(const Description &description, const std::string &nam
 {
     WitnessOptions options;
     options.distance = moved;
-    // The steps are limited, so that every run finds the same.
-    options.most = std::chrono::minutes(10);
+    // The steps are limited, so that every run finds the same. Only products of large numbers
+    // can take longer, because Z3 does not count all steps for them.
+    options.most = std::chrono::seconds(15);
     options.most_questions = 10;
     options.most_steps = 300;
     const auto start = std::chrono::steady_clock::now();
@@ -2205,8 +2485,10 @@ void show(const Subject &subject, const std::string &name, uint64_t seed)
     const Description description = describe(subject.code, all);
     std::printf("without what is impossible, after %zu loops were split:\n", description.splits);
     std::puts(to_text(*description.model).c_str());
+    std::puts(Texts::write(subject.code, *explore(subject.code), make_signature(subject.code, true))
+                  .c_str());
     Numbers numbers;
-    test_function(subject, name, seed, 12, 80, numbers);
+    test_function(subject, name, seed, 200, 80, numbers);
 }
 } // namespace
 
@@ -2215,7 +2497,8 @@ int main(int count, char **arguments)
     // Without anything: some random functions, or many with `--long`. Otherwise files with code,
     // or directories with them, whose models are only made with `--time`. With `--describe`, it
     // removes what is impossible and splits loops, and `--questions` after it writes what Z3 is
-    // asked. `--show` writes the model of one function, and `--code` the code of a random one.
+    // asked. `--show` writes the model and the text of one function, and `--code` the code of a
+    // random one.
     std::vector<std::string> all(arguments + 1, arguments + count);
     FileOptions options;
     if (all.size() > 1 && all[0] == "--time")

@@ -160,6 +160,19 @@ class Tidier
     {
         Replacer replace(t_, by);
         for_each_term([&](Term &term) { term = replace(term); });
+        // The instructions that give them their values are those of both then.
+        std::unordered_map<Term, size_t> known;
+        for (size_t at = 0; at < o_.variables.size(); ++at)
+            known.emplace(o_.variables[at].term, at);
+        for (const Outline::Variable &old : o_.variables)
+            if (const auto to = by.find(old.term); to != by.end())
+                if (const auto found = known.find(to->second); found != known.end())
+                    for (const auto &each : old.sources)
+                    {
+                        auto &all = o_.variables[found->second].sources;
+                        if (std::find(all.begin(), all.end(), each) == all.end())
+                            all.push_back(each);
+                    }
         const auto find = [&](Term &term)
         {
             if (const auto found = by.find(term); found != by.end())
@@ -236,6 +249,8 @@ class Tidier
         for (const auto &[place, value] : after.results)
             way.results.emplace_back(place, replace(value));
         way.jump = replace(after.jump);
+        way.result_count = after.result_count;
+        way.has_more = after.has_more;
         // Something can still use the variables of the node between them, but not behind the end.
         way.values.insert(way.values.end(), after.values.begin(), after.values.end());
         if (after.target == Way::outside)

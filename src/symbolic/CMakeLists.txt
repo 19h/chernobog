@@ -21,8 +21,11 @@ add_library(
     memory/regions.cpp
     memory/resolve.cpp
     memory/rules.cpp
+    print/assumed.cpp
     print/expression.cpp
+    print/names.cpp
     print/outline.cpp
+    print/paths.cpp
     print/structure.cpp
     print/tidy.cpp
     print/writer.cpp
@@ -75,6 +78,12 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_symbolic_helper_tests PRIVATE chernobog::symbolic)
     add_test(NAME chernobog.symbolic_helpers COMMAND chernobog_symbolic_helper_tests)
     find_package(Threads REQUIRED)
+    add_executable(chernobog_symbolic_expected_tests
+                   "${_symbolic_tests}/symbolic_expected_tests.cpp")
+    target_link_libraries(chernobog_symbolic_expected_tests PRIVATE chernobog_symbolic_terms
+                                                                    Threads::Threads)
+    add_test(NAME chernobog.symbolic_expected COMMAND chernobog_symbolic_expected_tests
+                                                      "${_symbolic_tests}/fixtures/symbolic")
     add_executable(chernobog_symbolic_explore_tests "${_symbolic_tests}/symbolic_explore_tests.cpp")
     target_link_libraries(chernobog_symbolic_explore_tests PRIVATE chernobog_symbolic_terms
                                                                    Threads::Threads)

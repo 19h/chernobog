@@ -37,6 +37,8 @@ struct Expression
     std::string name;
     Number value{Number::most_bits};
     std::vector<Expression> of;
+    // The type of what it points at.
+    uint32_t target = Type::none;
 };
 
 // One step of the function.
@@ -63,6 +65,8 @@ struct Action
     std::vector<Expression> values;
     // Of a call: what other registers have, by their names.
     std::vector<std::pair<std::string, Expression>> others;
+    // There can be more arguments.
+    bool has_more = false;
     size_t target = 0;
     // What is called, or where the function goes in the end. The last one is an address.
     std::string name;
@@ -73,9 +77,16 @@ struct Action
 class TextReader
 {
   public:
-    explicit TextReader(const std::string &text, uint32_t address_bits = 64)
-        : text_(text), address_bits_(address_bits)
+    explicit TextReader(const std::string &text, uint32_t address_bits = 64, Names names = {})
+        : text_(text), address_bits_(address_bits), names_(std::move(names))
     {
+        for (const auto &[address, item] : names_.items)
+            add_item(item, "m_", address);
+        for (const auto &[distance, item] : names_.slots)
+            add_item(item, distance < 0 ? "local_" : "stack_",
+                     distance < 0 ? uint64_t(0) - uint64_t(distance) : uint64_t(distance));
+        for (const auto &[name, known] : items_)
+            check_points(name);
         read_header();
         while (!is_next("}"))
             read_statement();
@@ -113,8 +124,11 @@ class TextReader
     }
     void skip_spaces()
     {
-        while (at_ < text_.size() && std::isspace(static_cast<unsigned char>(text_[at_])))
-            ++at_;
+        for (; at_ < text_.size(); ++at_)
+            if (text_.compare(at_, 2, "//") == 0)
+                at_ = std::min(text_.find('\n', at_), text_.size() - 1);
+            else if (!std::isspace(static_cast<unsigned char>(text_[at_])))
+                return;
     }
     std::string look_at_word()
     {
@@ -132,10 +146,15 @@ class TextReader
         at_ += word.size();
         return word;
     }
+    // Without a space in front of it.
+    bool is_here(const std::string &symbol) const
+    {
+        return text_.compare(at_, symbol.size(), symbol) == 0;
+    }
     bool is_next(const std::string &symbol)
     {
         skip_spaces();
-        return text_.compare(at_, symbol.size(), symbol) == 0;
+        return is_here(symbol);
     }
     bool take(const std::string &symbol)
     {
@@ -156,6 +175,194 @@ class TextReader
         if (!take(symbol))
             fail("instead of '" + text_.substr(at_, 20) + "', '" + symbol + "' is expected");
     }
+    // Places with a name.
+
+    struct Known
+    {
+        Expression address;
+        uint32_t type = Type::none;
+        // In bytes.
+        uint64_t size = 0;
+    };
+
+    void add_item(const Names::Item &item, const char *kind, uint64_t number)
+    {
+        char name[32];
+        std::snprintf(name, sizeof name, "%s%llx", kind, static_cast<unsigned long long>(number));
+        Known &known = items_[item.name];
+        if (known.address.bits != 0)
+            throw std::runtime_error("two things have the name " + item.name);
+        known.address.kind = Expression::Kind::address;
+        known.address.name = name;
+        known.address.bits = address_bits_;
+        known.type = item.type;
+        known.size = item.size;
+    }
+
+    const Type &type_at(uint32_t type) const
+    {
+        const Type *const found = names_.find_type(type);
+        if (!found)
+            fail("nobody knows what this is");
+        return *found;
+    }
+    // A number or a structure, and not an array of them.
+    uint32_t enter_arrays(uint32_t type) const
+    {
+        const Type *found = names_.find_type(type);
+        for (; found && found->kind == Type::Kind::array; found = names_.find_type(type))
+            type = found->of;
+        // Functions have no elements.
+        return found && found->size != 0 ? type : Type::none;
+    }
+
+    // What is at the start of it with this size.
+    const Type *find_number(uint32_t type, uint64_t size) const
+    {
+        const Type *const here = names_.find_type(enter_arrays(type));
+        if (!here || here->kind != Type::Kind::structure)
+            return here && here->size == size ? here : nullptr;
+        for (const Type::Field &field : here->fields)
+            if (field.distance == 0)
+                if (const Type *const found = find_number(field.type, size))
+                    return found;
+        return nullptr;
+    }
+
+    Expression make_binary(const char *operation, Expression left, Expression right) const
+    {
+        Expression result;
+        result.kind = Expression::Kind::binary;
+        result.name = operation;
+        result.bits = address_bits_;
+        result.of = {std::move(left), std::move(right)};
+        return result;
+    }
+    static Expression make_number(uint64_t value)
+    {
+        Expression result;
+        result.value = Number(Number::most_bits, value);
+        return result;
+    }
+
+    Expression load(Known place) const
+    {
+        if (place.size == 0 || place.size > Number::most_bits / 8)
+            fail("this has no value");
+        Expression result;
+        result.kind = Expression::Kind::load;
+        result.bits = uint32_t(place.size * 8);
+        if (const Type *const type = names_.find_type(place.type);
+            type && type->kind == Type::Kind::pointer)
+            result.target = enter_arrays(type->of);
+        result.of = {std::move(place.address)};
+        return result;
+    }
+    // What a pointer leads to.
+    Known follow(Expression pointer) const
+    {
+        const uint32_t target = pointer.target;
+        if (pointer.bits != address_bits_)
+            fail("a pointer has another size");
+        return {std::move(pointer), target, type_at(target).size};
+    }
+
+    Known enter_field(Known place, const std::string &name) const
+    {
+        const Type &type = type_at(place.type);
+        if (type.kind != Type::Kind::structure)
+            fail("no structure has the field " + name);
+        for (const Type::Field &field : type.fields)
+            if (field.name == name)
+                return {make_binary("+", std::move(place.address), make_number(field.distance)),
+                        field.type, type_at(field.type).size};
+        fail("no field " + name);
+    }
+    Known enter_element(Known place, uint32_t type, Expression index) const
+    {
+        const uint64_t size = type_at(type).size;
+        Expression number;
+        number.kind = Expression::Kind::cast;
+        number.bits = address_bits_;
+        number.of = {std::move(index)};
+        return {make_binary("+", std::move(place.address),
+                            make_binary("*", std::move(number), make_number(size))),
+                type, size};
+    }
+
+    // Fields and elements behind a place or a value.
+    void read_parts(std::optional<Known> &place, Expression &value, const std::string &first)
+    {
+        const auto enter_fields = [&](const std::string &names)
+        {
+            for (size_t at = 0; at <= names.size();)
+            {
+                const size_t end = std::min(names.find('.', at), names.size());
+                place = enter_field(std::move(*place), names.substr(at, end - at));
+                at = end + 1;
+            }
+        };
+        const auto make_pointer = [&]
+        {
+            if (place)
+                value = load(std::move(*place));
+            place = follow(std::move(value));
+        };
+        if (!first.empty())
+            enter_fields(first);
+        // Nothing stands in front of them, other than in front of an operation.
+        for (;;)
+            if (is_here("->"))
+            {
+                at_ += 2;
+                make_pointer();
+                enter_fields(read_word());
+            }
+            else if (is_here("["))
+            {
+                ++at_;
+                if (!place || type_at(place->type).kind != Type::Kind::array)
+                    make_pointer();
+                const Type &type = type_at(place->type);
+                const uint32_t element = type.kind == Type::Kind::array ? type.of : place->type;
+                place = enter_element(std::move(*place), element, read_expression());
+                expect("]");
+            }
+            else if (place && is_here("."))
+            {
+                ++at_;
+                enter_fields(read_word());
+            }
+            else
+                return;
+    }
+
+    // A variable or a place that has this name or begins with it, as in `name.field`.
+    bool find_name(const std::string &word, std::optional<Known> &place, Expression &value,
+                   std::string &rest) const
+    {
+        for (size_t end = word.size(); end != std::string::npos && end != 0;
+             end = word.rfind('.', end - 1))
+        {
+            const std::string name = word.substr(0, end);
+            rest = end == word.size() ? "" : word.substr(end + 1);
+            if (const auto found = sizes.find(name); found != sizes.end())
+            {
+                value.kind = Expression::Kind::variable;
+                value.name = name;
+                value.bits = found->second;
+                value.target = targets_.at(name);
+                return rest.empty();
+            }
+            if (const auto found = items_.find(name); found != items_.end())
+            {
+                place = found->second;
+                return true;
+            }
+        }
+        return false;
+    }
+
     // `u32` and so on.
     static std::optional<uint32_t> find_size(const std::string &word, char kind = 'u')
     {
@@ -172,11 +379,45 @@ class TextReader
 
     // Statements.
 
+    // The size of a variable, and what it points at. Each star is for one more pointer.
+    std::optional<std::pair<uint32_t, uint32_t>> take_type()
+    {
+        const size_t start = at_;
+        const std::string word = look_at_word();
+        const std::optional<uint32_t> size = find_size(word);
+        at_ += word.size();
+        if (at_ >= text_.size() || text_[at_] != ' ')
+        {
+            // The last one of several results.
+            if (size && at_ < text_.size() && text_[at_] == ',')
+                return std::make_pair(*size, Type::none);
+            at_ = start;
+            return std::nullopt;
+        }
+        std::string text = word + " ";
+        ++at_;
+        if (at_ < text_.size() && text_[at_] == '*')
+        {
+            for (++at_; at_ < text_.size() && text_[at_] == '*'; ++at_)
+                text += "*";
+            for (uint32_t type = 0; type < names_.types.size(); ++type)
+                if (const Type &each = names_.types[type]; each.kind != Type::Kind::array &&
+                                                           each.kind != Type::Kind::function &&
+                                                           names_.to_text(type) == text)
+                    return std::make_pair(address_bits_, type);
+            fail("no type " + text);
+        }
+        if (size)
+            return std::make_pair(*size, Type::none);
+        at_ = start;
+        return std::nullopt;
+    }
+
     void read_header()
     {
         if (!take_word("void"))
             do
-                if (!find_size(read_word()))
+                if (!take_type())
                     fail("a type is missing");
             while (take(","));
         // The name can have any letters.
@@ -186,18 +427,27 @@ class TextReader
         {
             if (!parameters.empty())
                 expect(",");
-            const std::optional<uint32_t> size = find_size(read_word());
-            if (!size)
+            const auto type = take_type();
+            if (!type)
                 fail("a type is missing");
             parameters.push_back(read_word());
-            declare(parameters.back(), *size);
+            declare(parameters.back(), type->first, type->second);
         }
         expect("{");
     }
-    void declare(const std::string &name, uint32_t size)
+    void declare(const std::string &name, uint32_t size, uint32_t target)
     {
-        if (!sizes.emplace(name, size).second)
+        if (!sizes.emplace(name, size).second || items_.count(name) != 0)
             fail(name + " is declared twice");
+        check_points(name);
+        targets_[name] = target;
+    }
+    // `a.b` has to be a field when there is an `a`.
+    void check_points(const std::string &name)
+    {
+        const auto next = items_.lower_bound(name + ".");
+        if (next != items_.end() && next->first.compare(0, name.size() + 1, name + ".") == 0)
+            fail(name + " seems to have a field");
     }
 
     Action &add(Action::Kind kind)
@@ -280,16 +530,19 @@ class TextReader
                     fail("the label " + word + " is there twice");
                 return;
             }
+            at_ = start;
             // A declaration has a name after the type.
-            if (const std::optional<uint32_t> size = find_size(word);
-                size && at_ < text_.size() && text_[at_] == ' ')
+            if (const auto type = take_type())
             {
-                do
-                    declare(read_word(), *size);
-                while (take(","));
+                declare(read_word(), type->first, type->second);
+                while (take(","))
+                {
+                    if (type->second != Type::none)
+                        expect("*");
+                    declare(read_word(), type->first, type->second);
+                }
                 return expect(";");
             }
-            at_ = start;
         }
         read_assignment();
     }
@@ -303,7 +556,7 @@ class TextReader
         {
             do
             {
-                action.to.push_back(read_single());
+                action.to.push_back(is_next("*") ? read_prefix() : read_single());
                 if (action.to.back().kind != Expression::Kind::variable &&
                     action.to.back().kind != Expression::Kind::load)
                     fail("this cannot get a value");
@@ -332,8 +585,18 @@ class TextReader
     // Whether a function comes next, and what it gets.
     bool is_call()
     {
+        // `(*x)(y)`, and not `(*x)->y`.
         if (is_next("(*"))
-            return true;
+        {
+            size_t end = at_;
+            for (size_t depth = 0; end < text_.size(); ++end)
+            {
+                depth += text_[end] == '(';
+                if (text_[end] == ')' && --depth == 0)
+                    break;
+            }
+            return text_.compare(end, 2, ")(") == 0;
+        }
         const std::string word = look_at_word();
         if (word.empty() || find_size(word) || find_size(word, 's') || is_known(word))
             return false;
@@ -361,18 +624,39 @@ class TextReader
             expect(")");
         }
         else
+        {
             action.name = read_word();
+            if (const auto found = items_.find(action.name); found != items_.end())
+                action.function = found->second.address;
+            else if (const std::string &name = action.name;
+                     name.size() > 2 && name.compare(0, 2, "f_") == 0 &&
+                     name.find_first_not_of("0123456789abcdef", 2) == std::string::npos)
+            {
+                action.function.emplace();
+                action.function->kind = Expression::Kind::address;
+                action.function->name = "m_" + name.substr(2);
+                action.function->bits = address_bits_;
+            }
+        }
         expect("(");
         while (!take(")"))
         {
-            if (!action.values.empty() || !action.others.empty())
+            if (!action.values.empty() || !action.others.empty() || action.has_more)
                 expect(",");
-            if (const std::string name = look_at_word();
-                !name.empty() && text_.compare(at_ + name.size(), 1, ":") == 0)
+            if (take("..."))
+            {
+                if (action.has_more || !action.others.empty())
+                    fail("more arguments at the wrong place");
+                action.has_more = true;
+            }
+            else if (const std::string name = look_at_word();
+                     !name.empty() && text_.compare(at_ + name.size(), 1, ":") == 0)
             {
                 at_ += name.size() + 1;
                 action.others.emplace_back(name, read_expression());
             }
+            else if (action.has_more)
+                fail("an argument behind the last one");
             else
                 action.values.push_back(read_expression());
         }
@@ -469,6 +753,7 @@ class TextReader
         expect(":");
         Expression no = read_expression();
         result.bits = std::max(yes.bits, no.bits);
+        result.target = yes.target != Type::none ? yes.target : no.target;
         result.of = {std::move(condition), std::move(yes), std::move(no)};
         return result;
     }
@@ -521,6 +806,11 @@ class TextReader
                 fail("no truth values for " + operation);
             if (is_shift && left.bits == 0)
                 fail("a shift of a number without a size");
+            // C counts elements there, and the text counts bytes.
+            if (level == 8)
+                for (const Expression *each : {&left, &right})
+                    if (each->target != Type::none && type_at(each->target).size != 1)
+                        fail("a sum with a pointer");
             // A number has the size of the other operand.
             if (operation.back() == 's' && !is_shift &&
                 (left.bits == 0 ? right.bits == 0 : right.bits != 0 && left.bits != right.bits))
@@ -558,13 +848,31 @@ class TextReader
                     fail("another size is expected after " + result.name);
                 return result;
             }
+        if (take("*"))
+            return load(follow(read_prefix()));
         if (take("&"))
         {
+            // `&m_4010`, and not `&older.u64[…]->x`.
+            const size_t start = at_;
+            const std::string word = is_next("(") ? "" : read_word();
+            std::optional<Known> place;
             Expression result;
-            result.kind = Expression::Kind::address;
-            result.name = read_word();
-            result.bits = address_bits_;
-            return result;
+            std::string rest;
+            if (!word.empty() && !is_here("[") && !find_name(word, place, result, rest))
+            {
+                result.kind = Expression::Kind::address;
+                result.name = word;
+                result.bits = address_bits_;
+                return result;
+            }
+            at_ = start;
+            place = std::nullopt;
+            result = Expression();
+            read_place(place, result);
+            if (!place)
+                fail("this has no address");
+            place->address.target = enter_arrays(place->type);
+            return std::move(place->address);
         }
         return read_single();
     }
@@ -572,11 +880,20 @@ class TextReader
     Expression read_single()
     {
         Expression result;
+        std::optional<Known> place;
+        read_place(place, result);
+        return place ? load(std::move(*place)) : result;
+    }
+
+    // A place in memory that has a name or a type, or else a value.
+    void read_place(std::optional<Known> &place, Expression &result)
+    {
+        std::string rest;
         if (take("("))
         {
             result = read_expression();
             expect(")");
-            return result;
+            return read_parts(place, result, rest);
         }
         std::string word = read_word();
         if (word[0] >= '0' && word[0] <= '9')
@@ -584,32 +901,40 @@ class TextReader
             const bool is_hexadecimal = word.compare(0, 2, "0x") == 0;
             result.value = is_hexadecimal ? Number::from_text(Number::most_bits, word.substr(2))
                                           : Number(Number::most_bits, std::stoull(word));
-            return result;
+            return;
         }
         if (word == "true" || word == "false")
         {
             result.bits = 1;
             result.value = Number(Number::most_bits, word == "true");
-            return result;
+            return;
         }
-        if (const size_t point = word.rfind('.'); point != std::string::npos && is_next("["))
+        if (const size_t point = word.rfind('.');
+            point != std::string::npos && is_here("[") && find_size(word.substr(point + 1)))
         {
-            result.name = word.substr(0, point);
-            if (sizes.count(result.name) == 0 || sizes.at(result.name) != 0)
-                fail(result.name + " is no memory");
-            word.erase(0, point + 1);
+            // Otherwise it is a field with such a name.
+            const std::string name = word.substr(0, point);
+            if (sizes.count(name) != 0 && sizes.at(name) == 0)
+            {
+                result.name = name;
+                word.erase(0, point + 1);
+            }
         }
         const std::optional<uint32_t> size = find_size(word);
-        if (size && *size != 0 && take("["))
+        if (size && *size != 0 && is_here("[") && take("["))
         {
             result.kind = Expression::Kind::load;
             result.bits = *size;
             result.of = {read_expression()};
             expect("]");
-            return result;
+            // A pointer that was in memory before.
+            if (const Type *const type = find_number(result.of[0].target, result.bits / 8);
+                type && type->kind == Type::Kind::pointer)
+                result.target = enter_arrays(type->of);
+            return read_parts(place, result, rest);
         }
         const std::optional<uint32_t> signed_size = find_size(word, 's');
-        if ((size || signed_size) && take("("))
+        if ((size || signed_size) && is_here("(") && take("("))
         {
             result.kind = size ? Expression::Kind::cast : Expression::Kind::cast_signed;
             result.bits = size ? *size : *signed_size;
@@ -617,9 +942,9 @@ class TextReader
             expect(")");
             if (signed_size && (result.of[0].bits == 0 || result.of[0].bits > result.bits))
                 fail("an extension to fewer bits");
-            return result;
+            return;
         }
-        if (at_ < text_.size() && (text_[at_] == '<' || text_[at_] == '('))
+        if (is_here("<") || is_here("("))
         {
             result.kind = Expression::Kind::named;
             result.name = word;
@@ -650,19 +975,19 @@ class TextReader
                 if (word == "parity")
                     result.bits = 1;
             }
-            return result;
+            return;
         }
-        const auto found = sizes.find(word);
-        if (found == sizes.end())
+        if (!find_name(word, place, result, rest))
             fail(word + " is not declared");
-        result.kind = Expression::Kind::variable;
-        result.name = word;
-        result.bits = found->second;
-        return result;
+        read_parts(place, result, rest);
     }
 
     const std::string &text_;
     const uint32_t address_bits_;
+    const Names names_;
+    std::map<std::string, Known> items_;
+    // What variables point at.
+    std::map<std::string, uint32_t> targets_;
     size_t at_ = 0;
     std::map<std::string, size_t> labels_;
     std::vector<std::pair<size_t, std::string>> open_labels_;
@@ -675,7 +1000,7 @@ struct TextSubject
     TextSubject(const Subject &function, Outline &&made, const Signature &its_signature,
                 const std::string &written_text, const Text &written)
         : subject(function), outline(std::move(made)), signature(its_signature), text(written_text),
-          program(text)
+          program(text, function.code.address_bits, written.names)
     {
         for (const Outline::Variable &each : outline.variables)
             for (const auto &[name, term] : written.variables)
@@ -684,6 +1009,28 @@ struct TextSubject
         for (size_t at = 0; at < written.lines.size(); ++at)
             if (const auto &place = written.lines[at].statement)
                 statements[at + 1] = &outline.nodes[place->first].statements[place->second];
+        check_parameters();
+    }
+
+    // Those that the signature has come first, in its order, and none is missing between them.
+    void check_parameters() const
+    {
+        const auto &known = signature.parameters;
+        size_t count = 0;
+        for (size_t at = 0; at < program.parameters.size(); ++at)
+            if (const auto found = variables.find(program.parameters[at]); found != variables.end())
+                for (size_t number = 0; number < known.size(); ++number)
+                    if (is_same(known[number], *found->second))
+                    {
+                        if (number != at)
+                            throw std::runtime_error("another place for " + found->first);
+                        count = number + 1;
+                    }
+        for (size_t number = 0; number < known.size(); ++number)
+            if (!known[number].is_guess)
+                count = number + 1;
+        if (program.parameters.size() < count)
+            throw std::runtime_error("parameters are missing");
     }
 
     const Subject &subject;
@@ -721,6 +1068,9 @@ inline Signature make_signature(const Code &code, bool has_all_results)
     for (const char *name : {"r6", "r7"})
         if (const Register *found = find(name); found && is_random)
             signature.saved.push_back(found->place);
+    for (const char *name : {"rdi", "rsi", "rdx", "rcx", "r8", "r9", "r1", "r3", "r4"})
+        if (const Register *found = find(name); found && is_random == (name[1] < '5'))
+            signature.passed.push_back(found->place);
     for (const Register *each : list_large_registers(code))
         if (!each->is_temporary && each->place.offset != code.stack_pointer &&
             std::find(signature.saved.begin(), signature.saved.end(), each->place) ==
@@ -730,13 +1080,140 @@ inline Signature make_signature(const Code &code, bool has_all_results)
     return signature;
 }
 
-// The text of a model, in both ways. The model can have more assumptions afterwards.
+// Random names and types. Many names are taken already, and no type has to fit to what it is for.
+struct RandomNames
+{
+    explicit RandomNames(uint64_t seed, uint32_t address_bits) : random{seed}
+    {
+        const auto add = [&](Type::Kind kind, uint64_t size, uint32_t of)
+        {
+            names.types.push_back({kind, "", size, of, {}});
+            return uint32_t(names.types.size() - 1);
+        };
+        for (uint64_t size : {1, 2, 4, 8, 16})
+            parts.push_back(add(Type::Kind::value, size, Type::none));
+        std::vector<uint32_t> structures;
+        for (size_t at = 0; at < 4; ++at)
+            structures.push_back(add(Type::Kind::structure, 4 + random.below(40), Type::none));
+        for (uint32_t type = 0, count = uint32_t(names.types.size()); type < count; ++type)
+            pointers.push_back(add(Type::Kind::pointer, address_bits / 8, type));
+        pointers.push_back(add(Type::Kind::pointer, address_bits / 8, pointers[3]));
+        parts.insert(parts.end(), pointers.begin(), pointers.end());
+        for (uint32_t structure : structures)
+        {
+            names.types[structure].name = name();
+            make_fields(names.types[structure]);
+            // A larger one can have it as a part, and so can arrays.
+            parts.push_back(structure);
+            for (uint32_t type : {structure, parts[random.below(uint32_t(parts.size()))]})
+                if (const uint64_t size = names.types[type].size; size != 0)
+                    parts.push_back(add(Type::Kind::array, size * (1 + random.below(5)), type));
+        }
+        // Pointers to arrays, to functions and to what has no size.
+        for (size_t at = 0; at < 4; ++at)
+            pointers.push_back(add(Type::Kind::pointer, address_bits / 8, random_part()));
+        parts.push_back(add(Type::Kind::array, 0, parts[random.below(5)]));
+        pointers.push_back(add(Type::Kind::pointer, address_bits / 8, parts.back()));
+        pointers.push_back(add(Type::Kind::pointer, address_bits / 8, Type::none));
+        for (size_t at = 0; at < 3; ++at)
+            functions.push_back(
+                add(Type::Kind::function, 0, pointers[random.below(uint32_t(pointers.size()))]));
+        pointers.push_back(add(Type::Kind::pointer, address_bits / 8, functions[0]));
+    }
+    uint32_t random_part() { return parts[random.below(uint32_t(parts.size()))]; }
+
+    void add_items(const std::vector<uint64_t> &addresses)
+    {
+        uint64_t end = 0;
+        for (uint64_t address : addresses)
+        {
+            const uint64_t start =
+                std::max(end, address - std::min<uint64_t>(address, random.below(20)));
+            if (start > address || random.happens(5))
+                continue;
+            Names::Item item = make_item();
+            if (random.happens(4))
+                item = {name(), 0, functions[random.below(3)]};
+            end = start + std::max<uint64_t>(item.size, 1);
+            names.items[item.size == 0 ? address : start] = item;
+            end = std::max(end, address + 1);
+        }
+    }
+    void add_slots(int64_t first, int64_t last)
+    {
+        for (int64_t at = first; at < last;)
+        {
+            const Names::Item item = make_item();
+            if (!random.happens(4) && item.size != 0)
+                names.slots[at] = item;
+            at += std::max<int64_t>(int64_t(item.size), 1);
+        }
+    }
+    void change(Signature &signature)
+    {
+        for (Signature::Parameter &each : signature.parameters)
+        {
+            each.name = name();
+            each.type = random.happens(4) || each.bits != names.types[pointers[0]].size * 8
+                            ? Type::none
+                            : pointers[random.below(uint32_t(pointers.size()))];
+            each.is_guess = random.happens(2);
+        }
+        signature.result_type = random.happens(2) ? pointers[0] : Type::none;
+    }
+
+    std::string name()
+    {
+        static const char *const all[] = {"a1",        "a2",        "v1",   "v2",     "i",
+                                          "j",         "count",     "u32",  "older",  "x",
+                                          "x.y",       "x.y.0",     "next", "data",   "if",
+                                          "local_8",   "data.next", "",     "m_4010", "size",
+                                          "operator=", "x0_64",     "f",    "rdi",    "7up",
+                                          "memory",    ".hidden",   "table"};
+        return all[random.below(sizeof all / sizeof *all)];
+    }
+
+    Names names;
+    Random random;
+    std::vector<uint32_t> parts, pointers, functions;
+
+  private:
+    Names::Item make_item()
+    {
+        const uint32_t type = parts[random.below(uint32_t(parts.size()))];
+        const uint64_t size = names.types[type].size;
+        if (random.happens(4) || size == 0)
+            return {name(), 1 + random.below(24), Type::none};
+        return {name(), size, type};
+    }
+    void make_fields(Type &type)
+    {
+        for (uint64_t at = 0; at < type.size;)
+        {
+            const uint32_t part = parts[random.below(uint32_t(parts.size()))];
+            const uint64_t size = names.types[part].size;
+            if (size == 0 || at + size > type.size)
+            {
+                ++at;
+                continue;
+            }
+            type.fields.push_back({name(), at, part});
+            // Otherwise the next one is at the same place, as in a union.
+            if (!random.happens(5))
+                at += size;
+        }
+    }
+};
+
+// The text of a model, in both ways, and one of them with names. The model can have more
+// assumptions afterwards.
 class Texts
 {
   public:
     struct Numbers
     {
-        std::atomic<size_t> texts{0}, lines{0}, jumps{0}, runs{0}, older_memories{0}, gaps{0};
+        std::atomic<size_t> texts{0}, lines{0}, jumps{0}, runs{0}, older_memories{0}, gaps{0},
+            fields{0};
     };
 
     Texts(const Subject &subject, Model &model, std::string name, Numbers &numbers)
@@ -744,15 +1221,57 @@ class Texts
     {
         for (const bool has_all_results : {false, true})
         {
-            const Signature signature = make_signature(subject.code, has_all_results);
+            Signature signature = make_signature(subject.code, has_all_results);
+            uint64_t seed = 1;
+            for (char each : name_)
+                seed = mix(seed ^ uint8_t(each));
+            RandomNames random(seed, subject.code.address_bits);
+            const bool has_names = has_all_results == (seed % 2 == 0);
+            if (has_names)
+            {
+                // Random functions have none of their own.
+                const bool is_empty = signature.parameters.empty();
+                for (const Register &each : subject.code.registers)
+                    if (is_empty && each.name.size() == 2 && each.name[0] == 'r' &&
+                        each.name[1] < '6' && random.random.below(4) != 0)
+                    {
+                        const uint32_t size = random.random.happens(3) ? 4 : 8;
+                        signature.parameters.push_back(
+                            {"", Place{each.place.offset, size}, 0, size * 8});
+                    }
+                random.change(signature);
+            }
             Outline outline = make_outline(model, signature);
             tidy(outline);
-            const Text text = write_text(subject.code, outline, signature, Names());
+            if (has_names)
+            {
+                random.add_items(list_addresses(outline));
+                random.add_slots(-200, 100);
+                for (const Block &block : subject.code.blocks)
+                    for (const Mark &mark : block.marks)
+                        if (random.random.happens(4) && !subject.registers.empty())
+                            random.names.variables.push_back(
+                                {random.name(), mark.address,
+                                 subject
+                                     .registers[random.random.below(
+                                         uint32_t(subject.registers.size()))]
+                                     ->place});
+            }
+            const Text text =
+                write_text(subject.code, outline, signature, has_names ? random.names : Names());
             const std::string written = to_text(text);
             ++numbers_.texts;
             numbers_.lines += text.lines.size();
             numbers_.jumps += text.jumps;
             numbers_.older_memories += outline.older_memories;
+            size_t jumps = 0;
+            for (const Line &line : text.lines)
+                for (const Token &token : line.tokens)
+                {
+                    numbers_.fields += token.kind == Token::Kind::field;
+                    jumps += token.kind == Token::Kind::keyword && token.text == "goto";
+                }
+            check(jumps == text.jumps, name_ + ": the number of jumps is wrong");
             try
             {
                 all_.push_back(std::make_unique<TextSubject>(subject, std::move(outline), signature,
@@ -782,10 +1301,11 @@ class Texts
 
 inline void print(const Texts::Numbers &numbers)
 {
-    std::printf("%zu texts with %zu lines and %zu jumps, %zu with memory as it was before; %zu "
-                "runs, %zu of them with a variable that has no value\n",
+    std::printf("%zu texts with %zu lines, %zu jumps and %zu fields, %zu with memory as it was "
+                "before; %zu runs, %zu of them with a variable that has no value\n",
                 numbers.texts.load(), numbers.lines.load(), numbers.jumps.load(),
-                numbers.older_memories.load(), numbers.runs.load(), numbers.gaps.load());
+                numbers.fields.load(), numbers.older_memories.load(), numbers.runs.load(),
+                numbers.gaps.load());
 }
 
 // What the expressions of a text mean.
@@ -853,7 +1373,9 @@ class TextValues
         const Number result = extract(number.value, 0, bits);
         if (zero_extend(result, Number::most_bits) != number.value)
             fail("a number is too large");
-        return is_negative ? negate(result) : result;
+        if (is_negative && expression.name == "!")
+            fail("a number is no condition");
+        return !is_negative ? result : expression.name == "-" ? negate(result) : bit_not(result);
     }
 
     Number find(const Expression &expression)
@@ -1052,6 +1574,14 @@ class TextRun : private TextValues
                 if (calls_ == trace_.calls.size() && !has_end)
                     return;
                 call(action, statement);
+                if (statement.places.empty() && !action.to.empty())
+                {
+                    const Outline::Statement &next = (&statement)[1];
+                    if (next.name != action.name + ".result")
+                        fail("it has no result");
+                    if (!obtain(action, next, has_end))
+                        return;
+                }
                 break;
             }
             case Action::Kind::go:
@@ -1123,12 +1653,18 @@ class TextRun : private TextValues
         if (action.function ? called.target && evaluate(*action.function, 64) != *called.target
                             : action.name != called.name)
             fail("it calls something else");
-        if (action.values.size() != called.arguments.size())
+        const size_t count = called.arguments.size();
+        if (action.values.size() < count)
             fail("another number of arguments");
-        for (size_t at = 0; at < action.values.size(); ++at)
-            if (const MaybeNumber &expected = called.arguments[at];
-                expected && evaluate(action.values[at], expected->bits()) != *expected)
-                fail("argument " + std::to_string(at + 1) + " is wrong");
+        for (size_t at = 0; at < count; ++at)
+            if (const MaybeNumber &expected = called.arguments[at])
+                if (const Number value = evaluate(action.values[at], expected->bits());
+                    value != *expected)
+                    fail("argument " + std::to_string(at + 1) + " of call " +
+                         std::to_string(calls_) + " is wrong: 0x" + value.to_text() +
+                         " instead of 0x" + expected->to_text());
+        check_more({action.values.begin() + ptrdiff_t(count), action.values.end()}, action.has_more,
+                   statement.call->more, called.given, calls_ - 1);
         for (const auto &[name, value] : action.others)
             for (const Register &each : subject_.code.registers)
                 if (each.name == name)
@@ -1138,19 +1674,72 @@ class TextRun : private TextValues
         // What the call gets decides what it can read, and not what the text knows about that.
         // Addresses that the function has from elsewhere do not count.
         for (const Place &place : list_argument_registers(subject_.code, *statement.call))
-            if (const MaybeNumber value = called.given.read(place); value && inputs_.behaves)
+            if (const MaybeNumber value = called.given.read(place);
+                value && inputs_.behaves && inputs_.is_high)
                 if (const int64_t distance = to_distance(value->low() - inputs_.stack);
                     is_in_frame(distance) && distance < text_.outline.shown_from)
-                    fail("the call gets an address in the frame, and the text shows none");
+                    fail("the call gets an address in the frame in " +
+                         subject_.code.name_of(place) + ", the stack pointer plus " +
+                         std::to_string(distance) + ", and the text shows none");
         compare_memory(*called.before, "before the call");
-        if (action.to.size() != statement.places.size())
+        // A step of its own can get the result.
+        const bool has_result = statement.places.empty() && !action.to.empty();
+        if (!has_result && action.to.size() != statement.places.size())
             fail("another number of results");
-        for (size_t at = 0; at < action.to.size(); ++at)
+        for (size_t at = 0; at < statement.places.size(); ++at)
             if (const MaybeNumber value = called.registers.read(statement.places[at]))
                 variables_[action.to[at].name] = *value;
         memory_ = std::make_shared<Snapshot>(memory_);
         for (const auto &[address, value] : called.writes)
             memory_->write(address, value);
+    }
+
+    // What a register had at the start.
+    MaybeNumber read_start(const Place &place) const
+    {
+        for (size_t at = 0; at < subject_.registers.size(); ++at)
+            if (subject_.registers[at]->place == place)
+                return inputs_.registers[at];
+        return std::nullopt;
+    }
+    // The registers in which a function without a type can have arguments. Those that are not
+    // in the text have what the caller or one of the calls before this one has left there.
+    void check_more(const std::vector<Expression> &values, bool has_more,
+                    const std::vector<Place> &places, const RegisterFile &registers, size_t before)
+    {
+        if (has_more != (values.size() < places.size()) || values.size() > places.size())
+            fail("another number of possible arguments");
+        for (size_t at = 0; at < places.size(); ++at)
+        {
+            const MaybeNumber expected = registers.read(places[at]);
+            if (!expected)
+                continue;
+            if (at < values.size())
+            {
+                // A parameter stands for the whole register then.
+                const std::vector<std::string> &all = text_.program.parameters;
+                const bool is_narrow =
+                    values[at].kind == Expression::Kind::variable &&
+                    values[at].bits < expected->bits() &&
+                    std::find(all.begin(), all.end(), values[at].name) != all.end();
+                const uint32_t bits = is_narrow ? values[at].bits : expected->bits();
+                if (evaluate(values[at], bits) != resize(*expected, bits))
+                    fail("possible argument " + std::to_string(at + 1) + " is wrong");
+                continue;
+            }
+            bool is_left = read_start(places[at]) == expected;
+            for (size_t call = 0; call < before; ++call)
+            {
+                // A result has a name, and is given on purpose.
+                const Trace::Called &other = trace_.calls[call];
+                const bool has_result =
+                    std::any_of(other.results.begin(), other.results.end(),
+                                [&](const Place &result) { return result.overlaps(places[at]); });
+                is_left = is_left || (!has_result && other.registers.read(places[at]) == expected);
+            }
+            if (!is_left)
+                fail("the text does not show what it gives to a function");
+        }
     }
 
     void end(const Action &action)
@@ -1164,18 +1753,17 @@ class TextRun : private TextValues
         for (size_t at = 0; at < subject_.registers.size(); ++at)
             if (const MaybeNumber &value = trace_.visits.back().registers[at])
                 registers.write(subject_.registers[at]->place.offset, *value);
-        // A jump to another function has the results behind its name.
         if (action.function && evaluate(*action.function, 64).low() != *trace_.next)
             fail("it jumps elsewhere");
         const std::vector<Place> &results = text_.signature.results;
-        if (action.values.size() < results.size())
-            fail("results are missing");
-        for (size_t at = 0; at < results.size(); ++at)
+        if (action.function)
+            check_more(action.values, action.has_more, text_.signature.passed, registers, calls_);
+        else if (action.values.size() != results.size())
+            fail("another number of results");
+        for (size_t at = 0; at < results.size() && !action.function; ++at)
             if (const MaybeNumber expected = registers.read(results[at]);
                 expected && evaluate(action.values[at], results[at].size * 8) != *expected)
                 fail("result " + std::to_string(at + 1) + " is wrong");
-        if (action.function || !action.name.empty())
-            return;
         for (const Register &each : subject_.code.registers)
             if (const auto &saved = text_.signature.saved;
                 std::find(saved.begin(), saved.end(), each.place) != saved.end())
@@ -1185,10 +1773,8 @@ class TextRun : private TextValues
                 Number value(each.place.size * 8);
                 if (found != out_.end())
                     value = found->second;
-                else
-                    for (size_t at = 0; at < subject_.registers.size(); ++at)
-                        if (subject_.registers[at]->place == each.place)
-                            value = inputs_.registers[at];
+                else if (const MaybeNumber start = read_start(each.place))
+                    value = *start;
                 if (expected && *expected != value)
                     fail("the register " + each.name + " is wrong");
             }

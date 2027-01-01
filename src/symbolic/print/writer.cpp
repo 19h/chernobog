@@ -16,12 +16,29 @@ class TextWriter
   public:
     TextWriter(const Code &code, Outline &outline, const Signature &signature, const Names &names)
         : code_(code), outline_(outline), signature_(signature), names_(names), t_(*outline.terms),
-          expressions_(outline, names, [this](Term term) { return name_of(term); })
+          slots_(names.slots),
+          expressions_(outline, signature_, names_, [this](Term term) { return name_of(term); })
     {
         for (const Outline::Variable &variable : outline.variables)
             variables_.emplace(variable.term, &variable);
-        for (const Signature::Parameter &parameter : signature.parameters)
-            used_names_.insert(parameter.name);
+        for (size_t at = 0; at < signature_.parameters.size(); ++at)
+        {
+            std::string &name = signature_.parameters[at].name;
+            std::replace(name.begin(), name.end(), '.', '_');
+            name = symbolic::choose_name(name.empty() ? "a" + std::to_string(at + 1) : name,
+                                         std::to_string(at + 1), used_names_);
+        }
+        // Names that come from the code alone.
+        for (const Outline::Node &node : outline.nodes)
+            for (const Outline::Statement &statement : node.statements)
+            {
+                const auto address =
+                    statement.target ? expressions_.find_address(statement.target) : std::nullopt;
+                if (!address || !names_.find(*address))
+                    used_names_.insert(statement.name);
+            }
+        leave_out_slots();
+        names_.make_unique(used_names_);
     }
 
     Text run()
@@ -40,9 +57,9 @@ class TextWriter
                       std::make_move_iterator(body.end()));
         add(0, {plain("}")});
         result_.lines = std::move(lines_);
-        result_.jumps = structure_.named.size();
         for (const auto &[term, name] : given_names_)
             result_.variables.emplace(name, term);
+        result_.names = std::move(names_);
         return std::move(result_);
     }
 
@@ -64,6 +81,33 @@ class TextWriter
 
     // Names.
 
+    // A place in the frame that nothing has to find in memory gives its name to a variable.
+    void leave_out_slots()
+    {
+        if (names_.slots.empty())
+            return;
+        std::set<const Names::Item *> used;
+        for (Term term : list_terms(outline_))
+        {
+            if (term != outline_.stack &&
+                (term->op != Op::add ||
+                 std::find(term->of.begin(), term->of.end(), outline_.stack) == term->of.end()))
+                continue;
+            // With an index, the address can also be that of the next one or the one before.
+            if (term->of.size() > 2)
+                return;
+            if (const auto distance = expressions_.find_distance(term))
+            {
+                if (const auto found = names_.find_slot(*distance))
+                    used.insert(found->item);
+            }
+            else
+                return;
+        }
+        for (auto at = names_.slots.begin(); at != names_.slots.end();)
+            at = used.count(&at->second) == 0 ? names_.slots.erase(at) : std::next(at);
+    }
+
     std::string name_of(Term term)
     {
         if (const auto found = given_names_.find(term); found != given_names_.end())
@@ -72,19 +116,24 @@ class TextWriter
         const Outline::Variable *const variable =
             found == variables_.end() ? nullptr : found->second;
         std::string name = variable ? choose_name(*variable) : t_.name_of(term);
-        if (!variable || variable->kind != Outline::Variable::Kind::parameter)
+        const bool is_parameter = variable && variable->kind == Outline::Variable::Kind::parameter;
+        (is_parameter ? parameters_ : declared_).push_back(term);
+        if (!is_parameter || !is_in_signature(*variable))
         {
-            const std::string first = name;
-            for (uint32_t count = 2; !used_names_.insert(name).second; ++count)
-                name = first + "_" + std::to_string(count);
-            declared_.push_back(term);
+            // `a.b` would be a field of `a`.
+            std::replace(name.begin(), name.end(), '.', '_');
+            name = add_number(name, used_names_);
         }
-        else
-            parameters_.push_back(term);
         given_names_[term] = name;
         return name;
     }
 
+    bool is_in_signature(const Outline::Variable &variable) const
+    {
+        return std::any_of(signature_.parameters.begin(), signature_.parameters.end(),
+                           [&](const Signature::Parameter &each)
+                           { return is_same(each, variable); });
+    }
     std::string choose_name(const Outline::Variable &variable)
     {
         if (variable.kind == Outline::Variable::Kind::parameter)
@@ -101,72 +150,102 @@ class TextWriter
                 if (used_names_.count(each) == 0)
                     return each;
         if (variable.slot)
-            if (const std::optional<Names::Item> found = names_.find_slot(*variable.slot);
-                found && found->distance == 0)
-                return found->name;
-        return "v" + std::to_string(++count_);
+            if (const auto found = slots_.find(*variable.slot);
+                found != slots_.end() && !found->second.name.empty())
+                return make_plain(found->second.name);
+        // The others keep their numbers when somebody gives this one a name.
+        const uint32_t number = ++count_;
+        if (const std::string *const found = find_given_name(variable))
+            return make_plain(*found);
+        return "v" + std::to_string(number);
     }
-    static bool is_same(const Signature::Parameter &parameter, const Outline::Variable &variable)
+    // Somebody gave it to the variable of Hex-Rays that is in the same register, and gets its
+    // value from the same instruction.
+    const std::string *find_given_name(const Outline::Variable &variable) const
     {
-        return parameter.place ? variable.place && parameter.place->contains(*variable.place)
-                               : variable.slot && uint64_t(*variable.slot) == parameter.distance;
+        for (const Names::Variable &each : names_.variables)
+            if (!each.name.empty() &&
+                std::any_of(
+                    variable.sources.begin(), variable.sources.end(), [&](const auto &source)
+                    { return source.first == each.address && source.second.overlaps(each.place); }))
+                return &each.name;
+        return nullptr;
     }
 
     void write_header()
     {
         std::vector<Token> tokens;
-        const auto add_type = [&](uint32_t bits)
-        { tokens.push_back({Token::Kind::type, ExpressionWriter::type_of(bits)}); };
+        // A pointer to something known, or a number.
+        const auto type_of = [&](uint32_t type, uint32_t bits)
+        {
+            return names_.target_of(type) != Type::none ? names_.to_text(type)
+                                                        : ExpressionWriter::type_of(bits) + " ";
+        };
         if (signature_.results.empty())
-            tokens.push_back({Token::Kind::type, "void"});
+            tokens.push_back({Token::Kind::type, "void "});
         for (size_t at = 0; at < signature_.results.size(); ++at)
         {
-            if (at != 0)
+            const uint32_t bits = signature_.results[at].size * 8;
+            // A prototype has one result.
+            const bool is_alone = signature_.results.size() == 1;
+            tokens.push_back(
+                {Token::Kind::type, type_of(is_alone ? signature_.result_type : Type::none, bits)});
+            if (at + 1 < signature_.results.size())
+            {
+                tokens.back().text.pop_back();
                 tokens.push_back(plain(", "));
-            add_type(signature_.results[at].size * 8);
+            }
         }
-        tokens.push_back(plain(" "));
-        tokens.push_back({Token::Kind::name, code_.name.empty() ? "function" : code_.name});
+        tokens.push_back(
+            {Token::Kind::name, code_.name.empty() ? "function" : code_.name, code_.start});
         tokens.push_back(plain("("));
         bool is_first = true;
-        const auto add_parameter = [&](const std::string &name, uint32_t bits)
+        const auto add_parameter = [&](std::string type, const std::string &name)
         {
             if (!is_first)
                 tokens.push_back(plain(", "));
             is_first = false;
-            add_type(bits);
-            tokens.push_back(plain(" "));
+            tokens.push_back({Token::Kind::type, std::move(type)});
             tokens.push_back({Token::Kind::variable, name});
         };
         std::vector<Term> others = parameters_;
+        // Those that are only possible end with the last one that something uses.
+        std::vector<std::pair<std::string, std::string>> unused;
         for (const Signature::Parameter &each : signature_.parameters)
         {
-            uint32_t bits = each.bits;
-            for (auto at = others.begin(); at != others.end(); ++at)
-                if (is_same(each, *variables_.at(*at)))
-                {
-                    bits = (*at)->bits;
-                    others.erase(at);
-                    break;
-                }
-            add_parameter(each.name, bits);
+            const auto at = std::find_if(others.begin(), others.end(), [&](Term term)
+                                         { return is_same(each, *variables_.at(term)); });
+            if (at == others.end() && each.is_guess)
+            {
+                unused.emplace_back(type_of(each.type, each.bits), each.name);
+                continue;
+            }
+            for (auto &[type, name] : unused)
+                add_parameter(std::move(type), name);
+            unused.clear();
+            add_parameter(at == others.end() ? type_of(each.type, each.bits)
+                                             : expressions_.type_of(*at),
+                          each.name);
+            if (at != others.end())
+                others.erase(at);
         }
         for (Term term : others)
-            add_parameter(given_names_.at(term), term->bits);
+            add_parameter(expressions_.type_of(term), given_names_.at(term));
         tokens.push_back(plain(")"));
         add(0, std::move(tokens), code_.start);
         add(0, {plain("{")});
-        std::map<uint32_t, std::vector<Term>> by_size;
+        // Large ones first.
+        std::map<std::pair<uint32_t, std::string>, std::vector<Term>> by_type;
         for (Term term : declared_)
-            by_size[term->bits].push_back(term);
-        for (auto each = by_size.rbegin(); each != by_size.rend(); ++each)
+            by_type[{~term->bits, expressions_.type_of(term)}].push_back(term);
+        for (const auto &[type, terms] : by_type)
         {
-            tokens = {{Token::Kind::type, ExpressionWriter::type_of(each->first)}, plain(" ")};
-            for (size_t at = 0; at < each->second.size(); ++at)
+            tokens = {{Token::Kind::type, type.second}};
+            for (size_t at = 0; at < terms.size(); ++at)
             {
                 if (at != 0)
-                    tokens.push_back(plain(", "));
-                tokens.push_back({Token::Kind::variable, given_names_.at(each->second[at])});
+                    tokens.push_back(plain(type.second.back() == '*' ? ", *" : ", "));
+                tokens.push_back({Token::Kind::variable, given_names_.at(terms[at])});
             }
             tokens.push_back(plain(";"));
             add(1, std::move(tokens));
@@ -177,26 +256,31 @@ class TextWriter
 
     std::optional<uint64_t> address_of(uint32_t block, uint32_t step) const
     {
-        std::optional<uint64_t> found;
-        for (const Mark &mark : code_.blocks[block].marks)
-            if (mark.first <= step || !found)
-                found = mark.address;
-        return found;
+        return find_instruction(code_.blocks[block], step);
     }
 
-    void write_statement(const Outline::Statement &statement, uint32_t indent)
+    static bool is_result(const Outline::Statement &call, const Outline::Statement &next)
+    {
+        return call.kind == Outline::Statement::Kind::call && call.to.empty() && !call.target &&
+               next.kind == Outline::Statement::Kind::obtain && next.arguments.empty() &&
+               next.name == call.name + ".result";
+    }
+
+    // `to` gets the results.
+    void write_statement(const Outline::Statement &statement, const std::vector<Term> &to,
+                         uint32_t indent)
     {
         std::vector<Token> tokens;
-        for (size_t at = 0; at < statement.to.size(); ++at)
+        for (size_t at = 0; at < to.size(); ++at)
         {
             if (at != 0)
                 tokens.push_back(plain(", "));
-            tokens.push_back({Token::Kind::variable, name_of(statement.to[at])});
+            tokens.push_back({Token::Kind::variable, name_of(to[at])});
         }
         switch (statement.kind)
         {
         case Outline::Statement::Kind::store:
-            tokens = expressions_.write_place(statement.address, statement.value->bits);
+            tokens = expressions_.write_store(statement.address, statement.value->bits);
             [[fallthrough]];
         case Outline::Statement::Kind::assign:
             tokens.push_back(plain(" = "));
@@ -213,7 +297,10 @@ class TextWriter
                 append(tokens, write_target(statement.target, statement.name));
             else
                 tokens.push_back({Token::Kind::name, statement.name});
-            write_arguments(statement.arguments, tokens);
+            write_arguments(statement.arguments,
+                            statement.call ? statement.call->arguments.size()
+                                           : statement.arguments.size(),
+                            statement.has_more, tokens);
             for (const auto &[place, value] : statement.others)
             {
                 tokens.pop_back();
@@ -232,20 +319,29 @@ class TextWriter
     std::vector<Token> write_target(Term target, const std::string &name) const
     {
         const std::optional<uint64_t> address = expressions_.find_address(target);
-        if (address && !names_.find(*address) && !name.empty() && name != "function")
-            return {{Token::Kind::name, name}};
+        if (address && !names_.find(*address) && !name.empty() && name != "function" &&
+            !has_meaning(name))
+            return {{Token::Kind::name, name, address}};
         return expressions_.write_target(target);
     }
 
-    void write_arguments(const std::vector<Term> &arguments, std::vector<Token> &tokens) const
+    // Nobody knows the type of those behind the first `known` ones.
+    void write_arguments(const std::vector<Term> &arguments, size_t known, bool has_more,
+                         std::vector<Token> &tokens) const
     {
         tokens.push_back(plain("("));
         for (size_t at = 0; at < arguments.size(); ++at)
         {
             if (at != 0)
                 tokens.push_back(plain(", "));
-            append(tokens, expressions_.write(arguments[at]));
+            const Term each = arguments[at];
+            // The whole register has a name of its own when something else uses all of it.
+            const bool is_part =
+                at >= known && each->bits < code_.address_bits && each->op == Op::extract;
+            append(tokens, expressions_.write(is_part ? each->of[0] : each));
         }
+        if (has_more)
+            tokens.push_back(plain(arguments.empty() ? "..." : ", ..."));
         tokens.push_back(plain(")"));
     }
 
@@ -389,8 +485,12 @@ class TextWriter
                 add(0, {{Token::Kind::label, "L" + std::to_string(shape.node)}, plain(":")});
             for (uint32_t at = 0; at < outline_.nodes[shape.node].statements.size(); ++at)
             {
-                write_statement(outline_.nodes[shape.node].statements[at], indent);
+                const std::vector<Outline::Statement> &all = outline_.nodes[shape.node].statements;
+                // The result of the system comes in a step of its own.
+                const bool has_result = at + 1 < all.size() && is_result(all[at], all[at + 1]);
+                write_statement(all[at], has_result ? all[at + 1].to : all[at].to, indent);
                 lines_.back().statement = {shape.node, at};
+                at += has_result;
             }
             break;
         case Shape::Kind::choice:
@@ -413,6 +513,7 @@ class TextWriter
                          plain(" "),
                          {Token::Kind::label, "L" + std::to_string(shape.node)},
                          plain(";")});
+            ++result_.jumps;
             break;
         case Shape::Kind::leave:
             write_leave(shape, indent);
@@ -636,39 +737,46 @@ class TextWriter
             tokens.push_back(plain(" "));
             append(tokens, expressions_.write_target(way.jump));
             std::vector<Term> values;
-            for (const auto &[place, value] : way.results)
-                values.push_back(value);
-            write_arguments(values, tokens);
+            for (size_t at = 0; at < way.result_count; ++at)
+                values.push_back(way.results[at].second);
+            write_arguments(values, 0, way.has_more, tokens);
         }
-        else
-            for (const auto &[place, value] : way.results)
+        for (const auto &[place, value] : way.results)
+        {
+            if (count >= way.result_count)
             {
-                if (count < signature_.results.size())
-                {
-                    tokens.push_back(plain(count == 0 ? " " : ", "));
-                    append(tokens, expressions_.write(value));
-                }
-                else
-                {
-                    std::vector<Token> other{keyword("out"),
-                                             plain(" "),
-                                             {Token::Kind::variable, code_.name_of(place)},
-                                             plain(" = ")};
-                    append(other, expressions_.write(value));
-                    other.push_back(plain(";"));
-                    add(indent, std::move(other), address);
-                }
-                ++count;
+                // It can be the same on this way only.
+                const auto found = variables_.find(value);
+                if (found != variables_.end() && found->second->place == place &&
+                    found->second->kind == Outline::Variable::Kind::parameter)
+                    continue;
+                std::vector<Token> other{keyword("out"),
+                                         plain(" "),
+                                         {Token::Kind::variable, code_.name_of(place)},
+                                         plain(" = ")};
+                append(other, expressions_.write(value));
+                other.push_back(plain(";"));
+                add(indent, std::move(other), address);
             }
+            else if (!way.jump)
+            {
+                tokens.push_back(plain(count == 0 ? " " : ", "));
+                append(tokens, expressions_.write(value));
+            }
+            ++count;
+        }
         tokens.push_back(plain(";"));
         add(indent, std::move(tokens), address).ways = list_model_ways(shape.node, ways);
     }
 
     const Code &code_;
     Outline &outline_;
-    const Signature &signature_;
-    const Names &names_;
+    // With a name for each thing that nothing else has.
+    Signature signature_;
+    Names names_;
     Terms &t_;
+    // As the database has them.
+    const std::map<int64_t, Names::Item> &slots_;
     ExpressionWriter expressions_;
     Structure structure_;
     std::vector<Line> lines_;
@@ -687,6 +795,21 @@ class TextWriter
 Text write_text(const Code &code, Outline &outline, const Signature &signature, const Names &names)
 {
     return TextWriter(code, outline, signature, names).run();
+}
+
+std::vector<uint64_t> list_addresses(const Outline &outline)
+{
+    std::set<uint64_t> addresses;
+    for (Term term : list_terms(outline))
+        if (term->op == Op::address)
+            addresses.insert(term->value);
+        else if (term->op == Op::add && term->of[0]->op == Op::address)
+        {
+            const Term last = term->of.back();
+            if (last->op == Op::number)
+                addresses.insert((term->of[0]->value + last->value) & mask_of(term->bits));
+        }
+    return {addresses.begin(), addresses.end()};
 }
 
 std::string to_text(const Text &text)

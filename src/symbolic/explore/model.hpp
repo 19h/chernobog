@@ -68,6 +68,14 @@ struct Reading
     bool is_constant = false;
 };
 
+// A step that gives a register a value.
+struct Writing
+{
+    uint32_t step = 0;
+    Place place;
+    Term value = nullptr;
+};
+
 struct ModelEdge
 {
     uint32_t target = 0;
@@ -106,6 +114,7 @@ struct ModelNode
     std::optional<State> start, end;
     // In the order of their steps.
     std::vector<Reading> readings;
+    std::vector<Writing> writings;
 
     enum class Leave : uint8_t
     {

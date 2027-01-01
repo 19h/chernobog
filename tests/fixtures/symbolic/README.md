@@ -39,5 +39,17 @@ env -i rax-user --record o0-a.rxt ./samples-o0 word
 env -i rax-user --record o0-b.rxt ./samples-o0 another text
 ```
 
+`obfuscated/` has the steps of the three functions of `obfuscated.c`, from the program that
+`tests/symbolic_corpus.py` builds.
+
+`obfuscated.txt`, `samples/o0.txt` and `samples/o2.txt` have the
+[text](../../../docs/specifications/symbolic/text.md) of each function. Somebody has read them
+next to the source. `chernobog.symbolic_expected` compares them with the texts of now, and
+writes those into a directory when it gets one:
+
+```sh
+chernobog_symbolic_expected_tests tests/fixtures/symbolic DIRECTORY
+```
+
 `mistakes.json` has small changes of `src/symbolic`, and the tests that have to fail with
 them. [`tests/symbolic_mistakes.py`](../../symbolic_mistakes.py) tries each one.

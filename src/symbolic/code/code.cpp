@@ -333,6 +333,15 @@ std::string Code::name_of(const Place &place) const
     return "register" + std::to_string(place.offset);
 }
 
+std::optional<uint64_t> find_instruction(const Block &block, uint32_t step)
+{
+    std::optional<uint64_t> found;
+    for (const Mark &mark : block.marks)
+        if (mark.first <= step || !found)
+            found = mark.address;
+    return found;
+}
+
 std::vector<Place> list_argument_registers(const Code &code, const Call &call)
 {
     // Of all systems. One that preserves a register does not use it for arguments.
