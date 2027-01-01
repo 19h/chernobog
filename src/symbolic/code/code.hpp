@@ -1,6 +1,7 @@
 #pragma once
 #include "number.hpp"
 #include <array>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -171,6 +172,8 @@ struct Block
     {
         uint32_t block = 0;
         std::vector<uint64_t> values;
+        // It is proved that execution never goes there.
+        bool is_impossible = false;
     };
 
     std::vector<Step> steps;
@@ -178,6 +181,8 @@ struct Block
     End end = End::stop;
     uint32_t value = Step::none;
     std::vector<Target> targets;
+    // For `computed`: it is proved that execution goes to one of the targets.
+    bool has_all_targets = false;
 };
 const char *name_of(Block::End end);
 
@@ -190,6 +195,18 @@ struct Register
     bool is_temporary = false;
 };
 
+// Memory of the program that nothing changes while it runs, such as a table of numbers.
+struct Constant
+{
+    uint64_t address = 0;
+    std::vector<uint8_t> bytes;
+    // Places with an address of the database, by their distance from the start. The running
+    // program has the address that belongs to it there, and the bytes have no meaning.
+    std::map<uint32_t, uint64_t> pointers;
+
+    uint64_t end() const { return address + bytes.size(); }
+};
+
 struct Code
 {
     std::string name;
@@ -200,14 +217,28 @@ struct Code
     // The byte of the stack pointer, and how many bytes all registers have.
     uint32_t stack_pointer = 0, register_bytes = 0;
     std::vector<Register> registers;
-    // Execution begins in the first one.
+    // Execution begins in the first one, and never comes back to it.
     std::vector<Block> blocks;
     std::vector<Number> numbers;
     std::vector<Named> names;
     std::vector<Call> calls;
+    // In the order of their addresses, with other bytes between them.
+    std::vector<Constant> constants;
 
     Number number_of(const Step &step) const;
+    // The one that has all bytes of a place, or nothing.
+    const Constant *find_constant(uint64_t address, uint64_t size) const;
 };
+
+// What a constant place has.
+struct ConstantValue
+{
+    Number number;
+    // Of the database.
+    bool is_address = false;
+};
+// Nothing when the place is not constant, or has only a part of an address.
+std::optional<ConstantValue> read_constant(const Code &code, uint64_t address, uint32_t bits);
 
 // Throws std::invalid_argument when something does not fit, such as the bits of an operand.
 void check_code(const Code &code);

@@ -1,0 +1,118 @@
+#include "describe.hpp"
+
+namespace chernobog::symbolic
+{
+namespace
+{
+// The ways of the model that have a condition, with what Z3 says, and those that it leaves out
+// because the rules show that they are impossible.
+std::map<Ways::Way, Answer> list_answers(const Model &model, const Ways &ways)
+{
+    std::map<Ways::Way, Answer> found = ways.answers();
+    for (uint32_t number = 0; number < model.nodes.size(); ++number)
+    {
+        const ModelNode &node = model.nodes[number];
+        if (!node.is_reached)
+            continue;
+        std::set<uint32_t> known;
+        for (const auto *each : {&node.edges, &node.impossible})
+            for (const ModelEdge &edge : *each)
+                known.insert(edge.way);
+        const Block &block = model.code->blocks[number];
+        for (uint32_t way = 0; way < block.targets.size(); ++way)
+            if (known.count(way) == 0)
+                found.emplace(Ways::Way{number, way}, Answer::impossible);
+        if (block.end == Block::End::computed && !block.targets.empty() && !node.leave_condition)
+            found.emplace(Ways::Way{number, Ways::Way::leaves}, Answer::impossible);
+    }
+    return found;
+}
+
+// Marks what is impossible now, and takes back what has no proof anymore. `refused` has the
+// ways that lost their proof. Returns whether something is different.
+bool mark_impossible(Code &code, const std::map<Ways::Way, Answer> &answers,
+                     std::set<Ways::Way> &refused)
+{
+    bool has_changed = false;
+    for (const auto &[way, answer] : answers)
+    {
+        Block &block = code.blocks[way.node];
+        const bool is_marked = way.way == Ways::Way::leaves ? block.has_all_targets
+                                                            : block.targets[way.way].is_impossible;
+        const bool is_impossible = answer == Answer::impossible && refused.count(way) == 0;
+        if (is_marked == is_impossible)
+            continue;
+        if (way.way == Ways::Way::leaves)
+            block.has_all_targets = is_impossible;
+        else
+            block.targets[way.way].is_impossible = is_impossible;
+        if (is_marked)
+            refused.insert(way);
+        has_changed = true;
+    }
+    return has_changed;
+}
+
+Description settle(Code code, Ways &ways, const DescribeOptions &options)
+{
+    std::set<Ways::Way> refused;
+    for (;;)
+    {
+        Description result;
+        result.code = std::make_unique<const Code>(code);
+        result.model = explore(*result.code, options.explore);
+        ways.ask(*result.model);
+        if (mark_impossible(code, list_answers(*result.model, ways), refused))
+            continue;
+        result.answers = ways.answers();
+        return result;
+    }
+}
+} // namespace
+
+Description describe(Code code, const DescribeOptions &options)
+{
+    Ways ways(options.ways);
+    Description result = settle(std::move(code), ways, options);
+    for (uint32_t block = 0; block < result.code->blocks.size(); ++block)
+        result.origins.push_back(block);
+    // The starts of loops that cannot be split, or that are left from one that was.
+    std::set<uint32_t> refused;
+    for (uint32_t round = 0; round < options.most_splits;)
+    {
+        std::optional<Split> split =
+            split_loops(*result.code, *result.model, refused, options.split);
+        if (!split)
+            break;
+        Description next = settle(std::move(split->code), ways, options);
+        bool has_all = true;
+        for (const auto &[old, rest] : split->rest)
+            if (next.model->nodes[rest].is_reached)
+            {
+                if (options.split.explain)
+                    options.split.explain("loop " + std::to_string(old) +
+                                          " can have a number that is not in the list");
+                refused.insert(old);
+                has_all = false;
+            }
+        if (!has_all)
+            continue;
+        ++round;
+        std::set<uint32_t> still_refused;
+        for (uint32_t block = 0; block < split->origins.size(); ++block)
+        {
+            const uint32_t origin = split->origins[block];
+            if (refused.count(origin) != 0)
+                still_refused.insert(block);
+            next.origins.push_back(origin == Split::none ? origin : result.origins[origin]);
+        }
+        for (const auto &[old, rest] : split->rest)
+            still_refused.insert(rest);
+        next.splits = result.splits + split->rest.size();
+        refused = std::move(still_refused);
+        result = std::move(next);
+    }
+    result.questions = ways.count();
+    return result;
+}
+} // namespace chernobog::symbolic

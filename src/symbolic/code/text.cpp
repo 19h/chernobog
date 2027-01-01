@@ -10,6 +10,8 @@ namespace
 {
 constexpr const char *kinds[] = {"function", "system", "instruction"};
 constexpr const char *first_line = "chernobog code 1";
+// Of constant memory.
+constexpr size_t bytes_of_line = 32;
 
 // Names have no spaces in a line: they and "%" are written as "%" with two digits.
 std::string escape(const std::string &name)
@@ -48,6 +50,8 @@ class Writer
         for (const Register &found : code_.registers)
             line(found.is_temporary ? "temporary" : "register", found.place.offset,
                  found.place.size, escape(found.name));
+        for (const Constant &constant : code_.constants)
+            write_constant(constant);
         for (size_t at = 0; at < code_.blocks.size(); ++at)
         {
             line("block", at);
@@ -66,6 +70,23 @@ class Writer
         text_ << '\n';
     }
 
+    void write_constant(const Constant &constant)
+    {
+        constexpr const char *digits = "0123456789abcdef";
+        for (size_t from = 0; from < constant.bytes.size(); from += bytes_of_line)
+        {
+            std::string bytes;
+            for (size_t at = from; at < std::min(from + bytes_of_line, constant.bytes.size()); ++at)
+            {
+                bytes.push_back(digits[constant.bytes[at] >> 4]);
+                bytes.push_back(digits[constant.bytes[at] & 15]);
+            }
+            line("constant", hex(constant.address + from), bytes);
+        }
+        for (const auto &[at, target] : constant.pointers)
+            line("pointer", hex(constant.address + at), hex(target));
+    }
+
     void write_block(const Block &block)
     {
         auto mark = block.marks.begin();
@@ -79,10 +100,10 @@ class Writer
         text_ << name_of(block.end);
         if (block.value != Step::none)
             text_ << " %" << block.value;
-        text_ << '\n';
+        text_ << (block.has_all_targets ? " complete\n" : "\n");
         for (const Block::Target &target : block.targets)
         {
-            text_ << "to " << target.block;
+            text_ << (target.is_impossible ? "never " : "to ") << target.block;
             for (uint64_t value : target.values)
                 text_ << ' ' << hex(value);
             text_ << '\n';
@@ -291,6 +312,17 @@ class Parser
             const Place found = place();
             code_.registers.push_back({found, name(), kind == "temporary"});
         }
+        else if (kind == "constant")
+            read_constant_bytes();
+        else if (kind == "pointer")
+        {
+            const uint64_t address = hex();
+            if (code_.constants.empty() || address < code_.constants.back().address ||
+                address >= code_.constants.back().end())
+                refuse("this belongs to constant memory");
+            const uint64_t at = address - code_.constants.back().address;
+            code_.constants.back().pointers[uint32_t(at)] = hex();
+        }
         else if (kind == "block")
         {
             if (small() != code_.blocks.size())
@@ -305,9 +337,10 @@ class Parser
             mark.first = uint32_t(block().steps.size());
             block().marks.push_back(mark);
         }
-        else if (kind == "to")
+        else if (kind == "to" || kind == "never")
         {
             Block::Target target;
+            target.is_impossible = kind == "never";
             target.block = small();
             while (has_word())
                 target.values.push_back(hex());
@@ -315,6 +348,20 @@ class Parser
         }
         else
             read_end(kind);
+    }
+
+    // A line that begins where the last one ended goes on with it.
+    void read_constant_bytes()
+    {
+        const uint64_t address = hex();
+        const std::string &digits = word();
+        if (digits.size() % 2 != 0)
+            refuse("a byte needs two digits");
+        if (code_.constants.empty() || code_.constants.back().end() != address)
+            code_.constants.push_back({address, {}, {}});
+        for (size_t at = 0; at < digits.size(); at += 2)
+            code_.constants.back().bytes.push_back(
+                uint8_t(Number::from_text(8, digits.substr(at, 2)).low()));
     }
 
     void read_end(const std::string &kind)
@@ -326,6 +373,11 @@ class Parser
                 block().end = end;
                 if (has_operand())
                     block().value = operand();
+                if (has_word() && words_[at_] == "complete")
+                {
+                    ++at_;
+                    block().has_all_targets = true;
+                }
                 return;
             }
         refuse("\"" + kind + "\" is unknown");

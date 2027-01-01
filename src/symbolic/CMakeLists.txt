@@ -7,10 +7,14 @@ target_include_directories(chernobog_symbolic_core PUBLIC "${CMAKE_CURRENT_SOURC
 # What functions calculate, as terms, and questions about them for Z3.
 add_library(
     chernobog_symbolic_terms STATIC
+    explore/cases.cpp
+    explore/describe.cpp
     explore/explorer.cpp
     explore/graph.cpp
     explore/model.cpp
     explore/model_machine.cpp
+    explore/split.cpp
+    explore/ways.cpp
     memory/changes.cpp
     memory/regions.cpp
     memory/resolve.cpp

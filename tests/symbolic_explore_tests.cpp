@@ -2,7 +2,7 @@
 // files with code. See symbolic_runs.hpp for what is compared.
 #include "symbolic/code/builder.hpp"
 #include "symbolic/code/text.hpp"
-#include "symbolic/explore/explorer.hpp"
+#include "symbolic/explore/describe.hpp"
 #include "symbolic_runs.hpp"
 
 #include <chrono>
@@ -18,7 +18,7 @@ namespace
 {
 constexpr uint32_t general_registers = 8;
 constexpr uint32_t stack_offset = general_registers * 8;
-constexpr uint64_t block_bytes = 0x100, first_address = 0x1000;
+constexpr uint64_t block_bytes = 0x100, first_address = 0x1000, first_constant = 0xa000;
 // The last registers belong to the caller.
 constexpr uint32_t first_saved = 6;
 
@@ -51,6 +51,7 @@ class Writer
     {
         const uint32_t count = 3 + random_.below(8);
         code_ = make_code("random", count);
+        add_numbers();
         for (uint32_t number = 0; number < count; ++number)
         {
             Block &block = code_.blocks[number];
@@ -72,6 +73,63 @@ class Writer
     {
         block.end = Block::End::go;
         block.targets = {{target, {}}};
+    }
+
+    // Constant memory with eight numbers of 64 bits.
+    void add_numbers()
+    {
+        Constant numbers;
+        numbers.address = first_constant;
+        for (uint32_t at = 0; at < 8; ++at)
+        {
+            const uint64_t value = random_.happens(4) ? random_.next() : random_.below(20);
+            for (uint32_t byte = 0; byte < 8; ++byte)
+                numbers.bytes.push_back(uint8_t(value >> byte * 8));
+        }
+        code_.constants.push_back(std::move(numbers));
+    }
+    uint32_t index(Builder &b, uint32_t last)
+    {
+        return b.calculate(Op::bit_and, take(b, 64), b.number(64, last));
+    }
+    static uint32_t entry(Builder &b, uint64_t table, uint32_t index, uint32_t size)
+    {
+        return b.load(b.calculate(Op::add, b.address(table),
+                                  b.calculate(Op::multiply, index, b.number(64, size))),
+                      size * 8);
+    }
+
+    // A jump through a table of addresses, or of distances to the table.
+    void jump(Builder &b, Block &block, const std::vector<uint32_t> &targets)
+    {
+        const bool has_addresses = random_.happens(2);
+        const uint32_t last = random_.happens(2) ? 3 : 7, size = has_addresses ? 8 : 4;
+        uint32_t index_of = index(b, last);
+        if (random_.happens(3))
+            // Another table tells the place in this one.
+            index_of =
+                b.calculate(Op::bit_and, entry(b, first_constant, index_of, 8), b.number(64, last));
+        Constant table;
+        table.address = first_constant + code_.constants.size() * 0x100;
+        std::set<uint32_t> used;
+        for (uint32_t at = 0; at <= last; ++at)
+        {
+            const uint32_t target = targets[random_.below(uint32_t(targets.size()))];
+            used.insert(target);
+            if (has_addresses)
+                table.pointers[at * 8] = address_of(target);
+            const uint64_t distance = has_addresses ? 0 : address_of(target) - table.address;
+            for (uint32_t byte = 0; byte < size; ++byte)
+                table.bytes.push_back(uint8_t(distance >> byte * 8));
+        }
+        block.end = Block::End::computed;
+        block.value = entry(b, table.address, index_of, size);
+        if (!has_addresses)
+            block.value =
+                b.calculate(Op::add, b.address(table.address), b.resize_signed(block.value, 64));
+        for (uint32_t target : used)
+            block.targets.push_back({target, {}});
+        code_.constants.push_back(std::move(table));
     }
 
     void begin(Builder &b)
@@ -147,11 +205,14 @@ class Writer
         // Most jumps go forward.
         const auto forward = [&]
         { return random_.happens(4) ? target() : number + 1 + random_.below(count - number - 1); };
-        switch (random_.below(8))
+        switch (random_.below(9))
         {
         case 0:
         case 1:
             go(block, forward());
+            break;
+        case 5:
+            jump(b, block, {forward(), forward(), number + 1});
             break;
         case 2:
         {
@@ -204,7 +265,10 @@ class Writer
         {
         case 0:
         case 1:
-            values_.push_back(b.load(address(b), bits));
+            values_.push_back(
+                random_.happens(6)
+                    ? b.load(b.calculate(Op::add, b.address(first_constant), index(b, 56)), bits)
+                    : b.load(address(b), bits));
             break;
         case 2:
         case 3:
@@ -256,20 +320,179 @@ class Writer
     std::vector<uint32_t> values_;
 };
 
-void test_function(const Subject &subject, const std::string &name, uint64_t seed, size_t runs,
-                   size_t most_visits, Numbers &numbers)
+// The same function after somebody has hidden its order: every block goes back to one place,
+// which chooses the next block with a number.
+class Flattener
+{
+  public:
+    Flattener(const Code &code, uint64_t seed) : random_{mix(seed + 5)}, old_(code), code_(code) {}
+
+    Code run()
+    {
+        code_.name = "flattened";
+        // A register of its own has the number.
+        place_ = {code_.register_bytes, 8};
+        code_.register_bytes += 8;
+        code_.registers.push_back({place_, "number", false});
+        has_table_ = random_.happens(3);
+        is_calculated_ = random_.happens(3);
+        is_in_frame_ = random_.happens(3);
+        for (uint32_t at = 0; at < old_.blocks.size(); ++at)
+            numbers_.push_back(has_table_ ? at : random_.next() & 0xffffffff);
+        start_ = uint32_t(old_.blocks.size());
+        code_.blocks.resize(start_ + 1);
+        for (uint32_t at = 0; at < old_.blocks.size(); ++at)
+            hide(at);
+        choose();
+        check_code(code_);
+        return std::move(code_);
+    }
+    // Whether the number is where other stores and calls can change it.
+    bool is_in_frame() const { return is_in_frame_; }
+
+  private:
+    uint32_t add(Block block)
+    {
+        code_.blocks.push_back(std::move(block));
+        return uint32_t(code_.blocks.size() - 1);
+    }
+    static uint32_t find_slot(Builder &b) { return b.move(b.read({stack_offset, 8}), 48); }
+    uint32_t read(Builder &b) const
+    {
+        return is_in_frame_ ? b.load(find_slot(b), 64) : b.read(place_);
+    }
+    void go_on(Builder &b, uint32_t from, uint32_t number)
+    {
+        if (is_calculated_ && from != 0)
+            number = b.calculate(Op::bit_xor, read(b),
+                                 b.calculate(Op::bit_xor, number, b.number(64, numbers_[from])));
+        if (is_in_frame_)
+            b.store(find_slot(b), number);
+        else
+            b.write(place_.offset, number);
+    }
+
+    void hide(uint32_t at)
+    {
+        const std::vector<Block::Target> targets = old_.blocks[at].targets;
+        Block block = old_.blocks[at];
+        if (block.end == Block::End::go || (block.end == Block::End::branch && random_.happens(2)))
+        {
+            Builder b(code_, block);
+            go_on(b, at,
+                  block.end == Block::End::go
+                      ? b.number(64, numbers_[targets[0].block])
+                      : b.choose(block.value, b.number(64, numbers_[targets[0].block]),
+                                 b.number(64, numbers_[targets[1].block])));
+            block.end = Block::End::go;
+            block.value = Step::none;
+            block.targets = {{start_, {}}};
+        }
+        else
+            for (Block::Target &target : block.targets)
+            {
+                Block between;
+                between.marks = {{old_.blocks[target.block].marks[0].address, 0, 0}};
+                Builder b(code_, between);
+                go_on(b, at, b.number(64, numbers_[target.block]));
+                between.end = Block::End::go;
+                between.targets = {{start_, {}}};
+                target.block = add(std::move(between));
+            }
+        code_.blocks[at] = std::move(block);
+    }
+
+    void choose()
+    {
+        const uint32_t wrong = add({});
+        code_.blocks[wrong].marks = {{first_address - 0x100, 0, 0}};
+        Block block;
+        block.marks = {{first_address - 0x200, 0, 0}};
+        const uint32_t count = uint32_t(old_.blocks.size());
+        if (has_table_)
+        {
+            Constant table;
+            table.address = first_constant + 0x10000;
+            table.bytes.resize(count * 8);
+            for (uint32_t at = 0; at < count; ++at)
+                table.pointers[at * 8] =
+                    at == 0 ? first_address - 0x100 : old_.blocks[at].marks[0].address;
+            Builder b(code_, block);
+            const uint32_t index = b.calculate(Op::multiply, read(b), b.number(64, 8));
+            block.value = b.load(b.calculate(Op::add, b.address(table.address), index), 64);
+            block.end = Block::End::computed;
+            for (uint32_t at = 0; at < count; ++at)
+                block.targets.push_back({at == 0 ? wrong : at, {}});
+            code_.constants.push_back(std::move(table));
+        }
+        else if (random_.happens(2))
+        {
+            Builder b(code_, block);
+            block.value = read(b);
+            block.end = Block::End::table;
+            for (uint32_t at = 1; at < count; ++at)
+                block.targets.push_back({at, {numbers_[at]}});
+            block.targets.push_back({wrong, {}});
+        }
+        else
+        {
+            uint32_t next = wrong;
+            for (uint32_t at = count; --at != 0;)
+            {
+                Block test;
+                test.marks = {{first_address - 0x200, 0, 0}};
+                Builder b(code_, test);
+                test.value = b.calculate(Op::equal, read(b), b.number(64, numbers_[at]));
+                test.end = Block::End::branch;
+                test.targets = {{at, {}}, {next, {}}};
+                if (at == 1)
+                    block = std::move(test);
+                else
+                    next = add(std::move(test));
+            }
+        }
+        code_.blocks[start_] = std::move(block);
+    }
+
+    Random random_;
+    const Code &old_;
+    Code code_;
+    Place place_;
+    bool has_table_ = false, is_calculated_ = false, is_in_frame_ = false;
+    std::vector<uint64_t> numbers_;
+    uint32_t start_ = 0;
+};
+
+// Returns the function without what is impossible.
+Description test_function(const Subject &subject, const std::string &name, uint64_t seed,
+                          size_t runs, size_t most_visits, Numbers &numbers)
 {
     try
     {
-        const std::unique_ptr<Model> model = explore(subject.code);
-        count_model(*model, numbers);
-        for (size_t run = 1; run <= runs; ++run)
-            check_run(subject, *model, name + ", input " + std::to_string(run),
-                      mix(seed * 1000 + run), most_visits, numbers);
+        const auto run_all = [&](const Subject &tested, Model &model, const std::string &title)
+        {
+            count_model(model, numbers);
+            for (size_t run = 1; run <= runs; ++run)
+                check_run(tested, model, title + ", input " + std::to_string(run),
+                          mix(seed * 1000 + run), most_visits, numbers);
+        };
+        run_all(subject, *explore(subject.code), name);
+        // The same without what is impossible.
+        Description description = describe(subject.code);
+        count_answers(description, numbers);
+        Subject described(*description.code, description.origins);
+        described.written_bytes = subject.written_bytes;
+        run_all(described, *description.model, name + ", described");
+        if (description.splits != 0)
+            for (size_t run = 1; run <= runs; ++run)
+                check_same(subject, described, name + ", input " + std::to_string(run),
+                           mix(seed * 1000 + run), most_visits);
+        return description;
     }
     catch (const std::exception &problem)
     {
         check(false, name + ": " + problem.what());
+        return {};
     }
 }
 
@@ -295,8 +518,28 @@ class Shapes
   public:
     static std::vector<Code> list()
     {
-        return {count_with_two_entries(), go_on_after_the_end(),  store_an_address(),
-                check_an_index(),         give_away_a_register(), check_after_a_call()};
+        return {count_with_two_entries(),
+                go_on_after_the_end(),
+                store_an_address(),
+                check_an_index(),
+                give_away_a_register(),
+                check_after_a_call(),
+                jump_through_a_table(),
+                follow_a_table(),
+                go_back_both_ways(),
+                ask_what_is_known(),
+                ask_twice(),
+                jump_to_one_of_four(),
+                keep_below_the_stack(),
+                store_in_a_loop(),
+                store_at_any_index()};
+    }
+    // The blocks of a function that execution never reaches, although a condition leads there.
+    static std::set<uint32_t> list_unreached(const std::string &name)
+    {
+        if (name == "known answers" || name == "two questions")
+            return {2};
+        return name == "one of four" ? std::set<uint32_t>{1} : std::set<uint32_t>{};
     }
 
   private:
@@ -426,6 +669,237 @@ class Shapes
         return code;
     }
 
+    // Another table has the index for the next round. All its numbers are entries of the first
+    // one, but only the bits of its bytes would allow others.
+    static Code follow_a_table()
+    {
+        Code code = make_code("follow a table", 5);
+        write(code, 0, 2, 5);
+        go(code, 0, 1);
+        Constant table, numbers;
+        table.address = first_constant;
+        numbers.address = first_constant + 0x100;
+        for (uint32_t at = 0; at < 6; ++at)
+            table.pointers[at * 8] = address_of(at == 3 ? 4 : 2 + at % 2);
+        table.bytes.resize(6 * 8);
+        numbers.bytes = {3, 1, 4, 1, 5, 0, 2, 5};
+        code.constants = {table, numbers};
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t index = b.calculate(Op::multiply, b.read({2 * 8, 8}), b.number(64, 8));
+            code.blocks[1].value =
+                b.load(b.calculate(Op::add, b.address(table.address), index), 64);
+        }
+        code.blocks[1].end = Block::End::computed;
+        code.blocks[1].targets = {{2, {}}, {3, {}}, {4, {}}};
+        for (uint32_t block : {2u, 3u})
+        {
+            Builder b(code, code.blocks[block]);
+            const uint32_t input = b.read({5 * 8, 8});
+            const uint32_t place = b.calculate(Op::bit_and, input, b.number(64, 7));
+            b.write(
+                2 * 8,
+                b.resize(b.load(b.calculate(Op::add, b.address(numbers.address), place), 8), 64));
+            b.write(5 * 8, b.calculate(Op::shift_right, input, b.number(64, 3)));
+            go(code, block, 1);
+        }
+        leave(code, 4);
+        return code;
+    }
+
+    // Both ways of a branch lead to the start of the loop, so that its condition tells nothing
+    // about the number of rounds.
+    static Code go_back_both_ways()
+    {
+        Code code = make_code("both ways back", 4);
+        write(code, 0, 2, 0);
+        go(code, 0, 1);
+        add(code, 1, 2, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t last = b.calculate(Op::bit_and, b.read({6 * 8, 8}), b.number(64, 31));
+            branch(code, 1, b.calculate(Op::equal, b.read({2 * 8, 8}), last), 3, 2);
+        }
+        branch(code, 2, below(code, 2, 2, 5), 1, 1);
+        leave(code, 3);
+        return code;
+    }
+
+    // Conditions that are always true lead around a block that would change the counter of a
+    // loop: x * (x + 1) is even, and a square never has its second bit.
+    static Code ask_what_is_known()
+    {
+        Code code = make_code("known answers", 5);
+        write(code, 0, 2, 0);
+        {
+            Builder b(code, code.blocks[0]);
+            const uint32_t x = b.read({0, 8});
+            const uint32_t product = b.calculate(Op::multiply, x, b.move(x, 1));
+            branch(code, 0, is_clear(b, product, 1), 1, 2);
+        }
+        add(code, 1, 2, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t x = b.read({8, 8});
+            branch(code, 1, is_clear(b, b.calculate(Op::multiply, x, x), 2), 3, 2);
+        }
+        {
+            Builder b(code, code.blocks[2]);
+            b.write(2 * 8, b.calculate(Op::bit_xor, b.read({2 * 8, 8}), b.read({5 * 8, 8})));
+        }
+        go(code, 2, 1);
+        branch(code, 3, below(code, 3, 2, 5), 1, 4);
+        leave(code, 4);
+        return code;
+    }
+
+    // Two conditions that are made of the same operations: (x + 1) * (x + 1) never has its second
+    // bit, and x * (x + 1) can have it.
+    static Code ask_twice()
+    {
+        Code code = make_code("two questions", 7);
+        for (uint32_t block : {0u, 3u})
+        {
+            Builder b(code, code.blocks[block]);
+            // First the numbers, so that both conditions are made in the same order.
+            b.number(64, 2);
+            const uint32_t x = b.read({0, 8}), next = b.move(x, 1);
+            const uint32_t product = b.calculate(Op::multiply, block == 0 ? next : x, next);
+            branch(code, block, is_clear(b, product, 2), block + 1, block + 2);
+            for (uint32_t way : {block + 1, block + 2})
+            {
+                write(code, way, 2 + block, way);
+                go(code, way, block + 3);
+            }
+        }
+        leave(code, 6);
+        return code;
+    }
+
+    // Z3 excludes one target of a jump. Another one is where nobody has found code.
+    static Code jump_to_one_of_four()
+    {
+        Code code = make_code("one of four", 4);
+        Builder b(code, code.blocks[0]);
+        const uint32_t x = b.read({0, 8});
+        const uint32_t is_square = is_clear(b, b.calculate(Op::multiply, x, x), 2);
+        const uint32_t index = b.calculate(Op::bit_and, b.read({2 * 8, 8}), b.number(64, 3));
+        const auto is = [&](uint64_t number)
+        { return b.calculate(Op::equal, index, b.number(64, number)); };
+        const uint32_t others =
+            b.choose(is(0), b.address(address_of(3)),
+                     b.choose(is(1), b.address(0x7000), b.address(address_of(2))));
+        code.blocks[0].value = b.choose(is_square, others, b.address(address_of(1)));
+        code.blocks[0].end = Block::End::computed;
+        code.blocks[0].targets = {{1, {}}, {2, {}}, {3, {}}};
+        for (uint32_t block : {1u, 2u, 3u})
+            leave(code, block);
+        return code;
+    }
+
+    // What is below the stack pointer belongs to the function that is called.
+    static Code keep_below_the_stack()
+    {
+        Code code = make_code("below the stack", 2);
+        Builder b(code, code.blocks[0]);
+        const uint32_t place = b.move(b.read({stack_offset, 8}), uint64_t(0) - 32);
+        b.store(place, b.read({5 * 8, 8}));
+        b.call(call(b, b.number(64, 0)));
+        b.write(4 * 8, b.load(place, 64));
+        go(code, 0, 1);
+        leave(code, 1);
+        return code;
+    }
+
+    // The first round stores to an address from outside. The others store to one that came back
+    // from a call, which can be the place in the frame that the call got.
+    static Code store_in_a_loop()
+    {
+        Code code = make_code("stores in a loop", 3);
+        write(code, 0, 2, 0);
+        {
+            Builder b(code, code.blocks[0]);
+            b.call(call(b, enter(b)));
+        }
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t round = b.read({2 * 8, 8});
+            b.write(4 * 8, b.load(b.move(b.read({stack_offset, 8}), 32), 64));
+            b.store(b.choose(b.is_zero(round), b.read({5 * 8, 8}), b.read({0, 8})),
+                    b.move(round, 100));
+        }
+        add(code, 1, 2, 1);
+        branch(code, 1, below(code, 1, 2, 3), 1, 2);
+        leave(code, 2, 64);
+        return code;
+    }
+
+    // In all rounds but the first one, an index can lead out of the frame, to a place that a
+    // pointer from outside leads to as well.
+    static Code store_at_any_index()
+    {
+        Code code = make_code("any index", 3);
+        write(code, 0, 2, 0);
+        {
+            Builder b(code, code.blocks[0]);
+            enter(b);
+        }
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t pointer = b.read({0, 8}), round = b.read({2 * 8, 8});
+            b.write(4 * 8, b.load(pointer, 64));
+            const uint32_t stack = b.read({stack_offset, 8});
+            const uint32_t distance = b.calculate(
+                Op::bit_and, b.calculate(Op::subtract, pointer, stack), b.number(64, 0xff8));
+            const uint32_t index = b.choose(b.is_zero(round), b.number(64, 0), distance);
+            b.store(b.calculate(Op::add, stack, index), b.move(round, 100));
+        }
+        add(code, 1, 2, 1);
+        branch(code, 1, below(code, 1, 2, 3), 1, 2);
+        leave(code, 2, 64);
+        return code;
+    }
+
+    // Only the branch before a table tells how many entries it has. The index begins at 5, and a
+    // store in between could change nothing in the table.
+    static Code jump_through_a_table()
+    {
+        Code code = make_code("table", 6);
+        {
+            Builder b(code, code.blocks[0]);
+            const uint32_t index = b.move(b.read({2 * 8, 4}), uint64_t(0) - 5);
+            b.store(b.read({0, 8}), index);
+            b.write(3 * 8, b.resize(index, 64));
+            branch(code, 0, b.calculate(Op::below, index, b.number(32, 6)), 1, 4);
+        }
+        Constant table;
+        table.address = first_constant;
+        for (uint32_t at = 0; at < 6; ++at)
+            table.pointers[at * 8] = address_of(at == 3 ? 5 : at < 3 ? 2 : 3);
+        table.bytes.resize(6 * 8);
+        code.constants.push_back(std::move(table));
+        Builder b(code, code.blocks[1]);
+        code.blocks[1].end = Block::End::computed;
+        code.blocks[1].value =
+            b.load(b.calculate(Op::add, b.address(first_constant),
+                               b.calculate(Op::multiply, b.read({3 * 8, 8}), b.number(64, 8))),
+                   64);
+        code.blocks[1].targets = {{2, {}}, {3, {}}, {5, {}}};
+        for (uint32_t block : {2u, 3u, 5u})
+            write(code, block, 4, block);
+        go(code, 2, 4);
+        go(code, 3, 4);
+        go(code, 5, 4);
+        leave(code, 4);
+        return code;
+    }
+
+    static uint32_t is_clear(Builder &b, uint32_t value, uint64_t bits)
+    {
+        return b.is_zero(b.calculate(Op::bit_and, value, b.number(64, bits)));
+    }
     static void limit_index(Code &code)
     {
         Builder b(code, code.blocks[0]);
@@ -491,7 +965,23 @@ void test_shapes()
     {
         check_code(code);
         const std::string name = code.name;
-        test_function(Subject(std::move(code)), name, 1, 200, 80, numbers);
+        const Subject subject(std::move(code));
+        const size_t open = numbers.open;
+        const Description description = test_function(subject, name, 1, 200, 80, numbers);
+        check((numbers.open != open) == (name == "one of four"),
+              name + ": whether a jump can go elsewhere");
+        const std::set<uint32_t> unreached = Shapes::list_unreached(name);
+        for (uint32_t block = 0; description.model && block < description.origins.size(); ++block)
+            check(unreached.count(description.origins[block]) == 0 ||
+                      !description.model->nodes[block].is_reached,
+                  name + ": block " + std::to_string(block) + " is never reached");
+        // Without time for questions, everything stays that the rules do not decide.
+        DescribeOptions hurried;
+        hurried.ways.most = std::chrono::milliseconds(0);
+        const Description all = describe(subject.code, hurried);
+        for (uint32_t block : unreached)
+            check(all.model->nodes[block].is_reached,
+                  name + ": nobody proved that block " + std::to_string(block) + " is not reached");
     }
     print(numbers);
 }
@@ -502,11 +992,59 @@ void test_random(size_t count)
     for_each(count,
              [&](size_t at)
              {
-                 const uint64_t seed = at + 1;
+                 // In the first one, a loop with several entries is reached only in some passes.
+                 const uint64_t seed = at == 0 ? 46595 : at;
                  test_function(Subject(Writer(seed).write()), "function " + std::to_string(seed),
                                seed, 12, 60, numbers);
              });
     print(numbers);
+}
+
+// Each function gets its order back, unless calls and stores can reach the number.
+void test_flattened(size_t count)
+{
+    Numbers numbers;
+    std::atomic<size_t> split{0}, in_frame{0}, split_in_frame{0}, blocks{0}, copies{0};
+    for_each(count,
+             [&](size_t at)
+             {
+                 const uint64_t seed = at + 1;
+                 const Code function = Writer(seed).write();
+                 Flattener flattener(function, seed);
+                 const Subject subject(flattener.run());
+                 const std::string name = "flattened function " + std::to_string(seed);
+                 const Description description =
+                     test_function(subject, name, seed, 6, 120, numbers);
+                 if (!description.model)
+                     return;
+                 // The first block does not come back to the number.
+                 std::map<uint32_t, size_t> found;
+                 for (uint32_t block = 0; block < description.origins.size(); ++block)
+                     if (const uint32_t origin = description.origins[block];
+                         origin != 0 && origin < function.blocks.size() &&
+                         description.model->nodes[block].is_reached)
+                         ++found[origin];
+                 // With one block, there is one number.
+                 const bool has_order = description.splits != 0 || found.size() <= 1;
+                 if (flattener.is_in_frame())
+                 {
+                     ++in_frame;
+                     split_in_frame += has_order;
+                     return;
+                 }
+                 check(has_order, name + " is still flattened");
+                 split += has_order;
+                 blocks += found.size();
+                 for (const auto &[block, times] : found)
+                     copies += times;
+             });
+    print(numbers);
+    // In the others, a store with an index or a call can reach the number.
+    check(split_in_frame * 2 > in_frame, "most functions with the number in the frame are split");
+    std::printf("%zu of %zu flattened functions have their order back, with %zu copies of %zu "
+                "blocks; %zu of %zu with the number in the frame\n",
+                split.load(), count - in_frame.load(), copies.load(), blocks.load(),
+                split_in_frame.load(), in_frame.load());
 }
 
 Code read(const std::filesystem::path &path)
@@ -518,7 +1056,14 @@ Code read(const std::filesystem::path &path)
 }
 
 // Files with code, or directories with them.
-void test_files(const std::vector<std::string> &names, size_t runs)
+struct FileOptions
+{
+    size_t runs = 6;
+    // Without what is impossible, and with split loops.
+    bool is_described = false;
+};
+
+void test_files(const std::vector<std::string> &names, const FileOptions &options)
 {
     std::vector<std::filesystem::path> files;
     for (const std::string &name : names)
@@ -535,31 +1080,58 @@ void test_files(const std::vector<std::string> &names, size_t runs)
     Numbers numbers;
     std::mutex mutex;
     std::vector<std::pair<double, std::string>> times;
-    for_each(files.size(),
-             [&](size_t at)
-             {
-                 const std::string name = files[at].filename().string();
-                 try
-                 {
-                     Subject subject(read(files[at]));
-                     // Nobody knows how large the variables are whose addresses it gives away.
-                     subject.written_bytes = 1;
-                     const auto start = std::chrono::steady_clock::now();
-                     const std::unique_ptr<Model> model = explore(subject.code);
-                     const std::chrono::duration<double> time =
-                         std::chrono::steady_clock::now() - start;
-                     count_model(*model, numbers);
-                     for (size_t run = 1; run <= runs; ++run)
-                         check_run(subject, *model, name + ", input " + std::to_string(run),
-                                   mix((at + 1) * 1000 + run), 80, numbers);
-                     const std::lock_guard<std::mutex> lock(mutex);
-                     times.emplace_back(time.count(), name);
-                 }
-                 catch (const std::exception &problem)
-                 {
-                     check(false, name + ": " + problem.what());
-                 }
-             });
+    for_each(
+        files.size(),
+        [&](size_t at)
+        {
+            const std::string name = files[at].filename().string();
+            try
+            {
+                Subject subject(read(files[at]));
+                // Nobody knows how large the variables are whose addresses it gives away.
+                subject.written_bytes = 1;
+                const auto start = std::chrono::steady_clock::now();
+                Description description;
+                if (options.is_described)
+                    description = describe(subject.code);
+                else
+                    description.model = explore(subject.code);
+                const std::chrono::duration<double> time = std::chrono::steady_clock::now() - start;
+                Model &model = *description.model;
+                count_model(model, numbers);
+                count_answers(description, numbers);
+                std::optional<Subject> described;
+                if (options.is_described)
+                {
+                    described.emplace(*description.code, description.origins);
+                    described->written_bytes = 1;
+                }
+                for (size_t run = 1; run <= options.runs; ++run)
+                {
+                    const std::string title = name + ", input " + std::to_string(run);
+                    const uint64_t seed = mix((at + 1) * 1000 + run);
+                    check_run(described ? *described : subject, model, title, seed, 80, numbers);
+                    if (description.splits != 0)
+                        check_same(subject, *described, title, seed, 80);
+                }
+                const std::lock_guard<std::mutex> lock(mutex);
+                times.emplace_back(time.count(), name);
+                if (description.splits != 0)
+                    std::printf("%s: %zu loops were split, %zu blocks instead of %zu\n",
+                                name.c_str(), description.splits, description.code->blocks.size(),
+                                subject.code.blocks.size());
+                for (size_t node = 0; node < model.nodes.size(); ++node)
+                    if (const Block &block = model.code->blocks[node];
+                        model.nodes[node].leave != ModelNode::Leave::no &&
+                        block.end == Block::End::computed && !block.targets.empty())
+                        std::printf("%s: the jump of block %zu can go elsewhere\n", name.c_str(),
+                                    node);
+            }
+            catch (const std::exception &problem)
+            {
+                check(false, name + ": " + problem.what());
+            }
+        });
     print(numbers);
     if (times.empty())
         return;
@@ -584,6 +1156,11 @@ void show(const Subject &subject, const std::string &name, uint64_t seed)
         std::puts("");
     }
     std::puts(to_text(*explore(subject.code, options)).c_str());
+    DescribeOptions all;
+    all.split.explain = options.explain;
+    const Description description = describe(subject.code, all);
+    std::printf("without what is impossible, after %zu loops were split:\n", description.splits);
+    std::puts(to_text(*description.model).c_str());
     Numbers numbers;
     test_function(subject, name, seed, 12, 80, numbers);
 }
@@ -592,13 +1169,26 @@ void show(const Subject &subject, const std::string &name, uint64_t seed)
 int main(int count, char **arguments)
 {
     // Without anything: some random functions, or many with `--long`. Otherwise files with code,
-    // or directories with them, whose models are only made with `--time`. `--show` writes the
-    // model of one function.
+    // or directories with them, whose models are only made with `--time`. With `--describe`, it
+    // removes what is impossible and splits loops. `--show` writes the model of one function.
     std::vector<std::string> all(arguments + 1, arguments + count);
+    FileOptions options;
     if (all.size() > 1 && all[0] == "--time")
     {
         all.erase(all.begin());
-        test_files(all, 0);
+        options.runs = 0;
+    }
+    if (all.size() > 1 && all[0] == "--describe")
+    {
+        all.erase(all.begin());
+        options.is_described = true;
+    }
+    if (options.runs == 0 || options.is_described)
+        test_files(all, options);
+    else if (all.size() == 2 && all[0] == "--show-flattened")
+    {
+        const uint64_t seed = std::strtoull(all[1].c_str(), nullptr, 10);
+        show(Subject(Flattener(Writer(seed).write(), seed).run()), "function", seed);
     }
     else if (all.size() == 2 && all[0] == "--show")
     {
@@ -612,11 +1202,12 @@ int main(int count, char **arguments)
                     show(Subject(std::move(code)), all[1], 1);
     }
     else if (!all.empty() && all[0] != "--long")
-        test_files(all, 6);
+        test_files(all, options);
     else
     {
         test_shapes();
         test_random(all.empty() ? 5000 : 100000);
+        test_flattened(all.empty() ? 1000 : 20000);
     }
     if (failures)
     {

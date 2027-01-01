@@ -24,7 +24,7 @@ recordings and shown. The part that is named is solved, and the rest of the row 
 | L8 | An address that depends on an input was fixed to the recorded one | Memory has regions with offsets: the frame, globals, what a pointer refers to. Whether two overlap is proved or stays a condition | Copies with and without overlap, at new addresses | terms: `chernobog.symbolic_memory` |
 | L9 | The existing translation to Z3 (`z3_solver.cpp`) forgets all memory when one address is unknown | Versions of memory. A read finds the writes that can reach it | Programs with reads and writes, compared with recorded memory | terms: `chernobog.symbolic_memory`, `chernobog.symbolic_terms` |
 | L10 | Expressions stayed long. Somebody had to select what to simplify | Simplification is a part of the analysis. Conditions are solved for their values | `x + y`, `a - b + 5` and `2 * b + 5` without help | open |
-| L11 | Conditions that always hold were still shown | A question has three answers: proved, refuted, unknown. What is proved disappears | `opaque_x * (opaque_x + 1)` is not shown | open |
+| L11 | Conditions that always hold were still shown | A question has three answers: proved, refuted, unknown. What is proved disappears | `opaque_x * (opaque_x + 1)` is not shown | models: `chernobog.symbolic_explore` |
 | L12 | Only one register with the result was compared | Results, memory, and calls in their order are compared | Every recorded call of the corpus | open |
 | L13 | Some functions took 11.5 seconds, one gave no answer | Every question has a limit. When the time is over, the rest is shown as unknown | Median, 95 % and most time of the corpus | open |
 | L14 | A limit for blocks, paths and depth ended the analysis of the control flow | Structure from dominators, which fits every graph, with `goto` where nothing else does | Random graphs, compared by execution | open |
@@ -56,6 +56,14 @@ The translation from microcode brought more of them:
 | L35 | The microcode of some x86 instructions gives another result than the processor, such as the carry of `sbb rdx, -1` | They are translated from the instruction. [A list](../../specifications/symbolic/steps.md#where-the-microcode-is-not-exact) names them | A program with about 1,500 forms of instructions, compared with the processor | solved for x86-64: `chernobog.symbolic_rules`, [TRANSLATION](TRANSLATION.md) |
 | L36 | The direction of `movs` and the others for strings was a fixed one | It depends on the direction flag, which is an input of the function | Functions that set the flag in another block | solved: `chernobog.symbolic_rules`, [TRANSLATION](TRANSLATION.md) |
 | L37 | AES, SHA and the multiplication of polynomials get a new value for each execution, because the microcode does not have all of their operands | Rules that read the operands from the instruction | Two executions with equal operands have equal results | open |
+
+The models of whole functions brought these:
+
+| # | Limitation | Solution | Shown by | Status |
+|---|---|---|---|---|
+| L38 | Nothing in the code limits the index of some tables, because the compiler left the check out. The jump can then go anywhere | The targets that IDA lists become an assumption. It is shown, and a recording can refute it | The jumps through tables in real programs, without one that can go anywhere | open |
+| L39 | A store with an index, or a call that gets an address of the frame, can change every variable of the frame behind it | Where a variable ends in the database becomes an assumption, also shown | Functions in one loop that keep its number in the frame get their order back | open |
+| L40 | Windows writes some pointers into read-only memory when a program starts, such as the one that checks the targets of calls. The database has another value | The places that the header of the program names are no constants | A program with such a pointer | open |
 
 ## Measures
 

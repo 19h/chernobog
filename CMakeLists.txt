@@ -440,6 +440,7 @@ ida_add_plugin(
     src/plugin/idc_symbolic_api.cpp
     src/plugin/idc_trace_api.cpp
     src/plugin/runtime_settings.cpp
+    src/symbolic/ida/constants.cpp
     src/symbolic/ida/instructions.cpp
     src/symbolic/ida/reader.cpp
     src/symbolic/ida/registers.cpp

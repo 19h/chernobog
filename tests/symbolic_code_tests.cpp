@@ -234,7 +234,18 @@ Code make_empty()
 Code make_random(Random &random)
 {
     Code code = make_empty();
-    code.blocks.emplace_back();
+    code.blocks.resize(3);
+    for (uint64_t address = 0x1000, count = random.below(3); count-- > 0; address += 0x1000)
+    {
+        Constant constant;
+        constant.address = address + random.below(9);
+        for (uint64_t size = 1 + random.below(90); size-- > 0;)
+            constant.bytes.push_back(uint8_t(random.next()));
+        for (uint32_t at = 0; at + 8 <= constant.bytes.size(); at += 8)
+            if (random.below(3) == 0)
+                constant.pointers[at] = random.next();
+        code.constants.push_back(std::move(constant));
+    }
     Block &block = code.blocks[0];
     Builder make(code, block);
     std::vector<uint32_t> values;
@@ -321,21 +332,24 @@ Code make_random(Random &random)
     case 1:
         block.end = Block::End::branch;
         block.value = sized(1);
-        block.targets = {{1, {}}, {0, {}}};
+        block.targets = {{1, {}}, {2, {}}};
         break;
     case 2:
         block.end = Block::End::table;
         block.value = sized(uint32_t(1 + random.below(64)));
-        block.targets = {{1, {0, 5, ~uint64_t(0)}}, {0, {7}}, {1, {}}};
+        block.targets = {{1, {0, 5, ~uint64_t(0)}}, {2, {7}}, {1, {}}};
         break;
     case 3:
         block.end = Block::End::computed;
         block.value = sized(64);
         block.targets = {{1, {}}};
+        block.has_all_targets = random.below(2);
         break;
     default:
         break;
     }
+    for (Block::Target &target : block.targets)
+        target.is_impossible = random.below(4) == 0;
     return code;
 }
 
@@ -354,6 +368,16 @@ void test_text()
             check(again.name == code.name && again.calls.size() == code.calls.size() &&
                       again.numbers == code.numbers,
                   "nothing gets lost in the text");
+            const Block &before = code.blocks[0], &after = again.blocks[0];
+            check(before.has_all_targets == after.has_all_targets &&
+                      std::equal(before.targets.begin(), before.targets.end(),
+                                 after.targets.begin(), after.targets.end(),
+                                 [](const Block::Target &a, const Block::Target &b)
+                                 {
+                                     return a.block == b.block && a.values == b.values &&
+                                            a.is_impossible == b.is_impossible;
+                                 }),
+                  "the text has every target");
         }
         catch (const std::invalid_argument &error)
         {
@@ -425,24 +449,88 @@ void test_wrong_code()
                 code.blocks[0].end = Block::End::go;
                 code.blocks[0].targets = {{1, {}}};
             });
+    refuses("a way back to the first block",
+            [](Code &code)
+            {
+                code.blocks[0].end = Block::End::go;
+                code.blocks[0].targets = {{0, {}}};
+            });
     refuses("a condition of 64 bits",
             [](Code &code)
             {
+                code.blocks.resize(2);
                 code.blocks[0].end = Block::End::branch;
                 code.blocks[0].value = 0;
-                code.blocks[0].targets = {{0, {}}, {0, {}}};
+                code.blocks[0].targets = {{1, {}}, {1, {}}};
             });
     refuses("a table without a target for other values",
             [](Code &code)
             {
+                code.blocks.resize(2);
                 code.blocks[0].end = Block::End::table;
                 code.blocks[0].value = 0;
-                code.blocks[0].targets = {{0, {1}}};
+                code.blocks[0].targets = {{1, {1}}};
+            });
+    refuses("a branch that has all targets",
+            [](Code &code)
+            {
+                code.blocks.resize(2);
+                code.blocks[0].end = Block::End::go;
+                code.blocks[0].targets = {{1, {}}};
+                code.blocks[0].has_all_targets = true;
             });
     refuses("marks in the wrong order",
             [](Code &code) { code.blocks[0].marks = {{1, 1, 2}, {2, 1, 1}}; });
     refuses("a function without an address",
             [](Code &code) { Builder(code, code.blocks[0]).call(Call()); });
+    refuses("constant memory without bytes",
+            [](Code &code) { code.constants = {{0x1000, {}, {}}}; });
+    refuses("constant memory in the wrong order",
+            [](Code &code) { code.constants = {{0x2000, {1}, {}}, {0x1000, {1}, {}}}; });
+    refuses("constant memory in two parts",
+            [](Code &code) { code.constants = {{0x1000, {1}, {}}, {0x1001, {1}, {}}}; });
+    refuses("an address behind constant memory",
+            [](Code &code) { code.constants = {{0x1000, std::vector<uint8_t>(12), {{8, 1}}}}; });
+    refuses("two addresses with a byte in common", [](Code &code)
+            { code.constants = {{0x1000, std::vector<uint8_t>(16), {{0, 1}, {4, 1}}}}; });
+}
+
+void test_constants()
+{
+    Code code = make_empty();
+    code.constants = {{0x1000, {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18}, {}},
+                      {0x2000, {0xff}, {}}};
+    code.constants[0].pointers[8] = 0x401000;
+    const auto is = [&](uint64_t address, uint32_t bits, uint64_t value, bool is_address)
+    {
+        const std::optional<ConstantValue> found = read_constant(code, address, bits);
+        check(found && found->number == Number(bits, value) && found->is_address == is_address,
+              "the constant at " + Number(64, address).to_text());
+    };
+    const auto is_unknown = [&](uint64_t address, uint32_t bits)
+    {
+        check(!read_constant(code, address, bits),
+              "no constant at " + Number(64, address).to_text());
+    };
+    is(0x1000, 32, 0x04030201, false);
+    is(0x1004, 32, 0x08070605, false);
+    is(0x1000, 64, 0x0807060504030201, false);
+    is(0x1008, 64, 0x401000, true);
+    is(0x1010, 16, 0x1211, false);
+    is(0x2000, 8, 0xff, false);
+    // Outside, and with a part of an address.
+    is_unknown(0xfff, 8);
+    is_unknown(0xfff, 16);
+    is_unknown(0x1012, 8);
+    is_unknown(0x1010, 32);
+    is_unknown(0x1011, 16);
+    is_unknown(0x2000, 16);
+    is_unknown(0x2001, 8);
+    is_unknown(0x1008, 32);
+    is_unknown(0x100c, 32);
+    is_unknown(0x1007, 16);
+    is_unknown(0x100f, 16);
+    is_unknown(0x1004, 64);
 }
 
 // Execution
@@ -623,6 +711,7 @@ int main()
     test_numbers();
     test_text();
     test_wrong_code();
+    test_constants();
     test_execution();
     if (failures == 0)
         std::puts("symbolic code: all checks passed");

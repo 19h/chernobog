@@ -5,8 +5,6 @@ namespace chernobog::symbolic
 {
 struct ExploreOptions
 {
-    // For memory of the program that never changes: the term with its value, or nothing.
-    std::function<Term(Terms &terms, uint64_t address, uint32_t bits)> read_constant;
     // The function is executed again until nothing changes, but not more often than this. Then
     // loops are taken to change everything.
     uint32_t most_passes = 40;

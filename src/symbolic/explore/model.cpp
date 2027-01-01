@@ -5,6 +5,14 @@ namespace chernobog::symbolic
 Model::Model(const Code &described) : code(&described), start(terms, described)
 {
     nodes.resize(described.blocks.size());
+    terms.read_constant = [this](uint64_t address, uint32_t bits) -> Term
+    {
+        const std::optional<ConstantValue> found = symbolic::read_constant(*code, address, bits);
+        if (!found)
+            return nullptr;
+        return found->is_address ? terms.address(bits, found->number.low())
+                                 : terms.number(found->number);
+    };
     const uint32_t bits = described.address_bits;
     stack = start.read({described.stack_pointer, bits / 8});
     return_address = terms.load(start.memory, stack, bits);
@@ -64,6 +72,10 @@ std::string to_text(const Model &model)
                 write("    " + show(model.nodes[edge.target].variables[at].term) + " = " +
                       show(edge.values[at]));
         }
+        for (const ModelEdge &edge : node.impossible)
+            write("  never to " + std::to_string(edge.target) + ", when " + show(edge.condition));
+        if (node.leave == ModelNode::Leave::no && node.leave_condition)
+            write("  never leaves, when " + show(node.leave_condition));
         if (node.leave == ModelNode::Leave::returns)
             write("  return if " + show(node.leave_condition));
         else if (node.leave == ModelNode::Leave::jumps)

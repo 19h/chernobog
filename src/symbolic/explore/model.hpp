@@ -54,6 +54,8 @@ struct Effect
 struct ModelEdge
 {
     uint32_t target = 0;
+    // The place in `Block::targets`.
+    uint32_t way = 0;
     // One bit, for the case that the start of the edge is reached.
     Term condition = nullptr;
     bool goes_back = false;
@@ -77,6 +79,9 @@ struct ModelNode
     static constexpr uint32_t none = ~uint32_t(0);
     std::vector<Effect> effects;
     std::vector<ModelEdge> edges;
+    // The code says that execution never goes there. The model is right when none of these
+    // conditions can hold.
+    std::vector<ModelEdge> impossible;
     // Registers and memory at the end.
     std::optional<State> end;
 
@@ -89,7 +94,8 @@ struct ModelNode
         jumps
     };
     Leave leave = Leave::no;
-    // One bit, when there are edges as well.
+    // One bit. When the code says that execution stays in the function, it is there without
+    // `leave`, and never holds.
     Term leave_condition = nullptr;
     Term leave_target = nullptr;
 };

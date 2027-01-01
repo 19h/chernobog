@@ -191,8 +191,8 @@
   {
     "name": "the other side of a branch has the same condition",
     "file": "src/symbolic/explore/explorer.cpp",
-    "old": "add(block.targets.at(1).block, t_.bit_not(value));",
-    "new": "add(block.targets.at(1).block, value);",
+    "old": "add_edge(block, 1, t_.bit_not(value));",
+    "new": "add_edge(block, 1, value);",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -240,8 +240,8 @@
   {
     "name": "a condition of another place is learned as its opposite",
     "file": "src/symbolic/terms/ranges.cpp",
-    "old": "        learn(operand(0), !holds);",
-    "new": "        learn(operand(0), holds);",
+    "old": "        learn(operand(0), !holds, budget);",
+    "new": "        learn(operand(0), holds, budget);",
     "tests": ["chernobog_symbolic_term_tests"]
   },
   {
@@ -278,5 +278,187 @@
     "old": "            return shorter(a, b);\n        return {a.bits, b.start,",
     "new": "            return {a.bits, b.start, a.length - from};\n        return {a.bits, b.start,",
     "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "the memory of other questions counts",
+    "file": "src/symbolic/prove/question.cpp",
+    "old": "unsigned(used) + limits.megabytes);",
+    "new": "limits.megabytes);",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "what the first alternative tells holds for all",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "each->second = unite(each->second, one.range_of(each->first));",
+    "new": "unite(each->second, one.range_of(each->first));",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a condition that is chosen is the first one",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "            learn_cases({operand(1), operand(2)}, holds, budget);",
+    "new": "            learn(operand(1), holds, budget);",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "the lowest number tells all leading zeros",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "return {bits, count(whole.last()), count(whole.start) - count(whole.last())};",
+    "new": "return {bits, count(whole.start), 0};",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "nobody counts the trailing zeros of 0",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "operand(0).contains(0) || possible.is_zero()",
+    "new": "possible.is_zero()",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a part of a stored address is a constant",
+    "file": "src/symbolic/code/code.cpp",
+    "old": "    if (pointer->first != from || size != pointer_size)",
+    "new": "    if (pointer->first != from && size != pointer_size)",
+    "tests": ["chernobog_symbolic_code_tests"]
+  },
+  {
+    "name": "constant memory is one byte longer",
+    "file": "src/symbolic/code/code.cpp",
+    "old": "size <= found.end() - address ?",
+    "new": "size <= found.end() - address + 1 ?",
+    "tests": ["chernobog_symbolic_code_tests"]
+  },
+  {
+    "name": "something leads back to the first block",
+    "file": "src/symbolic/code/code.cpp",
+    "old": "need(target.block != 0,",
+    "new": "need(true,",
+    "tests": ["chernobog_symbolic_code_tests"]
+  },
+  {
+    "name": "the text of an impossible way is read as any other",
+    "file": "src/symbolic/code/text.cpp",
+    "old": "target.is_impossible = kind == \"never\";",
+    "new": "target.is_impossible = false;",
+    "tests": ["chernobog_symbolic_code_tests"]
+  },
+  {
+    "name": "the last number of an index is left out",
+    "file": "src/symbolic/explore/cases.cpp",
+    "old": "at <= range.length; ++at)",
+    "new": "at < range.length + (range.length == 0); ++at)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the first entries of a table are one less",
+    "file": "src/symbolic/explore/cases.cpp",
+    "old": "return t_.below(part_, number(run.to + 1));",
+    "new": "return t_.below(part_, number(run.to));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "entries in the middle of a table are one less",
+    "file": "src/symbolic/explore/cases.cpp",
+    "old": "number(run.to - run.from + 1));",
+    "new": "number(run.to - run.from));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an entry stands for all that follow",
+    "file": "src/symbolic/explore/cases.cpp",
+    "old": "all.runs.back().last + 1 == count_)",
+    "new": "all.runs.back().last < count_)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop variable keeps the range of its first round",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "all = symbolic::unite(all, range_before_loop(each, end_of(each)));",
+    "new": "symbolic::unite(all, range_before_loop(each, end_of(each)));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the range of a loop variable is one shorter",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "shape.range->length + 1)",
+    "new": "shape.range->length + (shape.range->length == 0))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the range of a loop variable is not compared again",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            shape.range_changes > most_changes)",
+    "new": "            shape.range_changes != 0)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the conditions of two ways back hold at the same time",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                std::vector<Term> facts{edge.condition};",
+    "new": "                std::vector<Term> facts;\n                for (const ModelEdge &other : model_->nodes[each].edges)\n                    facts.push_back(other.condition);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a jump that has an impossible target has no others",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "        if (block.has_all_targets)\n            return;",
+    "new": "        if (block.has_all_targets || !entry.impossible.empty())\n            return;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a node is entered after the one before it is gone",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "            if (!model_->nodes[entry.dominator].is_reached)\n                return false;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "questions with the same parts are the same",
+    "file": "src/symbolic/explore/ways.cpp",
+    "old": "            text += ' ' + std::to_string(numbers.at(operand));",
+    "new": "            text += ' ' + std::to_string(operand->bits);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a question asks for the facts of one node too many",
+    "file": "src/symbolic/explore/ways.cpp",
+    "old": "at = number; at != ModelNode::none;",
+    "new": "at = model.nodes[number].edges[0].target; at != ModelNode::none;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "no answer counts as a proof",
+    "file": "src/symbolic/explore/describe.cpp",
+    "old": "answer == Answer::impossible && refused.count(way) == 0;",
+    "new": "answer != Answer::possible && refused.count(way) == 0;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a copy of a loop begins with the number of the first one",
+    "file": "src/symbolic/explore/split.cpp",
+    "old": "write(b, part, key.states[state][at]);",
+    "new": "write(b, part, key.states[0][at]);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a number chooses the copy of the next one",
+    "file": "src/symbolic/explore/split.cpp",
+    "old": "table.targets.push_back({target, {value->value}});",
+    "new": "table.targets.push_back({target, {value->value + 1}});",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the place of a number is counted from the start of the function",
+    "file": "src/symbolic/explore/split.cpp",
+    "old": "part.slot = *at - *top;",
+    "new": "part.slot = *at;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "comparisons after a loop do not count",
+    "file": "src/symbolic/explore/split.cpp",
+    "old": "            if (!node.is_reached)\n                continue;",
+    "new": "            if (!node.is_reached || key_.loop.count(number) == 0)\n                continue;",
+    "tests": ["chernobog_symbolic_explore_tests"]
   }
 ]

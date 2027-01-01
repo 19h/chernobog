@@ -1,4 +1,5 @@
 #include "explorer.hpp"
+#include "cases.hpp"
 #include "graph.hpp"
 #include <algorithm>
 #include <limits>
@@ -27,6 +28,10 @@ struct Shape
     // lowest ones cannot, and the objects it can point to.
     uint32_t width = 0, aligned = 0;
     std::set<std::string> origins;
+    // For `value`: where all numbers are, when that is known and more than the bits tell, and
+    // how often that has changed. The comparison leaves both out.
+    std::optional<Range> range;
+    uint32_t range_changes = 0;
 
     bool operator==(const Shape &other) const
     {
@@ -46,7 +51,10 @@ std::string to_text(const Shape &shape)
     default:
         return "a value of " + std::to_string(shape.width) + " bits, " +
                std::to_string(shape.aligned) + " of them zero, with pointers to " +
-               std::to_string(shape.origins.size()) + " objects";
+               std::to_string(shape.origins.size()) + " objects" +
+               (shape.range ? ", from " + std::to_string(shape.range->start) + " to " +
+                                  std::to_string(shape.range->last())
+                            : "");
     }
 }
 
@@ -153,9 +161,6 @@ class Pass : public Effects
           registers_(list_large_registers(code)), model_(std::make_unique<Model>(code)),
           t_(model_->terms), work_(code.blocks.size()), frame_(known.frame)
     {
-        if (options_.read_constant)
-            t_.read_constant = [this](uint64_t address, uint32_t bits)
-            { return options_.read_constant(t_, address, bits); };
         model_->regions.add_object(model_->stack, frame_, code.address_bits / 8);
         if (last)
             copier_.emplace(t_, last->terms);
@@ -211,6 +216,9 @@ class Pass : public Effects
 
     Term load(uint32_t, State &state, Term address, uint32_t bits) override
     {
+        // No store and no call changes a constant place.
+        if (is_constant_place(address, bits / 8))
+            return t_.load(model_->start.memory, address, bits);
         return model_->changes.load(state.memory, address, bits, ranges());
     }
 
@@ -357,6 +365,24 @@ class Pass : public Effects
         return *work_[node].ranges;
     }
     Term address_in(Term object, int64_t distance) { return t_.add(object, uint64_t(distance)); }
+
+    // Whether all bytes that an address can reach never change.
+    bool is_constant_place(Term address, uint32_t size)
+    {
+        if (code_.constants.empty())
+            return false;
+        Sum distance(address->bits);
+        distance.add(t_, address);
+        const auto base =
+            std::find_if(distance.factors.begin(), distance.factors.end(),
+                         [](const auto &each) { return each.first->op == Op::address; });
+        if (base == distance.factors.end() || base->second != Number(address->bits, 1))
+            return false;
+        distance.factors.erase(base);
+        const Range range = ranges().range_of(distance);
+        return !range.wraps() && range.length < mask_of(32) &&
+               code_.find_constant(range.start, range.length + size);
+    }
 
     // Memory that belongs to the function alone.
 
@@ -593,6 +619,9 @@ class Pass : public Effects
             entry.end = model_->start;
         else if (graph_.is_ambiguous(node))
         {
+            // An earlier pass can have reached it, when less was known.
+            if (!model_->nodes[entry.dominator].is_reached)
+                return false;
             const std::vector<uint32_t> &before = graph_.before(node);
             if (known_.entered.count(node) == 0 &&
                 std::none_of(before.begin(), before.end(),
@@ -670,68 +699,94 @@ class Pass : public Effects
 
     void leave(const Block &block, const StepTerms &steps)
     {
-        ModelNode &entry = model_->nodes[node_];
-        const auto add = [&](uint32_t target, Term condition)
-        {
-            condition = decide(condition);
-            if (condition->op == Op::number && condition->value == 0)
-                return;
-            ModelEdge edge;
-            edge.target = target;
-            edge.condition = condition;
-            edge.goes_back = graph_.goes_back(node_, target);
-            entry.edges.push_back(std::move(edge));
-        };
         const Term value = block.value == Step::none ? nullptr : steps.value_of(block.value);
         switch (block.end)
         {
         case Block::End::go:
-            add(block.targets.at(0).block, t_.truth(true));
+            add_edge(block, 0, t_.truth(true));
             break;
         case Block::End::branch:
-            add(block.targets.at(0).block, value);
-            add(block.targets.at(1).block, t_.bit_not(value));
+            add_edge(block, 0, value);
+            add_edge(block, 1, t_.bit_not(value));
             break;
         case Block::End::table:
         {
             std::vector<Term> others;
-            for (const Block::Target &target : block.targets)
+            for (uint32_t way = 0; way + 1 < block.targets.size(); ++way)
             {
-                if (&target == &block.targets.back())
-                {
-                    add(target.block, all_of(std::move(others)));
-                    break;
-                }
                 std::vector<Term> none;
-                for (uint64_t each : target.values)
+                for (uint64_t each : block.targets[way].values)
                     none.push_back(t_.bit_not(t_.equal(value, t_.number(value->bits, each))));
                 others.insert(others.end(), none.begin(), none.end());
-                add(target.block, t_.bit_not(all_of(std::move(none))));
+                add_edge(block, way, t_.bit_not(all_of(std::move(none))));
             }
+            add_edge(block, uint32_t(block.targets.size() - 1), all_of(std::move(others)));
             break;
         }
         case Block::End::computed:
-        {
-            std::vector<Term> none;
-            for (const Block::Target &target : block.targets)
-            {
-                const uint64_t address = code_.blocks[target.block].marks.at(0).address;
-                const Term condition = t_.equal(value, t_.address(value->bits, address));
-                add(target.block, condition);
-                none.push_back(t_.bit_not(condition));
-            }
-            const Term others = decide(all_of(std::move(none)));
-            if (others->op == Op::number && others->value == 0)
-                break;
-            entry.leave = value == model_->return_address ? ModelNode::Leave::returns
-                                                          : ModelNode::Leave::jumps;
-            entry.leave_condition = others;
-            entry.leave_target = value;
+            jump(block, value);
             break;
-        }
         case Block::End::stop:
             break;
         }
+        ModelNode &entry = model_->nodes[node_];
+        // Nothing else is possible.
+        if (entry.edges.size() == 1 && entry.leave == ModelNode::Leave::no)
+            entry.edges[0].condition = t_.truth(true);
+    }
+
+    void add_edge(const Block &block, uint32_t way, Term condition)
+    {
+        condition = decide(condition);
+        if (condition->op == Op::number && condition->value == 0)
+            return;
+        const Block::Target &target = block.targets.at(way);
+        ModelEdge edge;
+        edge.target = target.block;
+        edge.way = way;
+        edge.condition = condition;
+        ModelNode &entry = model_->nodes[node_];
+        if (target.is_impossible)
+        {
+            entry.impossible.push_back(std::move(edge));
+            return;
+        }
+        edge.goes_back = graph_.goes_back(node_, target.block);
+        entry.edges.push_back(std::move(edge));
+    }
+
+    void jump(const Block &block, Term value)
+    {
+        // The numbers of an index tell where a table leads.
+        std::unordered_map<Term, Term> cases;
+        if (!block.targets.empty())
+            for (const Case &each : list_cases(t_, ranges(), value, most_cases))
+                cases[each.value] = each.condition;
+        const bool has_cases = !cases.empty();
+        std::vector<Term> none;
+        for (uint32_t way = 0; way < block.targets.size(); ++way)
+        {
+            const Block &target = code_.blocks[block.targets[way].block];
+            const Term start = t_.address(value->bits, target.marks.at(0).address);
+            Term condition = has_cases ? t_.truth(false) : t_.equal(value, start);
+            if (const auto found = cases.find(start); found != cases.end())
+            {
+                condition = found->second;
+                cases.erase(found);
+            }
+            add_edge(block, way, condition);
+            none.push_back(t_.bit_not(condition));
+        }
+        const Term others = decide(all_of(std::move(none)));
+        if ((has_cases && cases.empty()) || (others->op == Op::number && others->value == 0))
+            return;
+        ModelNode &entry = model_->nodes[node_];
+        entry.leave_condition = others;
+        if (block.has_all_targets)
+            return;
+        entry.leave =
+            value == model_->return_address ? ModelNode::Leave::returns : ModelNode::Leave::jumps;
+        entry.leave_target = value;
     }
 
     Term all_of(std::vector<Term> conditions)
@@ -890,7 +945,104 @@ class Pass : public Effects
         }
         variable.term = define(name, shape.width, mask_of(shape.aligned) & mask_of(shape.width));
         model_->regions.add_origin(variable.term, find_objects(shape.origins));
+        if (shape.range)
+        {
+            const Term distance =
+                t_.subtract(variable.term, t_.number(shape.width, shape.range->start));
+            model_->nodes[node_].facts.push_back(
+                t_.below(distance, t_.number(shape.width, shape.range->length + 1)));
+            work_[node_].ranges.reset();
+        }
         return t_.resize(variable.term, bits);
+    }
+
+    // The numbers that a term can have when execution goes from a node to this loop.
+    Range range_before_loop(uint32_t from, Term term)
+    {
+        const auto [found, is_new] = before_loop_.try_emplace(from);
+        if (is_new)
+            for (const ModelEdge &edge : model_->nodes[from].edges)
+                if (edge.target == node_)
+                    found->second.push_back(Ranges({edge.condition}, &ranges_at(from)));
+        std::optional<Range> all;
+        for (Ranges &each : found->second)
+        {
+            const Range one = range_with_tables(term, each);
+            all = all ? symbolic::unite(*all, one) : one;
+        }
+        return all ? *all : Range::all(term->bits);
+    }
+    // The same as the range of a term, but a number from a table is one of those in it.
+    Range range_with_tables(Term term, Ranges &ranges, uint32_t depth = 0)
+    {
+        constexpr uint32_t most_depth = 6;
+        constexpr size_t most_entries = 256;
+        const Range simple = ranges.range_of(term);
+        if (depth >= most_depth)
+            return simple;
+        if (term->op == Op::zero_extend)
+        {
+            const Range inner = range_with_tables(term->of[0], ranges, depth + 1);
+            return inner.wraps() || inner.length >= simple.length
+                       ? simple
+                       : Range{term->bits, inner.start, inner.length};
+        }
+        std::optional<Range> all;
+        if (term->op == Op::choose)
+            all = symbolic::unite(range_with_tables(term->of[1], ranges, depth + 1),
+                                  range_with_tables(term->of[2], ranges, depth + 1));
+        else if (term->op == Op::load && term->of[0] == model_->start.memory)
+            for (const Case &each : list_cases(t_, ranges, term, most_entries))
+            {
+                if (each.value->op != Op::number)
+                    return simple;
+                const Range one = Range::one(term->bits, each.value->value);
+                all = all ? symbolic::unite(*all, one) : one;
+            }
+        return all && all->length < simple.length ? *all : simple;
+    }
+
+    // Compares where a value is at the start of the first round, and at the end of all rounds, with
+    // what is known.
+    void compare_range(Shape &shape, const std::vector<uint32_t> &from, const std::string &name,
+                       Term old, const std::function<Term(uint32_t)> &end_of)
+    {
+        // Ranges are for the indexes of tables and small numbers. Beyond that, they take many
+        // passes and help nobody.
+        constexpr uint64_t most_length = 4096;
+        constexpr uint32_t most_changes = 2;
+        if (shape.kind != Variable::Kind::value || shape.width == 1 || shape.width > 64 ||
+            shape.range_changes > most_changes)
+            return;
+        std::optional<Range> found;
+        if (!known_.is_coarse)
+        {
+            const uint64_t most = mask_of(shape.width);
+            // The bits that are always zero have no place in the variable.
+            const auto fits = [&](const Range &range)
+            {
+                return range.length <= std::min(most_length, most - 1) &&
+                       (range.bits == shape.width || range.is_within(0, most));
+            };
+            Range all = range_with_tables(old, ranges_at(node_));
+            for (uint32_t each : from)
+                if (fits(all))
+                    all = symbolic::unite(all, range_before_loop(each, end_of(each)));
+            if (fits(all))
+                found = Range{shape.width, all.start, all.length};
+        }
+        if (found && shape.range)
+            found = symbolic::unite(*found, *shape.range);
+        if (found.has_value() == shape.range.has_value() &&
+            (!found ||
+             (found->start == shape.range->start && found->length == shape.range->length)))
+            return;
+        if (++shape.range_changes > most_changes)
+            found.reset();
+        if (!found && !shape.range)
+            return;
+        shape.range = found;
+        learn("loop " + std::to_string(node_) + " changes " + name + " as " + to_text(shape));
     }
 
     // The bits of a term that can be something else than zero, as one of a few numbers: exact
@@ -958,6 +1110,13 @@ class Pass : public Effects
             shape.width = std::max(shape.width, known->width);
             shape.aligned = std::min(shape.aligned, known->aligned);
             shape.origins.insert(known->origins.begin(), known->origins.end());
+            shape.range = known->range;
+            shape.range_changes = known->range_changes;
+            // With more bits, the largest number and 0 are not neighbours anymore.
+            if (shape.range && shape.width != known->width && shape.range->wraps())
+                shape.range.reset();
+            if (shape.range)
+                shape.range->bits = shape.width;
         }
         return shape;
     }
@@ -971,6 +1130,7 @@ class Pass : public Effects
             return;
         const Work &work = work_[node];
         Head &head = known_.heads[node];
+        before_loop_.clear();
         for (uint32_t each : from)
         {
             const State &end = *model_->nodes[each].end;
@@ -995,6 +1155,20 @@ class Pass : public Effects
             compare_place(head, from, place, true);
         for (const Change::Place &place : head.has_everything_else ? reached : others)
             compare_place(head, from, place, head.has_everything_else);
+        for (auto &[offset, about] : head.registers)
+        {
+            const Place place{offset, about.first};
+            compare_range(about.second, from, "register " + std::to_string(offset),
+                          work.outside->read(place),
+                          [&](uint32_t each) { return model_->nodes[each].end->read(place); });
+        }
+        for (Slot &slot : head.slots)
+        {
+            const auto load = [&](Term memory)
+            { return t_.load(memory, slot.place.address, slot.place.size * 8); };
+            compare_range(slot.shape, from, "a place", load(work.outside->memory),
+                          [&](uint32_t each) { return load(model_->nodes[each].end->memory); });
+        }
         if (!head.slots.empty() || !head.places.empty() || head.has_everything_else)
         {
             const auto add = [&](Term memory)
@@ -1248,26 +1422,27 @@ class Pass : public Effects
         const Term rounds = variables.back().term;
         uint64_t most = 0;
         for (uint32_t each : list_last(node))
-        {
-            std::vector<Term> facts;
+            // The conditions of two ways do not hold at the same time.
             for (const ModelEdge &edge : model_->nodes[each].edges)
-                if (edge.target == node)
-                    facts.push_back(edge.condition);
-            const Range range = Ranges(facts, &ranges_at(each)).range_of(rounds);
-            uint64_t here = range.wraps() || range.is_all() ? ~uint64_t(0) : range.last();
-            if (!head.limit)
             {
-                for (uint32_t at = each; at != node; at = model_->nodes[at].dominator)
-                    facts.insert(facts.end(), model_->nodes[at].facts.begin(),
-                                 model_->nodes[at].facts.end());
-                // "Not equal" is enough when no round leaves out a number.
-                for (Term fact : facts)
-                    if (fact->op == Op::bit_not && fact->of[0]->op == Op::equal &&
-                        fact->of[0]->of[0] == rounds && fact->of[0]->of[1]->op == Op::number)
-                        here = std::min(here, fact->of[0]->of[1]->value - 1);
+                if (edge.target != node)
+                    continue;
+                std::vector<Term> facts{edge.condition};
+                const Range range = Ranges(facts, &ranges_at(each)).range_of(rounds);
+                uint64_t here = range.wraps() || range.is_all() ? ~uint64_t(0) : range.last();
+                if (!head.limit)
+                {
+                    for (uint32_t at = each; at != node; at = model_->nodes[at].dominator)
+                        facts.insert(facts.end(), model_->nodes[at].facts.begin(),
+                                     model_->nodes[at].facts.end());
+                    // "Not equal" is enough when no round leaves out a number.
+                    for (Term fact : facts)
+                        if (fact->op == Op::bit_not && fact->of[0]->op == Op::equal &&
+                            fact->of[0]->of[0] == rounds && fact->of[0]->of[1]->op == Op::number)
+                            here = std::min(here, fact->of[0]->of[1]->value - 1);
+                }
+                most = std::max(most, here);
             }
-            most = std::max(most, here);
-        }
         const std::optional<uint64_t> limit =
             most < uint64_t(1) << 62 ? std::optional<uint64_t>(most + 1) : std::nullopt;
         if (!head.limit && limit)
@@ -1309,6 +1484,8 @@ class Pass : public Effects
     }
 
     static constexpr uint32_t most_depth_of_facts = 60, most_nodes_of_facts = 100, most_growth = 6;
+    // Of the index of a table.
+    static constexpr size_t most_cases = 8192;
 
     const Code &code_;
     const ExploreOptions &options_;
@@ -1325,6 +1502,8 @@ class Pass : public Effects
     // What calls have left in registers.
     std::unordered_set<Term> results_;
     std::unordered_map<uint32_t, std::vector<uint32_t>> between_;
+    // For the loop that is compared: what is known on each way from a node to its start.
+    std::unordered_map<uint32_t, std::vector<Ranges>> before_loop_;
     const uint64_t frame_;
     // The one that is executed.
     uint32_t node_ = 0;
@@ -1333,14 +1512,7 @@ class Pass : public Effects
 
 std::unique_ptr<Model> explore(const Code &code, const ExploreOptions &options)
 {
-    std::vector<std::vector<uint32_t>> next;
-    for (const Block &block : code.blocks)
-    {
-        next.emplace_back();
-        for (const Block::Target &target : block.targets)
-            next.back().push_back(target.block);
-    }
-    const Graph graph(std::move(next));
+    const Graph graph = make_graph(code);
     const std::vector<std::vector<bool>> live = find_live_bytes(code);
     Knowledge known;
     std::unique_ptr<Model> model;

@@ -52,14 +52,7 @@ ModelMachine::ModelMachine(const Model &model, Outside &outside, Snapshot::Point
         for (const Assumption::Condition &each : assumption.conditions)
             conditions.push_back(each.term);
     terms_of_conditions_ = list_terms(conditions);
-    std::vector<std::vector<uint32_t>> next;
-    for (const Block &block : model.code->blocks)
-    {
-        next.emplace_back();
-        for (const Block::Target &target : block.targets)
-            next.back().push_back(target.block);
-    }
-    const Graph graph(std::move(next));
+    const Graph graph = make_graph(*model.code);
     for (uint32_t node : graph.order())
         if (graph.is_head(node))
         {

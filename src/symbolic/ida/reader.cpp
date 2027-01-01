@@ -1,5 +1,6 @@
 #include "reader.hpp"
 #include "common/quiet_microcode.hpp"
+#include "constants.hpp"
 #include "x86_rules.hpp"
 #include "common/warn_off.h"
 #include <bytes.hpp>
@@ -179,6 +180,7 @@ class Reader
         for (size_t number = 0; number < sources_.size(); ++number)
             read_block(uint32_t(number));
         registers_.describe(code_, translator_.used());
+        copy_constants(code_, is_fixed_);
         check_code(code_);
         return std::move(code_);
     }

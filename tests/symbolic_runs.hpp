@@ -1,5 +1,6 @@
 #pragma once
 #include "symbolic/code/machine.hpp"
+#include "symbolic/explore/describe.hpp"
 #include "symbolic/explore/graph.hpp"
 #include "symbolic/explore/model_machine.hpp"
 #include "symbolic_random.hpp"
@@ -17,7 +18,8 @@ constexpr uint64_t moved = 0x400000;
 // the machine knows it as well. For the machine, each block is an instruction of its own.
 struct Subject
 {
-    explicit Subject(Code original) : code(std::move(original))
+    explicit Subject(Code original, std::vector<uint32_t> origins_of_blocks = {})
+        : code(std::move(original)), origins(std::move(origins_of_blocks))
     {
         code.names.push_back({"undefined", {}});
         for (Block &block : code.blocks)
@@ -40,10 +42,15 @@ struct Subject
     Subject &operator=(const Subject &) = delete;
 
     Place stack() const { return {code.stack_pointer, code.address_bits / 8}; }
+    // Whether it is a block of the function, and does not only choose a copy of one.
+    bool is_real(uint32_t block) const { return origins.empty() || origins[block] != Split::none; }
+    uint32_t origin(uint32_t block) const { return origins.empty() ? block : origins[block]; }
 
     Code code, single;
     std::vector<const Register *> registers;
     std::vector<std::vector<bool>> live;
+    // For code with split loops.
+    std::vector<uint32_t> origins;
     // What another function writes at once to an address that it knows.
     uint32_t written_bytes = 8;
 };
@@ -101,6 +108,8 @@ class Inputs : public RandomInputs
 
     uint8_t byte(const std::string &memory, uint64_t address) override
     {
+        if (const std::optional<uint8_t> constant = find_constant(address))
+            return *constant;
         const uint64_t place = hash(memory) + address / 8;
         if (mix(place) % 2 == 0)
             return mix(place) % 4 == 0 ? uint8_t(address % 8 == 0 ? mix(place + 1) % 20 : 0)
@@ -110,6 +119,21 @@ class Inputs : public RandomInputs
     }
     uint64_t locate(uint64_t address) override { return address + moved; }
 
+    // What the running program has at a constant place.
+    std::optional<uint8_t> find_constant(uint64_t address)
+    {
+        const Constant *found = subject_.code.find_constant(address - moved, 1);
+        if (!found)
+            return std::nullopt;
+        const uint32_t at = uint32_t(address - moved - found->address);
+        const uint32_t size = subject_.code.address_bits / 8;
+        const auto next = found->pointers.upper_bound(at);
+        if (next != found->pointers.begin())
+            if (const auto pointer = std::prev(next); at < pointer->first + size)
+                return uint8_t(locate(pointer->second) >> (at - pointer->first) * 8);
+        return found->bytes[at];
+    }
+
     // What the block that is executed as this one gets from outside. Blocks and steps are not
     // part of it, because the machine does not tell them.
     Number invent(const std::string &name, size_t visit, uint32_t bits)
@@ -118,8 +142,8 @@ class Inputs : public RandomInputs
     }
 
     // Nothing from outside has an address in the frame that the function did not give away.
-    // Then only the function itself can refute an assumption, with a number that leads out of
-    // the frame.
+    // Then only the function itself can refute an assumption, with an index that leads out of
+    // the frame, or to the place of a saved register whose address it gives away.
     bool behaves;
     uint64_t stack;
     // In the order of `Subject::registers`.
@@ -158,6 +182,8 @@ struct Trace
         std::vector<std::pair<uint64_t, uint8_t>> writes;
     };
     std::vector<Visit> visits;
+    // How many of them are blocks of the function.
+    size_t real_visits = 0;
     std::vector<Called> calls;
     // The address to which the function returns or jumps in the end.
     std::optional<uint64_t> next;
@@ -191,7 +217,16 @@ class Direct : public World
             return;
         }
         for (uint32_t at = 0; at < bits / 8; ++at)
-            memory->write(shorten(address->low() + at), uint8_t(extract(*value, at * 8, 8).low()));
+        {
+            const uint64_t place = shorten(address->low() + at);
+            // The processor refuses that.
+            if (inputs_.find_constant(place))
+            {
+                trace_.is_unknown = true;
+                return;
+            }
+            memory->write(place, uint8_t(extract(*value, at * 8, 8).low()));
+        }
         // The function can do that itself, with an address that came back from a call.
         const uint64_t distance = shorten(inputs_.stack - address->low());
         if (distance < bits / 8 || shorten(0 - distance) < subject_.code.address_bits / 8)
@@ -209,7 +244,8 @@ class Direct : public World
         const auto write = [&](uint64_t address, uint64_t value, uint32_t size = 8)
         {
             for (uint32_t at = 0; at < size; ++at)
-                called.writes.emplace_back(shorten(address + at), uint8_t(value >> at * 8));
+                if (!inputs_.find_constant(shorten(address + at)))
+                    called.writes.emplace_back(shorten(address + at), uint8_t(value >> at * 8));
         };
         for (const MaybeNumber &argument : arguments)
             if (argument)
@@ -261,7 +297,7 @@ class Direct : public World
                      const std::vector<MaybeNumber> &operands) override
     {
         if (step.op == Op::outside)
-            return inputs_.invent(named.name + "@", trace_.visits.size(), step.bits);
+            return inputs_.invent(named.name + "@", trace_.real_visits, step.bits);
         std::vector<Number> of;
         for (const MaybeNumber &operand : operands)
         {
@@ -317,6 +353,7 @@ inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size
         visit.memory = world.memory;
         world.memory = std::make_shared<Snapshot>(visit.memory);
         trace.visits.push_back(std::move(visit));
+        trace.real_visits += subject.is_real(block);
         if (outcome.kind == Outcome::Kind::instruction)
         {
             block = uint32_t(outcome.next / 2);
@@ -348,7 +385,8 @@ inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size
 struct Numbers
 {
     std::atomic<size_t> models{0}, passes{0}, runs{0}, visits{0}, calls{0}, ends{0}, refuted{0},
-        needed{0}, variables{0}, rounds{0}, limits{0}, assumptions{0};
+        needed{0}, variables{0}, rounds{0}, limits{0}, assumptions{0}, tables{0}, open{0},
+        questions{0}, possible{0}, impossible{0}, unknown{0};
 };
 
 // The model has to go the same way with the same values.
@@ -369,7 +407,7 @@ class Follower : public Outside
     uint64_t locate(uint64_t address) override { return inputs_.locate(address); }
     Number invent(uint32_t, const std::string &name, uint32_t bits) override
     {
-        return inputs_.invent(name, visit_, bits);
+        return inputs_.invent(name, real_visit_, bits);
     }
     Snapshot::Pointer call(uint32_t, const Effect &effect, uint64_t,
                            const std::vector<Number> &arguments, const Snapshot::Pointer &memory,
@@ -400,9 +438,11 @@ class Follower : public Outside
                const Assumption *refuted) override
     {
         const size_t number = visit_++;
+        real_visit_ += subject_.is_real(block);
         if (has_problem || number >= trace_.visits.size())
             return;
-        if (refuted && inputs_.behaves && refuted->kind != Assumption::Kind::inside)
+        if (refuted && inputs_.behaves && refuted->kind != Assumption::Kind::inside &&
+            !(refuted->kind == Assumption::Kind::kept && gives_any_place_away()))
         {
             has_problem = true;
             check(false, name_ + ", visit " + std::to_string(number) + ", block " +
@@ -468,6 +508,9 @@ class Follower : public Outside
                 ways += !evaluation.value_of(node.leave_condition).is_zero();
             if (ways != 1)
                 problem = std::to_string(ways) + " ways lead out of it";
+            for (const ModelEdge &edge : node.impossible)
+                if (!evaluation.value_of(edge.condition).is_zero())
+                    problem = "the impossible way to " + std::to_string(edge.target) + " is taken";
         }
         ++numbers_.visits;
         if (problem.empty())
@@ -481,22 +524,86 @@ class Follower : public Outside
     bool is_wrong = false, has_problem = false;
 
   private:
+    // Whether the function gives away an address in its frame with an index that has no limit.
+    // That can be the place of a saved register.
+    bool gives_any_place_away() const
+    {
+        const auto is_any = [&](Term value)
+        {
+            const std::optional<Location> place = value && value->bits == subject_.code.address_bits
+                                                      ? model_.regions.locate(value, 1)
+                                                      : std::nullopt;
+            return place && place->object == model_.stack && !place->is_inside;
+        };
+        for (const ModelNode &node : model_.nodes)
+            for (const Effect &effect : node.effects)
+                if (is_any(effect.value) ||
+                    std::any_of(effect.arguments.begin(), effect.arguments.end(), is_any))
+                    return true;
+        return false;
+    }
+
     const Subject &subject_;
     Model &model_;
     const Trace &trace_;
     Inputs &inputs_;
     std::string name_;
     Numbers &numbers_;
-    size_t visit_ = 0, call_ = 0;
+    size_t visit_ = 0, real_visit_ = 0, call_ = 0;
 };
+
+// Whether the copies of blocks do the same as the function that they come from: the same blocks
+// with the same registers, and the same memory in the end.
+inline void check_same(const Subject &function, const Subject &copy, const std::string &name,
+                       uint64_t seed, size_t most_visits)
+{
+    Inputs inputs(function, seed), inputs_of_copy(copy, seed);
+    const Trace one = execute(function, inputs, seed, most_visits);
+    const Trace other = execute(copy, inputs_of_copy, seed, most_visits * 4);
+    std::vector<const Trace::Visit *> visits;
+    for (const Trace::Visit &visit : other.visits)
+        if (copy.is_real(visit.block))
+            visits.push_back(&visit);
+    const auto fail = [&](const std::string &what)
+    { check(false, name + ": the split function " + what); };
+    if (visits.size() < one.visits.size())
+        return fail("ends after " + std::to_string(visits.size()) + " blocks");
+    for (size_t at = 0; at < one.visits.size(); ++at)
+    {
+        if (copy.origin(visits[at]->block) != one.visits[at].block)
+            return fail("goes another way at visit " + std::to_string(at));
+        if (visits[at]->registers != one.visits[at].registers)
+            return fail("has other registers at visit " + std::to_string(at));
+    }
+    if (one.visits.empty() || one.visits.size() == most_visits)
+        return;
+    if (one.next != other.next || one.has_stopped != other.has_stopped)
+        return fail("has another end");
+    std::set<uint64_t> places;
+    for (const Trace *trace : {&one, &other})
+        for (const Snapshot *each = trace->visits.back().memory.get(); each;
+             each = each->before().get())
+            for (const auto &[address, value] : each->changes())
+                places.insert(address);
+    for (uint64_t address : places)
+        if (one.visits.back().memory->read(address) != other.visits.back().memory->read(address))
+            return fail("has other memory");
+}
 
 inline void count_model(const Model &model, Numbers &numbers)
 {
     ++numbers.models;
     numbers.passes += model.passes;
     numbers.assumptions += model.regions.assumptions().size();
-    for (const ModelNode &node : model.nodes)
+    for (size_t number = 0; number < model.nodes.size(); ++number)
     {
+        const ModelNode &node = model.nodes[number];
+        const Block &block = model.code->blocks[number];
+        if (node.is_reached && block.end == Block::End::computed && !block.targets.empty())
+        {
+            ++numbers.tables;
+            numbers.open += node.leave != ModelNode::Leave::no;
+        }
         numbers.variables += node.variables.size();
         if (!node.variables.empty() && node.variables.back().kind == Variable::Kind::rounds)
         {
@@ -504,6 +611,15 @@ inline void count_model(const Model &model, Numbers &numbers)
             numbers.limits += node.variables.back().term->zeros != 0;
         }
     }
+}
+
+inline void count_answers(const Description &description, Numbers &numbers)
+{
+    numbers.questions += description.questions;
+    for (const auto &[way, answer] : description.answers)
+        ++(answer == Answer::possible     ? numbers.possible
+           : answer == Answer::impossible ? numbers.impossible
+                                          : numbers.unknown);
 }
 
 inline void check_run(const Subject &subject, Model &model, const std::string &name, uint64_t seed,
@@ -542,6 +658,10 @@ inline void print(const Numbers &numbers)
                 "with a limit, %zu assumptions\n",
                 numbers.models.load(), numbers.passes.load(), numbers.variables.load(),
                 numbers.rounds.load(), numbers.limits.load(), numbers.assumptions.load());
+    std::printf("%zu jumps through tables, %zu of them can go elsewhere; %zu questions, %zu ways "
+                "are possible, %zu impossible, %zu unknown\n",
+                numbers.tables.load(), numbers.open.load(), numbers.questions.load(),
+                numbers.possible.load(), numbers.impossible.load(), numbers.unknown.load());
     std::printf("%zu runs with %zu blocks and %zu calls, %zu to the end; %zu refuted an "
                 "assumption, %zu of them with another result\n",
                 numbers.runs.load(), numbers.visits.load(), numbers.calls.load(),

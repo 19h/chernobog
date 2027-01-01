@@ -44,6 +44,30 @@ RAX at 8. The head of the text lists them.
 
 A block ends with `go`, `branch`, `table`, `computed` or `stop`. `computed` is a jump to a
 calculated address, and the return of a function. Its targets are those that IDA knows.
+Execution begins in the first block, and nothing leads back to it.
+
+A target follows `to`. After somebody has [proved](models.md#ways-that-are-impossible) that
+execution never goes there, it follows `never`, and `complete` after `computed` says that
+there are no other targets.
+
+### Memory that never changes
+
+The text also has the read-only memory that the steps refer to, such as a table of numbers or
+the addresses for a `switch`:
+
+| Line | Meaning |
+|---|---|
+| `constant 4a6bf8 1c0000005c000000` | An address and the bytes from there on |
+| `pointer 4b1300 408e21` | At the first address, the program has the second one. While it runs, that is the address where the code is then |
+
+A place counts as read-only in two cases:
+
+- Its segment can be read, and not written.
+- It belongs to a section `.data.rel.ro` of an ELF program, in the part that the program
+  header `PT_GNU_RELRO` protects. Only the loader writes there, before the program starts.
+
+The memory goes from the address in the step to the next place with a name, a reference or
+code, and has at most 64 KB. For a `switch` that IDA has found, it is the whole table.
 
 ## Translation
 
@@ -125,8 +149,9 @@ decodes the instructions with other code than Hex-Rays. A
 1,500 forms of instructions that real programs seldom use, and its recording was compared with
 the processor. [The numbers](../../records/symbolic/TRANSLATION.md) are a record.
 
-**Assumed:** x86 segments other than FS and GS begin at address zero. The code does not
-change while it runs.
+**Assumed:** x86 segments other than FS and GS begin at address zero. The code and the
+read-only memory do not change while the program runs. A program that makes them writable and
+changes them is not described.
 
 ## Limits
 

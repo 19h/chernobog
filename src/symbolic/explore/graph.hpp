@@ -46,6 +46,9 @@ class Graph
     std::vector<bool> is_head_, is_ambiguous_;
 };
 
+// The blocks of a function, without the ways that are impossible.
+Graph make_graph(const Code &code);
+
 // For the start of each block: the bytes of registers that something can read before they are
 // written. At the end of the function, all but temporary ones count as read.
 std::vector<std::vector<bool>> find_live_bytes(const Code &code);

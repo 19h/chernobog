@@ -70,6 +70,7 @@ class Checker
         need(code_.address_bits == 32 || code_.address_bits == 64, "addresses need 32 or 64 bits");
         for (const Register &found : code_.registers)
             check_place(found.place);
+        check_constants();
         for (block_ = 0; block_ < code_.blocks.size(); ++block_)
             check_block(code_.blocks[block_]);
     }
@@ -87,6 +88,26 @@ class Checker
         need(place.size && place.offset <= code_.register_bytes &&
                  place.size <= code_.register_bytes - place.offset,
              "a register that does not exist");
+    }
+
+    void check_constants() const
+    {
+        const Constant *last = nullptr;
+        for (const Constant &constant : code_.constants)
+        {
+            need(!constant.bytes.empty() && constant.end() > constant.address,
+                 "constant memory without bytes");
+            need(!last || last->end() < constant.address,
+                 "constant memory that is not in its order, or that belongs together");
+            last = &constant;
+            uint64_t free = 0;
+            for (const auto &[at, target] : constant.pointers)
+            {
+                need(at >= free && uint64_t(at) + code_.address_bits / 8 <= constant.bytes.size(),
+                     "an address at the wrong place in constant memory");
+                free = uint64_t(at) + code_.address_bits / 8;
+            }
+        }
     }
 
     // The bits of an operand.
@@ -111,7 +132,12 @@ class Checker
         const auto need_value = [&](uint32_t bits)
         { need(bits_of(block.value) == bits, "the end needs a value with other bits"); };
         for (const Block::Target &target : block.targets)
+        {
             need(target.block < code_.blocks.size(), "a target that does not exist");
+            need(target.block != 0, "nothing leads back to the first block");
+        }
+        need(!block.has_all_targets || block.end == Block::End::computed,
+             "only a calculated target can be unknown");
         switch (block.end)
         {
         case Block::End::go:
@@ -283,6 +309,33 @@ const char *name_of(Block::End end) { return ends[size_t(end)]; }
 Number Code::number_of(const Step &step) const
 {
     return step.bits <= 64 ? Number(step.bits, step.value) : numbers.at(size_t(step.value));
+}
+
+const Constant *Code::find_constant(uint64_t address, uint64_t size) const
+{
+    const auto next = std::upper_bound(constants.begin(), constants.end(), address,
+                                       [](uint64_t wanted, const Constant &each)
+                                       { return wanted < each.address; });
+    if (next == constants.begin())
+        return nullptr;
+    const Constant &found = *std::prev(next);
+    return address < found.end() && size <= found.end() - address ? &found : nullptr;
+}
+
+std::optional<ConstantValue> read_constant(const Code &code, uint64_t address, uint32_t bits)
+{
+    const uint32_t size = bits / 8, pointer_size = code.address_bits / 8;
+    const Constant *found = code.find_constant(address, size);
+    if (!found)
+        return std::nullopt;
+    const uint64_t from = address - found->address;
+    const auto pointer =
+        found->pointers.lower_bound(uint32_t(from < pointer_size ? 0 : from - pointer_size + 1));
+    if (pointer == found->pointers.end() || pointer->first >= from + size)
+        return ConstantValue{Number::from_bytes(found->bytes.data() + from, size), false};
+    if (pointer->first != from || size != pointer_size)
+        return std::nullopt;
+    return ConstantValue{Number(bits, pointer->second), true};
 }
 
 void check_code(const Code &code) { Checker(code).run(); }

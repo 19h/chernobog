@@ -176,6 +176,19 @@ std::vector<uint32_t> Graph::list_between(uint32_t node) const
     return found;
 }
 
+Graph make_graph(const Code &code)
+{
+    std::vector<std::vector<uint32_t>> next;
+    for (const Block &block : code.blocks)
+    {
+        next.emplace_back();
+        for (const Block::Target &target : block.targets)
+            if (!target.is_impossible)
+                next.back().push_back(target.block);
+    }
+    return Graph(std::move(next));
+}
+
 std::vector<std::vector<bool>> find_live_bytes(const Code &code)
 {
     const size_t count = code.blocks.size();
@@ -216,7 +229,8 @@ std::vector<std::vector<bool>> find_live_bytes(const Code &code)
                 std::for_each(call.spoiled.begin(), call.spoiled.end(), write);
             }
         for (const Block::Target &target : block.targets)
-            before[target.block].insert(number);
+            if (!target.is_impossible)
+                before[target.block].insert(number);
     }
     std::vector<Bytes> live(count, none);
     std::vector<uint32_t> open(count);
@@ -230,10 +244,11 @@ std::vector<std::vector<bool>> find_live_bytes(const Code &code)
         is_open[number] = false;
         const Block &block = code.blocks[number];
         Bytes now = none;
-        if (block.end == Block::End::computed || block.end == Block::End::stop)
+        if ((block.end == Block::End::computed && !block.has_all_targets) ||
+            block.end == Block::End::stop)
             now = at_end;
         for (const Block::Target &target : block.targets)
-            for (size_t at = 0; at < now.size(); ++at)
+            for (size_t at = 0; at < now.size() && !target.is_impossible; ++at)
                 now[at] |= live[target.block][at];
         for (size_t at = 0; at < now.size(); ++at)
             now[at] = used[number][at] | (now[at] & ~written[number][at]);

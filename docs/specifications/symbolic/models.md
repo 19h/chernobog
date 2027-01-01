@@ -64,7 +64,11 @@ at the end.
 |---|---|
 | Rounds | A value to which each round adds the same number. The number of rounds before this one describes it |
 | Distance | An address in the same object in every round |
-| Value | Everything else. The bits that are zero in all rounds are known |
+| Value | Everything else. The bits that are zero in all rounds are known, and for small numbers the first and the last one that is possible |
+
+The first and the last possible number are compared after every pass, like everything else.
+They are given up when they change a third time, or when there are more than 4,096 numbers
+between them.
 
 A loop that execution can enter in several places has no first round. There, every edge counts
 as one that ends a round.
@@ -90,6 +94,66 @@ lowest address that the function uses for it, and has at least 4,096 bytes.
 A call changes only what its result, the registers that it does not keep, and memory have.
 These are new values. Whether the function goes on after it is told by the steps.
 
+A load from [memory that never changes](steps.md#memory-that-never-changes) is a number when
+its address is one. No store and no call matters for it.
+
+## Jumps through tables
+
+The target of such a jump is a load whose address has an index. When the range of the index is
+known, each of its values is tried. What the load gives then is an address, so the condition of
+a way is a condition for the index:
+
+```text
+  to 2 if (or (equal register16@1 0x0) (equal register16@1 0x2) (equal register16@1 0x4))
+  to 3 if (or (equal register16@1 0x1) (equal register16@1 0x5))
+  to 4 if (equal register16@1 0x3)
+```
+
+The same works for a target that is a choice between addresses. When the values cannot be
+listed, or one of them is no target that IDA knows, the jump can also leave the function. The
+model says so, with the condition.
+
+## Ways that are impossible
+
+The rules for terms decide many conditions. Z3 gets the others, with all facts about the same
+inputs: can this condition hold? Numbers that are likely to fit are tried first. This is a
+function of the test, where the second bit of a square decides whether block 2 is executed:
+
+```text
+node 1
+  variable rounds@1
+  to 3 if 0x1
+  never to 2, when (extract 1:1 (multiply r1 r1))
+```
+
+Without block 2, the model is made again. Here that turned a value without a limit into a
+number of rounds. This goes on until nothing more is impossible.
+
+Only the answer "impossible" removes a way. In the end, all of these proofs are made again in
+the last model. That is enough, because the first impossible way that an execution took would
+contradict its proof. Z3 has 2 seconds for all questions about a function. What is not
+answered by then stays, and counts as unknown.
+
+## Loops that choose what comes next
+
+Some protectors put all blocks of a function into one loop, where a number chooses the next
+one. The order of the blocks comes back when the loop has a copy for each of these numbers:
+
+1. The registers and places in the frame that decide about the next block are found, with
+   those that they are calculated from. They have to get their values from a finite list: a
+   constant, a choice, an entry of a table, or a calculation with others of them.
+2. Every value is followed through one round. That gives the values for the next one.
+3. Each way to the start of the loop compares the values, and goes to the copy for them. When
+   no copy fits, it goes to the loop as it was.
+
+The third step makes the new function equal to the old one whatever the first two have found.
+Then the ways that are impossible disappear. When the old loop can still be reached, the list
+was not complete, and the loop stays as it was.
+
+An ordinary loop is not split. Its blocks would get more copies than there are blocks: at most
+half as many more are allowed, without the blocks that only choose. Inner loops have their
+turn after the outer ones.
+
 ## Assumptions
 
 Two kinds are those of the [terms](terms.md#places-that-are-apart). There is a third one:
@@ -108,13 +172,19 @@ condition is refuted.
 
 **Proved:** what a loop does not change, by induction over all of its edges, with the rules of
 the [terms](terms.md#proof-and-assumptions). An edge is left out only when its condition is
-false under the facts of its node.
+false under the facts of its node, by these rules or by Z3.
 
 **Tested:** a function and its model are executed with the same inputs, and after every block
 all registers that are still needed, all written bytes, all arguments and the way out are
 compared. Random functions have nested loops, loops with several entries, a frame, pointers
 that meet, calls and tables of jumps. In half of the runs, nothing from outside points into
-the frame. There, only an index that leaves the frame may refute an assumption.
+the frame. There, only an index without a limit may refute an assumption. It can lead out of
+the frame, or to a saved register whose address is given away that way.
+
+The same functions are tested again without what is impossible. Random functions whose blocks
+were put into one loop get their order back. In all of them where a register has the number,
+no block has to go through the loop anymore. The split function and the one in a loop execute
+the same blocks, with the same registers after each one.
 
 **Assumed:** what the list of assumptions says.
 
@@ -122,8 +192,10 @@ the frame. There, only an index that leaves the frame may refute an assumption.
 
 - A loop has no closed form. Its variables tell what one round does.
 - A choice between many ways makes long terms.
-- Memory that never changes, such as a table of constants, counts as unknown unless the user
-  of the model supplies it.
+- The index of a table needs a limit that follows from the code. Compilers leave the check out
+  when the source excludes other values, and then the jump can go elsewhere.
+- A loop whose number is in the frame stays when the function stores with an index or gives
+  away an address, and the number could be changed that way.
 
 ## Source and tests
 
@@ -131,7 +203,11 @@ the frame. There, only an index that leaves the frame may refute an assumption.
 |---|---|
 | Order, dominators and loops | `src/symbolic/explore/graph.cpp` |
 | The execution, and what loops change | `src/symbolic/explore/explorer.cpp` |
+| The values of an index | `src/symbolic/explore/cases.cpp` |
+| Questions about ways | `src/symbolic/explore/ways.cpp` |
+| Copies of loops | `src/symbolic/explore/split.cpp` |
+| All of it, until nothing changes | `src/symbolic/explore/describe.cpp` |
 | Execution of a model with numbers | `src/symbolic/explore/model_machine.cpp` |
 | Memory after calls and loops | `src/symbolic/memory/changes.cpp` |
-| Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model |
+| Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible |
 | Mistakes | [`tests/symbolic_mistakes.py`](../../development/testing.md#mistakes-on-purpose) |
