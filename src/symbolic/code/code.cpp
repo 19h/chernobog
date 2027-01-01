@@ -1,6 +1,9 @@
 #include "code.hpp"
 #include <algorithm>
+#include <cctype>
 #include <iterator>
+#include <map>
+#include <set>
 #include <stdexcept>
 
 namespace chernobog::symbolic
@@ -320,6 +323,44 @@ const Constant *Code::find_constant(uint64_t address, uint64_t size) const
         return nullptr;
     const Constant &found = *std::prev(next);
     return address < found.end() && size <= found.end() - address ? &found : nullptr;
+}
+
+std::string Code::name_of(const Place &place) const
+{
+    for (const Register &each : registers)
+        if (each.place == place)
+            return each.name;
+    return "register" + std::to_string(place.offset);
+}
+
+std::vector<Place> list_argument_registers(const Code &code, const Call &call)
+{
+    // Of all systems. One that preserves a register does not use it for arguments.
+    static const std::map<std::string, std::set<std::string>> names{
+        {"x86-64", {"rdi", "rsi", "rdx", "rcx", "r8", "r9"}},
+        {"i386", {"eax", "edx", "ecx"}},
+        {"aarch64", {"x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"}},
+        {"aarch32", {"r0", "r1", "r2", "r3"}},
+        {"riscv64", {"a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7"}}};
+    std::vector<Place> places;
+    if (call.kind != Call::Kind::function)
+        return places;
+    const auto found = names.find(code.architecture);
+    for (const Register &each : code.registers)
+    {
+        if (each.place.size != code.address_bits / 8 || each.is_temporary ||
+            each.place.offset == code.stack_pointer)
+            continue;
+        std::string name = each.name;
+        std::transform(name.begin(), name.end(), name.begin(),
+                       [](unsigned char letter) { return char(std::tolower(letter)); });
+        const auto changes = [&](const Place &place) { return place.overlaps(each.place); };
+        if ((found == names.end() || found->second.count(name) != 0) &&
+            (std::any_of(call.spoiled.begin(), call.spoiled.end(), changes) ||
+             std::any_of(call.results.begin(), call.results.end(), changes)))
+            places.push_back(each.place);
+    }
+    return places;
 }
 
 std::optional<ConstantValue> read_constant(const Code &code, uint64_t address, uint32_t bits)

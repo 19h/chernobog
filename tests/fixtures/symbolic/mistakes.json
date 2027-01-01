@@ -929,5 +929,19 @@
     "old": "            label = std::min(label, entry.label);",
     "new": "            label = entry.label;",
     "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "an address in another argument register is not given to a call",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                escape(value);\n                effect.others",
+    "new": "                effect.others",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody reads argument registers that the database does not know",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                for (const Place &place : list_argument_registers(code, call))",
+    "new": "                for (const Place &place : std::vector<Place>())",
+    "tests": ["chernobog_symbolic_explore_tests"]
   }
 ]

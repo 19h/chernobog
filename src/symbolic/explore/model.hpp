@@ -46,6 +46,8 @@ struct Effect
     const Call *call = nullptr;
     Term target = nullptr;
     std::vector<Term> arguments;
+    // Addresses in the frame that are in other registers for arguments.
+    std::vector<std::pair<Place, Term>> others;
     std::vector<std::pair<Place, Term>> results;
     // All of memory before and after the effect.
     Term before = nullptr, after = nullptr;

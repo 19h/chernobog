@@ -230,6 +230,8 @@ struct Code
     Number number_of(const Step &step) const;
     // The one that has all bytes of a place, or nothing.
     const Constant *find_constant(uint64_t address, uint64_t size) const;
+    // Of the register with exactly these bytes. Others get a name from their offset.
+    std::string name_of(const Place &place) const;
 };
 
 // What a constant place has.
@@ -241,6 +243,10 @@ struct ConstantValue
 };
 // Nothing when the place is not constant, or has only a part of an address.
 std::optional<ConstantValue> read_constant(const Code &code, uint64_t address, uint32_t bits);
+
+// The registers of a call in which a function can get arguments on this architecture, whatever
+// the database says about it. On an unknown one, all that the call does not preserve.
+std::vector<Place> list_argument_registers(const Code &code, const Call &call);
 
 // Throws std::invalid_argument when something does not fit, such as the bits of an operand.
 void check_code(const Code &code);

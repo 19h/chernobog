@@ -268,6 +268,14 @@ class Pass : public Effects
         effect.before = state.memory;
         for (Term argument : arguments)
             escape(argument);
+        for (const Place &place : list_argument_registers(code_, called))
+            if (const Term value = state.read(place);
+                model_->regions.find_origins(value).count(model_->stack) != 0 &&
+                std::find(arguments.begin(), arguments.end(), value) == arguments.end())
+            {
+                escape(value);
+                effect.others.emplace_back(place, value);
+            }
         std::set<Term, IsOlder> origins;
         for (const auto &[name, lowest] : known_.escaped)
             origins.insert(t_.input(name, code_.address_bits));

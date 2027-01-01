@@ -91,6 +91,19 @@ An address of the frame is given away as an argument, or when it is stored where
 read it. All bytes of the frame from there on count as given away. The frame begins at the
 lowest address that the function uses for it, and has at least 4,096 bytes.
 
+The database can know fewer arguments than the function has. An address of the frame is also
+given away when a call finds it in another register that the architecture uses for arguments:
+
+| Architecture | Registers |
+|---|---|
+| x86-64 | RDI, RSI, RDX, RCX, R8 and R9 |
+| i386 | EAX, EDX and ECX |
+| AArch64 | X0 to X8 |
+| AArch32 | R0 to R3 |
+| RISC-V 64 | A0 to A7 |
+
+A register that the call preserves does not count, such as RDI and RSI on Windows.
+
 A call changes only what its result, the registers that it does not keep, and memory have.
 These are new values. Whether the function goes on after it is told by the steps.
 

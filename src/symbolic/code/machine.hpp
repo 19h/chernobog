@@ -27,6 +27,8 @@ class World
     virtual ~World() = default;
     virtual MaybeNumber load(const MaybeNumber &address, uint32_t bits) = 0;
     virtual void store(const MaybeNumber &address, const MaybeNumber &value, uint32_t bits) = 0;
+    // All registers as a call finds them. `call` comes next.
+    virtual void begin_call(const RegisterFile &) {}
     // The registers that the call can change are unknown already. `target` is where a function
     // begins.
     virtual void call(const Call &call, const MaybeNumber &target,

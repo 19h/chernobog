@@ -225,6 +225,11 @@ std::vector<std::vector<bool>> find_live_bytes(const Code &code)
             else if (step.op == Op::call)
             {
                 const Call &call = code.calls[size_t(step.value)];
+                // The function can read arguments of which the database knows nothing.
+                for (const Place &place : list_argument_registers(code, call))
+                    for (uint32_t at = place.offset; at < place.end(); ++at)
+                        if (!has(written[number], at))
+                            set(used[number], at);
                 std::for_each(call.results.begin(), call.results.end(), write);
                 std::for_each(call.spoiled.begin(), call.spoiled.end(), write);
             }

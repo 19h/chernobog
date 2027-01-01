@@ -527,6 +527,20 @@ class RunFollower : public Outside
                 compare("argument " + std::to_string(at + 1), *recorded, evaluation,
                         effect.arguments[at]);
         }
+        for (const auto &[place, value] : effect.others)
+            if (const MaybeNumber recorded = found.read(place);
+                recorded && !is_changed(block, effect, place))
+                compare("argument in " + code_.name_of(place), *recorded, evaluation, value);
+    }
+    // Whether the instruction changes the place before the call.
+    bool is_changed(uint32_t block, const Effect &effect, Place place) const
+    {
+        const std::vector<Step> &steps = code_.blocks[block].steps;
+        for (size_t at = code_.blocks[block].marks[mark_ - 1].first; at < effect.step; ++at)
+            if (steps[at].op == Op::write &&
+                place.overlaps({uint32_t(steps[at].value), steps[steps[at].of[0]].bits / 8u}))
+                return true;
+        return false;
     }
     // Every function has to leave the other registers as they were.
     void check_kept(const Effect &effect)

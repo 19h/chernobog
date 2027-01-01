@@ -30,7 +30,8 @@ Code make_code(const std::string &name, uint32_t blocks)
 {
     Code code;
     code.name = name;
-    code.architecture = "x86-64";
+    // Any register can have an argument then.
+    code.architecture = "test";
     code.start = first_address;
     code.register_bytes = stack_offset + 8;
     code.stack_pointer = stack_offset;
@@ -520,23 +521,12 @@ class Shapes
   public:
     static std::vector<Code> list()
     {
-        return {count_with_two_entries(),
-                go_on_after_the_end(),
-                store_an_address(),
-                check_an_index(),
-                give_away_a_register(),
-                check_after_a_call(),
-                jump_through_a_table(),
-                follow_a_table(),
-                go_back_both_ways(),
-                ask_what_is_known(),
-                ask_twice(),
-                jump_after_a_proof(),
-                jump_to_one_of_four(),
-                keep_below_the_stack(),
-                store_in_a_loop(),
-                store_at_any_index(),
-                set_a_flag()};
+        return {count_with_two_entries(), go_on_after_the_end(),  store_an_address(),
+                check_an_index(),         give_away_a_register(), give_an_address_away(),
+                check_after_a_call(),     jump_through_a_table(), follow_a_table(),
+                go_back_both_ways(),      ask_what_is_known(),    ask_twice(),
+                jump_after_a_proof(),     jump_to_one_of_four(),  keep_below_the_stack(),
+                store_in_a_loop(),        store_at_any_index(),   set_a_flag()};
     }
     // The blocks of a function that execution never reaches, although a condition leads there.
     static std::set<uint32_t> list_unreached(const std::string &name)
@@ -786,6 +776,28 @@ class Shapes
         go(code, 0, 1);
         {
             Builder b(code, code.blocks[1]);
+            b.write(4 * 8, b.load(b.move(b.read({stack_offset, 8}), 32), 64));
+        }
+        go(code, 1, 2);
+        leave(code, 2, 64);
+        return code;
+    }
+
+    // Another function gets the address of a variable in a register of which the database says
+    // nothing.
+    static Code give_an_address_away()
+    {
+        Code code = make_code("unknown argument", 3);
+        {
+            Builder b(code, code.blocks[0]);
+            const uint32_t place = enter(b);
+            b.store(place, b.number(64, 5));
+            b.write(8, place);
+        }
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            b.call(call(b, b.number(64, 1)));
             b.write(4 * 8, b.load(b.move(b.read({stack_offset, 8}), 32), 64));
         }
         go(code, 1, 2);

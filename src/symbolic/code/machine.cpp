@@ -162,6 +162,7 @@ void Machine::call(const Call &call)
     std::vector<MaybeNumber> arguments;
     for (const Call::Argument &argument : call.arguments)
         arguments.push_back(value_of(argument.value));
+    world_.begin_call(registers_);
     for (const std::vector<Place> *places : {&call.results, &call.spoiled})
         for (const Place &place : *places)
             registers_.forget(place);

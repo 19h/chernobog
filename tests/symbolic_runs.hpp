@@ -176,9 +176,12 @@ struct Trace
     };
     struct Called
     {
+        std::string name;
+        MaybeNumber target;
+        Snapshot::Pointer before;
         std::vector<MaybeNumber> arguments;
-        // All registers afterwards.
-        RegisterFile registers;
+        // All registers at the call, and afterwards.
+        RegisterFile given, registers;
         std::vector<std::pair<uint64_t, uint8_t>> writes;
     };
     std::vector<Visit> visits;
@@ -235,10 +238,12 @@ class Direct : public World
         if (bits == subject_.code.address_bits && distance - 1 >= 0x1000)
             pointers_.push_back(value->low());
     }
-    void call(const Call &call, const MaybeNumber &, const std::vector<MaybeNumber> &arguments,
-              RegisterFile &registers) override
+    void begin_call(const RegisterFile &registers) override { given_ = registers; }
+    void call(const Call &call, const MaybeNumber &target,
+              const std::vector<MaybeNumber> &arguments, RegisterFile &registers) override
     {
-        Trace::Called called{arguments, registers, {}};
+        Trace::Called called{call.name, target, memory, arguments, *given_, registers, {}};
+        memory = std::make_shared<Snapshot>(memory);
         const uint32_t bytes = subject_.code.address_bits / 8;
         const uint64_t stack = registers.read(subject_.stack())->low();
         const auto write = [&](uint64_t address, uint64_t value, uint32_t size = 8)
@@ -264,6 +269,10 @@ class Direct : public World
             for (const MaybeNumber &argument : arguments)
                 if (argument)
                     write_to(argument->low());
+            // The database can have fewer arguments than the function.
+            for (const Place &place : list_argument_registers(subject_.code, call))
+                if (const MaybeNumber value = given_->read(place))
+                    write_to(value->low());
             if (!pointers_.empty())
                 write_to(pointers_[random_.below(uint32_t(pointers_.size()))]);
             if (random_.happens(2))
@@ -332,6 +341,8 @@ class Direct : public World
     Random random_;
     // What other functions know.
     std::vector<uint64_t> pointers_;
+    // Before the next call.
+    std::optional<RegisterFile> given_;
 };
 
 inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size_t most_visits)
@@ -429,6 +440,9 @@ class Follower : public Outside
         for (size_t at = 0; at < arguments.size(); ++at)
             is_wrong = is_wrong || (called.arguments[at] &&
                                     evaluation.find(arguments[at]) != *called.arguments[at]);
+        for (const auto &[place, value] : effect.others)
+            if (const MaybeNumber given = called.given.read(place))
+                is_wrong = is_wrong || evaluation.find(value) != given;
         for (size_t at = 0; at < results.size(); ++at)
             if (const MaybeNumber result = called.registers.read(effect.results[at].first))
                 results[at] = *result;
@@ -547,7 +561,9 @@ class Follower : public Outside
         for (const ModelNode &node : model_.nodes)
             for (const Effect &effect : node.effects)
                 if (is_any(effect.value) ||
-                    std::any_of(effect.arguments.begin(), effect.arguments.end(), is_any))
+                    std::any_of(effect.arguments.begin(), effect.arguments.end(), is_any) ||
+                    std::any_of(effect.others.begin(), effect.others.end(),
+                                [&](const auto &each) { return is_any(each.second); }))
                     return true;
         return false;
     }

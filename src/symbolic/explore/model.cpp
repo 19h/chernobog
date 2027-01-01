@@ -63,6 +63,8 @@ std::string to_text(const Model &model)
                 std::string line = "  call " + effect.call->name + " " + show(effect.target);
                 for (Term argument : effect.arguments)
                     line += " " + show(argument);
+                for (const auto &[place, value] : effect.others)
+                    line += " " + model.code->name_of(place) + ": " + show(value);
                 write(line);
             }
         for (const ModelEdge &edge : node.edges)
