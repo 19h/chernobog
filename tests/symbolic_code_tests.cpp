@@ -234,6 +234,7 @@ Code make_empty()
 Code make_random(Random &random)
 {
     Code code = make_empty();
+    code.is_fixed = random.below(2) == 0;
     code.blocks.resize(3);
     for (uint64_t address = 0x1000, count = random.below(3); count-- > 0; address += 0x1000)
     {
@@ -365,8 +366,8 @@ void test_text()
             check_code(code);
             const Code again = parse_code(text);
             check(to_text(again) == text, "the text of the parsed code is the same");
-            check(again.name == code.name && again.calls.size() == code.calls.size() &&
-                      again.numbers == code.numbers,
+            check(again.name == code.name && again.is_fixed == code.is_fixed &&
+                      again.calls.size() == code.calls.size() && again.numbers == code.numbers,
                   "nothing gets lost in the text");
             const Block &before = code.blocks[0], &after = again.blocks[0];
             check(before.has_all_targets == after.has_all_targets &&

@@ -44,6 +44,8 @@ class Writer
         line(first_line);
         line("name", escape(code_.name));
         line("architecture", escape(code_.architecture), code_.address_bits);
+        if (code_.is_fixed)
+            line("fixed");
         line("start", hex(code_.start));
         line("stack", code_.stack_pointer);
         line("registers", code_.register_bytes);
@@ -301,6 +303,8 @@ class Parser
             code_.architecture = name();
             code_.address_bits = small();
         }
+        else if (kind == "fixed")
+            code_.is_fixed = true;
         else if (kind == "start")
             code_.start = hex();
         else if (kind == "stack")

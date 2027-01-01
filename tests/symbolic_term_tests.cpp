@@ -1453,6 +1453,28 @@ void test_wrong_solutions()
     question.require(t.equal(t.address(64, 0), t.number(64, 6)));
     check(question.ask() == Answer::possible, "things with the same name are the same");
 }
+
+// Only a program that stays where it is has the numbers of its addresses.
+void test_addresses()
+{
+    for (const bool is_fixed : {false, true})
+    {
+        Terms t;
+        t.fix_program(is_fixed);
+        const auto ask = [&](uint64_t number)
+        {
+            Question question(t);
+            question.require(t.equal(t.address(64, 0x401000), t.number(64, number)));
+            const Answer answer = question.ask();
+            check(answer != Answer::possible || question.solution().locate(0x401000) == number,
+                  "the solution has another address");
+            return answer;
+        };
+        check(ask(0x401000) == Answer::possible, "an address is its number");
+        check(ask(0x501000) == (is_fixed ? Answer::impossible : Answer::possible),
+              "a program moves only when it is not fixed");
+    }
+}
 } // namespace
 
 int main(int count, char **arguments)
@@ -1469,6 +1491,7 @@ int main(int count, char **arguments)
     test_conditions(is_long ? 30000 : 3000);
     test_limits();
     test_other_questions();
+    test_addresses();
     test_many_stores();
     test_unknown_values(is_long ? 200000 : 10000);
     test_changing_values(is_long ? 20000 : 1000);

@@ -100,7 +100,8 @@ chernobog do not run for it.
 
 A number of an instruction becomes an `address` when the instruction refers to memory
 relative to itself, when the loader can change it, or when the program has a fixed address
-and the number is mapped.
+and the number is mapped. The word `fixed` in the head of a function says that the program
+always runs at the addresses of the database.
 
 ### Where the microcode is not exact
 

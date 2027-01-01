@@ -59,7 +59,9 @@ class Writer
     // How far the program has moved.
     z3::expr program(uint32_t bits)
     {
-        return context_.bv_const(find_symbol("moved", "program", bits).c_str(), bits);
+        return terms_.is_program_fixed()
+                   ? context_.bv_val(0, bits)
+                   : context_.bv_const(find_symbol("moved", "program", bits).c_str(), bits);
     }
     z3::expr call(const std::string &name, uint32_t bits, const std::vector<z3::expr> &of)
     {

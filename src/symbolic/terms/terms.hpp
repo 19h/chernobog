@@ -81,6 +81,10 @@ class Terms
     Term new_memory(const std::string &name);
     // An address of the database.
     Term address(uint32_t bits, uint64_t value);
+    // Whether the program is at these addresses whenever it runs. Proofs use that, and the
+    // terms stay the same.
+    bool is_program_fixed() const { return is_program_fixed_; }
+    void fix_program(bool is_fixed) { is_program_fixed_ = is_fixed; }
 
     // The simplest form of an operation. `value` is that of `Step`, and `bits` those of the
     // result.
@@ -165,6 +169,7 @@ class Terms
     std::deque<std::string> names_;
     std::unordered_map<std::string, uint64_t> name_ids_;
     std::unordered_map<std::string, uint32_t> new_names_;
+    bool is_program_fixed_ = false;
 };
 
 // All terms that these are made of, and they themselves. Operands come first. The list is empty

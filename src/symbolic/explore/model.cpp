@@ -5,6 +5,7 @@ namespace chernobog::symbolic
 Model::Model(const Code &described) : code(&described), start(terms, described)
 {
     nodes.resize(described.blocks.size());
+    terms.fix_program(described.is_fixed);
     terms.read_constant = [this](uint64_t address, uint32_t bits) -> Term
     {
         const std::optional<ConstantValue> found = symbolic::read_constant(*code, address, bits);

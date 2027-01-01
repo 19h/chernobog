@@ -213,6 +213,8 @@ struct Code
     // As recordings name it, such as "x86-64".
     std::string architecture;
     uint32_t address_bits = 64;
+    // Whether the program runs at the addresses of the database, and nowhere else.
+    bool is_fixed = false;
     uint64_t start = 0;
     // The byte of the stack pointer, and how many bytes all registers have.
     uint32_t stack_pointer = 0, register_bytes = 0;

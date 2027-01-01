@@ -142,6 +142,7 @@ class Reader
         code_.name = get_name(start_).c_str();
         code_.start = start_;
         code_.address_bits = inf_is_64bit() ? 64 : 32;
+        code_.is_fixed = is_fixed_;
         default_call_.free = registers_.list_free();
         default_call_.has_more_arguments = default_call_.has_unknown_result = true;
     }
