@@ -61,6 +61,7 @@ Ways::Ways(const WayOptions &options) : options_(options) {}
 void Ways::ask(Model &model)
 {
     answers_.clear();
+    const Deadline &deadline = model.terms.deadline;
     std::unordered_map<Term, std::optional<std::vector<Term>>> atoms;
     const auto atoms_of = [&](Term term) -> const std::optional<std::vector<Term>> &
     {
@@ -179,7 +180,17 @@ void Ways::ask(Model &model)
             if (!condition || condition->op == Op::number)
                 return;
             const Clock::time_point start = Clock::now();
-            answers_[{number, way}] = decide(number, condition, has_limit);
+            Answer &answer = answers_[{number, way}] = Answer::unknown;
+            try
+            {
+                deadline.check();
+                answer = decide(number, condition, has_limit);
+            }
+            catch (const OutOfTime &stop)
+            {
+                if (stop.is_cancelled)
+                    throw;
+            }
             used_ += Clock::now() - start;
         };
         for (const ModelEdge &edge : node.edges)

@@ -733,6 +733,9 @@ class RunFollower : public Outside
             is_unknown |= !holds;
             if (!holds || holds->is_zero())
                 return;
+            // A model that is not complete can still have a way with such a proof.
+            if (subject_.description.is_impossible({block, way}))
+                fail("way", "another one", "impossible");
             ++ways;
             taken_.push_back({block, way});
         };

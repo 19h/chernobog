@@ -150,10 +150,15 @@ Term Changes::load(Term memory, Term address, uint32_t bits, Ranges &ranges)
                 older = find_older(at, address, size, &ranges);
         }
         const Term at = end.memory;
-        const Term value = at->op == Op::choose && depth < most_depth && !end.is_final
-                               ? choose_loaded(terms_, at, address, find(at->of[1], depth + 1),
-                                               find(at->of[2], depth + 1))
-                               : terms_.load(at, address, bits);
+        Term value = nullptr;
+        if (at->op == Op::choose && depth < most_depth && !end.is_final)
+        {
+            // One after the other, because both can add assumptions.
+            const Term yes = find(at->of[1], depth + 1);
+            value = choose_loaded(terms_, at, address, yes, find(at->of[2], depth + 1));
+        }
+        else
+            value = terms_.load(at, address, bits);
         known[start] = value;
         return value;
     };

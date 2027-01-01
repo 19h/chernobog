@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 
 // Random numbers and inputs for the tests of src/symbolic. They are the same in each run.
 namespace symbolic_tests
@@ -17,6 +18,9 @@ inline bool check(bool condition, const std::string &description)
         return true;
     if (failures++ < 20)
         std::fprintf(stderr, "FAIL: %s\n", description.c_str());
+    // For `symbolic_mistakes.py`, which only wants to know whether there is one.
+    if (std::getenv("SYMBOLIC_TESTS_STOP"))
+        std::_Exit(1);
     return false;
 }
 

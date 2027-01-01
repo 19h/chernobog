@@ -117,7 +117,7 @@ class ModelMachine : private PartialEnvironment
         std::unordered_map<uint32_t, std::vector<Check>> here;
         // What has to hold everywhere, and the assumptions that say so. For each input or
         // memory, which of them cannot have a value earlier. Nothing stands for the start.
-        std::unordered_map<Term, std::vector<size_t>> everywhere;
+        std::map<Term, std::vector<size_t>, IsOlder> everywhere;
         std::unordered_map<Term, std::vector<Term>> starts_with;
     };
 

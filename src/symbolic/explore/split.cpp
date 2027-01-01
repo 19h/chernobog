@@ -763,6 +763,7 @@ std::optional<Split> split_loops(const Code &code, Model &model, const std::set<
             refused.count(node) != 0 || std::any_of(keys.begin(), keys.end(), touches) ||
             copies >= options.most_blocks)
             continue;
+        model.terms.deadline.check();
         std::optional<Key> key =
             Finder(code, model, graph, acting, tests, options, copies).find(node);
         if (!key || std::any_of(keys.begin(), keys.end(),

@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -909,6 +911,63 @@ void test_conditions(size_t count)
     check(shorter > count, "conditions make ranges shorter");
 }
 
+// When a range has a piece at each end of another one, only one of them can stay. Which one that is
+// depends on the order of the conditions, and must not depend on the addresses of terms.
+void test_same_ranges(size_t count)
+{
+    constexpr uint32_t bits = 5;
+    size_t limited = 0;
+    for (size_t number = 0; number < count; ++number)
+    {
+        std::vector<Range> first;
+        for (uint32_t time = 0; time < 2; ++time)
+        {
+            Random random{mix(number)}, other{mix(number + count)};
+            Terms t;
+            const auto move_on = [&]
+            {
+                for (uint32_t at = time == 0 ? 0 : other.below(20); at-- != 0;)
+                    t.input("other " + std::to_string(other.next()), bits);
+            };
+            // The same sums in both cases, each one with other limits.
+            std::vector<Term> sums;
+            for (uint32_t at = 3 + random.below(4); at-- != 0;)
+            {
+                move_on();
+                sums.push_back(t.add(t.input("x", bits), random.next() % 32));
+            }
+            Term cases = nullptr;
+            for (uint32_t at = 0; at < 2; ++at)
+            {
+                Term all = nullptr;
+                for (Term sum : sums)
+                {
+                    const Term one =
+                        t.make(Op::below, 1, {sum, t.number(bits, 1 + random.below(30))});
+                    all = all ? t.bit_and(all, one) : one;
+                }
+                cases = cases ? t.bit_or(cases, all) : all;
+            }
+            Ranges ranges({cases});
+            std::vector<Range> found;
+            for (Term sum : sums)
+                found.push_back(ranges.range_of(sum));
+            if (time == 0)
+                first = std::move(found);
+            else
+                for (size_t at = 0; at < sums.size(); ++at)
+                {
+                    check(found[at].start == first[at].start &&
+                              found[at].length == first[at].length,
+                          "the range of " + to_text(t, sums[at]) + " under " + to_text(t, cases) +
+                              " is not the same again");
+                    limited += !found[at].is_all();
+                }
+        }
+    }
+    check(limited > count, "conditions limit sums");
+}
+
 // Questions whose answers are known, with less and less to work with. An answer can be missing,
 // but it is never wrong.
 void test_limits()
@@ -957,6 +1016,112 @@ void test_limits()
         }
     std::printf("limits: %zu right answers, %zu missing ones\n", answers, missing);
     check(answers != 0 && missing != 0, "the limits have no effect");
+}
+
+// A question ends when the time of all work is over, and soon after another thread cancels it.
+void test_deadlines()
+{
+    using Clock = Deadline::Clock;
+    using std::chrono::milliseconds;
+    const auto measure = [](const std::function<void()> &run)
+    {
+        const Clock::time_point start = Clock::now();
+        run();
+        return std::chrono::duration_cast<milliseconds>(Clock::now() - start).count();
+    };
+    const auto ask = [](const Deadline &deadline, std::string &reason)
+    {
+        Terms t;
+        const Term a = t.input("a", 64), b = t.input("b", 64), one = t.number(64, 1);
+        // The product of two numbers that are not small. It is 4294967291 * 4294967279, and
+        // nobody finds that soon.
+        const Term product = t.multiply(t.resize(a, 128), t.resize(b, 128));
+        const Term wanted = t.multiply(t.number(128, 4294967291), t.number(128, 4294967279));
+        t.deadline = deadline;
+        Limits limits;
+        limits.steps = ~0u;
+        limits.milliseconds = 120000;
+        Question question(t, limits);
+        question.require({t.equal(product, wanted), t.below(one, a), t.below(one, b)});
+        const Answer answer = question.ask();
+        reason = question.reason();
+        return answer;
+    };
+    std::string reason;
+    Answer answer = Answer::possible;
+    int64_t time = measure([&] { answer = ask(Deadline().within(milliseconds(200)), reason); });
+    check(answer == Answer::unknown && time < 60000 && !reason.empty(),
+          "a question goes on after the end: " + std::to_string(time) + " ms, " + reason);
+    check(Deadline().within(milliseconds(0)).within(std::chrono::hours(1)).is_over(),
+          "a part of the work has more time than all of it");
+    time = measure([&] { answer = ask(Deadline().within(milliseconds(0)), reason); });
+    check(answer == Answer::unknown && reason == "no time is left",
+          std::string("a question without time: ") + name_of(answer) + ", " + reason);
+
+    size_t late = 0;
+    // Before, at the beginning, and in the middle.
+    for (int wait : {0, 1, 3, 10, 200})
+    {
+        const Deadline deadline;
+        std::thread other(
+            [&]
+            {
+                std::this_thread::sleep_for(milliseconds(wait));
+                deadline.cancel();
+            });
+        time = measure([&] { answer = ask(deadline.within(std::chrono::hours(1)), reason); });
+        other.join();
+        check(answer == Answer::unknown && time < 60000,
+              "a question goes on although it was cancelled: " + std::to_string(time) + " ms");
+        check(deadline.without_end().is_over(), "work without an end cannot be cancelled");
+        late += time > 2000;
+    }
+    std::printf("deadlines: %zu questions went on for 2 s\n", late);
+
+    // Z3 can forget an interrupt, so there are more of them, until nobody needs them anymore.
+    std::atomic<size_t> calls{0};
+    {
+        const Deadline deadline;
+        const Deadline::Interrupt interrupt(deadline, [&] { ++calls; });
+        check(calls == 0, "an interrupt before somebody cancels the work");
+        deadline.cancel();
+        const Clock::time_point start = Clock::now();
+        while (calls < 3 && Clock::now() - start < std::chrono::seconds(60))
+            std::this_thread::sleep_for(milliseconds(1));
+        check(calls >= 3, "an interrupt is not repeated");
+    }
+    const size_t all_calls = calls;
+    std::this_thread::sleep_for(milliseconds(50));
+    check(calls == all_calls, "an interrupt goes on after its end");
+
+    // Terms, too. Those that are there stay right.
+    Terms t;
+    t.deadline = Deadline::after_checks(3);
+    Term sum = t.input("x", 64);
+    size_t count = 0;
+    try
+    {
+        for (; count < 100000; ++count)
+            sum = t.multiply(t.add(sum, t.input("y" + std::to_string(count), 64)), sum);
+        check(false, "terms grow after the end");
+    }
+    catch (const OutOfTime &stop)
+    {
+        check(!stop.is_cancelled && count > 100, "the wrong end");
+    }
+    t.deadline = t.deadline.without_end();
+    check(t.add(sum, 1) == t.add(sum, 1), "no terms after the end");
+    t.deadline.cancel();
+    try
+    {
+        for (; count < 100000; ++count)
+            sum = t.multiply(t.add(sum, t.input("y" + std::to_string(count), 64)), sum);
+        check(false, "terms grow although the work was cancelled");
+    }
+    catch (const OutOfTime &stop)
+    {
+        check(stop.is_cancelled, "nobody says that the work was cancelled");
+    }
 }
 
 // A large question does not take the memory away from a small one.
@@ -1497,7 +1662,9 @@ int main(int count, char **arguments)
     test_forms();
     test_ranges();
     test_conditions(is_long ? 30000 : 3000);
+    test_same_ranges(is_long ? 30000 : 3000);
     test_limits();
+    test_deadlines();
     test_other_questions();
     test_addresses();
     test_many_stores();

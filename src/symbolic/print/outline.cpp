@@ -47,6 +47,16 @@ struct HashUse
     }
 };
 
+// For addresses with sizes.
+struct IsOlderPlace
+{
+    using Place = std::pair<Term, uint32_t>;
+    bool operator()(const Place &a, const Place &b) const
+    {
+        return a.first != b.first ? a.first->number < b.first->number : a.second < b.second;
+    }
+};
+
 Graph make_graph_of(const Model &model)
 {
     std::vector<std::vector<uint32_t>> next(model.nodes.size());
@@ -54,7 +64,7 @@ Graph make_graph_of(const Model &model)
         if (model.nodes[node].is_reached)
             for (const ModelEdge &edge : model.nodes[node].edges)
                 next[node].push_back(edge.target);
-    return Graph(std::move(next));
+    return Graph(std::move(next), model.is_quick);
 }
 
 // Which conditions decide whether something is executed. Each way from one node to another counts
@@ -175,11 +185,13 @@ class Outliner
     Outliner(Model &model, const Signature &signature, const OutlineOptions &options)
         : model_(model), signature_(signature), options_(options), t_(model.terms),
           graph_(make_graph_of(model)), deciders_(model, graph_), shorten_(model.terms),
-          is_decided_(model.nodes.size()), needed_effects_(model.nodes.size()),
-          ranges_(model.nodes.size())
+          given_on_ways_(model.nodes.size()), is_decided_(model.nodes.size()),
+          needed_effects_(model.nodes.size()), ranges_(model.nodes.size())
     {
         shorten_.patience = options.patience;
+        t_.deadline = options.deadline;
         result_.terms = std::make_unique<Terms>();
+        result_.terms->deadline = options.deadline;
         result_.terms->fix_program(model.terms.is_program_fixed());
         result_.memory = result_.terms->memory("memory");
         result_.stack = result_.terms->input(t_.name_of(model.stack), model.stack->bits,
@@ -512,11 +524,21 @@ class Outliner
         return Step::none;
     }
 
+    // Whether each way to its node gives the variable a value.
+    static bool is_given_on_ways(const Holder &holder)
+    {
+        return holder.kind == Outline::Variable::Kind::merged ||
+               holder.kind == Outline::Variable::Kind::rounds;
+    }
+
     uint32_t add_holder(Holder holder)
     {
+        const uint32_t number = uint32_t(holders_.size());
         holders_.push_back(std::move(holder));
-        by_term_[holders_.back().term].push_back(uint32_t(holders_.size() - 1));
-        return uint32_t(holders_.size() - 1);
+        by_term_[holders_.back().term].push_back(number);
+        if (is_given_on_ways(holders_.back()))
+            given_on_ways_[holders_.back().point.node].push_back(number);
+        return number;
     }
 
     // Registers and places in the frame that have different values on the ways to a node.
@@ -526,6 +548,7 @@ class Outliner
         size_t count = 0;
         for (uint32_t node : graph_.order())
         {
+            t_.deadline.check();
             const ModelNode &here = model_.nodes[node];
             for (uint32_t at = 0; at < here.variables.size(); ++at)
             {
@@ -1537,6 +1560,7 @@ class Outliner
             open_.pop_back();
             if (!seen_.insert(use).second)
                 continue;
+            t_.deadline.check();
             const Form form = form_of(use.term, use.point);
             if (form.holder != none)
                 need_holder(form.holder);
@@ -1551,6 +1575,7 @@ class Outliner
     {
         for (uint32_t node : graph_.order())
         {
+            t_.deadline.check();
             const ModelNode &here = model_.nodes[node];
             for (uint32_t at = 0; at < here.effects.size(); ++at)
                 if (const Effect &effect = here.effects[at];
@@ -1765,7 +1790,10 @@ class Outliner
             while (!shared_.empty())
                 for (Term term : sort_shared())
                     if (shared_.erase(term) != 0)
+                    {
+                        t_.deadline.check();
                         share(term);
+                    }
             // A variable that is needed now has values of its own.
             find_more_needs();
         }
@@ -1796,6 +1824,7 @@ class Outliner
             open.pop_back();
             if (!seen.insert(use).second)
                 continue;
+            t_.deadline.check();
             std::vector<Term> &all = parts[use.term];
             for (Term part : parts_of(use.term, form_of(use.term, use.point)))
             {
@@ -1960,8 +1989,7 @@ class Outliner
             const Holder holder = holders_[number];
             if (!holder.is_needed)
                 continue;
-            if (holder.kind == Outline::Variable::Kind::merged ||
-                holder.kind == Outline::Variable::Kind::rounds)
+            if (is_given_on_ways(holder))
             {
                 for (const auto &[from, at] : list_ways_to(holder.point.node))
                     visit(value_on_way(uint32_t(number), from, at), end_of(from),
@@ -2092,6 +2120,7 @@ class Outliner
         for (size_t at = 0; at < open.size(); ++at)
         {
             const uint32_t node = open[at];
+            t_.deadline.check();
             std::vector<Outline::Statement> statements = write_statements(node);
             std::vector<Outline::Way> ways = write_ways(node, number_of);
             Outline::Node &entry = result_.nodes[numbers_[node]];
@@ -2265,17 +2294,15 @@ class Outliner
         std::vector<Outline::Way> ways;
         const auto add_values = [&](Outline::Way &way, uint32_t from, uint32_t at)
         {
-            const uint32_t target = model_.nodes[from].edges[at].target;
-            for (size_t number = 0; number < holders_.size(); ++number)
-            {
-                const Holder holder = holders_[number];
-                if (!holder.is_needed || holder.point.node != target ||
-                    (holder.kind != Outline::Variable::Kind::merged &&
-                     holder.kind != Outline::Variable::Kind::rounds))
-                    continue;
-                const Term value = write(value_on_way(uint32_t(number), from, at), end_of(from));
-                way.values.emplace_back(variable(uint32_t(number)), value);
-            }
+            // Others can be added meanwhile.
+            const std::vector<uint32_t> &given =
+                given_on_ways_[model_.nodes[from].edges[at].target];
+            for (size_t each = 0; each < given.size(); ++each)
+                if (const uint32_t number = given[each]; holders_[number].is_needed)
+                {
+                    const Term value = write(value_on_way(number, from, at), end_of(from));
+                    way.values.emplace_back(variable(number), value);
+                }
         };
         const size_t count = here.edges.size() + (here.leave != ModelNode::Leave::no);
         if (count > 1 && !is_decided_[node])
@@ -2354,6 +2381,8 @@ class Outliner
 
     std::vector<Holder> holders_;
     std::unordered_map<Term, std::vector<uint32_t>> by_term_;
+    // For each node, those that ways to it give a value.
+    std::vector<std::vector<uint32_t>> given_on_ways_;
     // Values that are different on the ways to a node. They become a variable on demand.
     std::unordered_map<Term, Holder> merged_;
     // The steps that have loaded a value: nodes, and places in `ModelNode::readings`.
@@ -2408,7 +2437,7 @@ class Outliner
     // The nodes whose conditions matter, and the effects that do.
     std::vector<bool> is_decided_;
     std::vector<std::set<uint32_t>> needed_effects_;
-    std::set<std::pair<Term, uint32_t>> read_places_;
+    std::set<std::pair<Term, uint32_t>, IsOlderPlace> read_places_;
     std::vector<std::unique_ptr<Ranges>> ranges_;
 
     // All users of each term, those that no variable has replaced, and terms with new ones.

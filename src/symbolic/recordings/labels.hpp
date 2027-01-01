@@ -12,7 +12,9 @@ enum class Label : uint8_t
     // No recording shows it, but an input leads there.
     proved,
     // Nobody knows whether execution can get there.
-    unknown
+    unknown,
+    // It cannot. Only a description that is not complete still has such a way.
+    impossible
 };
 const char *name_of(Label label);
 
@@ -45,8 +47,8 @@ struct Labels
 {
     // All ways out of the nodes that are reached.
     std::map<Ways::Way, LabelledWay> ways;
-    // How each node is reached, by the best label of a way to it. The start of the function is
-    // recorded when one of its calls is.
+    // How each node is reached, by the best label of a way to it, and `impossible` without one. The
+    // start of the function is recorded when one of its calls is.
     std::vector<Label> nodes;
     // That Z3 got.
     size_t questions = 0;

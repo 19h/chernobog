@@ -66,7 +66,11 @@ class Regions
     void add_origin(Term input, const std::set<Term, IsOlder> &objects);
     // The objects whose address a term can have, or can have been calculated from. For memory,
     // those that can be found in it.
-    std::set<Term, IsOlder> find_origins(Term term);
+    std::set<Term, IsOlder> find_origins(Term term) { return list_objects(origins_of(term)); }
+    // The same with one bit for each object. The last one stands for all others.
+    using Origins = uint64_t;
+    Origins origins_of(Term term);
+    std::set<Term, IsOlder> list_objects(Origins origins) const;
     // Where an address is when it is that of an object and a number. `ranges` can tell more
     // about the number at the place where the address is used.
     std::optional<Location> locate(Term address, uint32_t size, Ranges *ranges = nullptr);
@@ -97,16 +101,12 @@ class Regions
         Term address = nullptr;
         uint64_t before = 0, after = 0;
     };
-    // One bit for each object. The last one stands for all others.
-    using Origins = uint64_t;
-
     // The one with the older address comes first.
     static PlacePair sort(Term a, uint32_t size_a, Term b, uint32_t size_b);
     const Sum &split(Term address);
     Sum find_parts(Term address) const;
     Sum subtract_places(Term a, Term b);
     const Object &object_at(Term address) const;
-    Origins origins_of(Term term);
     Origins find(Term term);
     Origins bit_of(Term object) const;
     bool decide(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges &ranges);

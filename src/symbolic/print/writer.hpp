@@ -51,7 +51,8 @@ struct Text
     Names names;
 };
 
-// Without names, they are made from addresses.
+// Without names, they are made from addresses. It throws `OutOfTime` after the deadline of the terms
+// of the outline. For a view, this is only when somebody has cancelled the work.
 Text write_text(const Code &code, Outline &outline, const Signature &signature,
                 const Names &names = {});
 std::string to_text(const Text &text);

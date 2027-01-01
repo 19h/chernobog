@@ -37,6 +37,16 @@ State::State(Terms &terms, const Code &code)
 
 Term State::read(Place place) const
 {
+    // Mostly a register is one term.
+    if (const Term whole = at(place.offset).term; whole && whole->bits == place.size * 8)
+    {
+        uint32_t same = 0;
+        while (same < place.size && at(place.offset + same).term == whole &&
+               at(place.offset + same).at == same)
+            ++same;
+        if (same == place.size)
+            return whole;
+    }
     std::vector<Term> parts;
     for (uint32_t end = place.end(); end != place.offset;)
     {

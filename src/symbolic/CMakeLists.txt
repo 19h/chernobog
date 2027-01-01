@@ -28,12 +28,14 @@ add_library(
     print/paths.cpp
     print/structure.cpp
     print/tidy.cpp
+    print/view.cpp
     print/writer.cpp
     prove/question.cpp
     prove/search.cpp
     simplify/conditions.cpp
     simplify/shorten.cpp
     simplify/sums.cpp
+    terms/deadline.cpp
     terms/evaluate.cpp
     terms/ranges.cpp
     terms/rules.cpp
@@ -42,7 +44,7 @@ add_library(
 target_link_libraries(
     chernobog_symbolic_terms
     PUBLIC chernobog_symbolic_core
-    PRIVATE libz3 chernobog_mba_smt_core)
+    PRIVATE libz3 chernobog_mba_smt_core ${_chernobog_thread_libraries})
 target_include_directories(chernobog_symbolic_terms SYSTEM PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
 
 # The comparison with execution recordings.

@@ -162,6 +162,8 @@ Term Terms::intern(TermNode &&node)
 {
     if (const auto found = known_.find(&node); found != known_.end())
         return *found;
+    if (nodes_.size() % terms_between_checks == 0)
+        deadline.check();
     for (Term operand : node.of)
         node.depth = std::max(node.depth, operand->depth + 1);
     if (node.op != Op::input)

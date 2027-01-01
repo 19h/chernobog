@@ -22,13 +22,15 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MISTAKES = ROOT / "tests" / "fixtures" / "symbolic" / "mistakes.json"
-# Longer than each test needs. A mistake that makes it run without an end counts as found.
-SECONDS = 180
+# Longer than each test needs when others run at the same time. A mistake that makes it run without
+# an end counts as found.
+SECONDS = 900
+NO_END = "no end"
 
 
 class Test:
@@ -38,7 +40,8 @@ class Test:
         self.name = Path(entry["command"][0]).name
         self.program = entry["command"][0]
         self.arguments = entry["command"][1:]
-        self.environment = dict(os.environ)
+        # A test ends with its first failure.
+        self.environment = dict(os.environ, SYMBOLIC_TESTS_STOP="1")
         for each in entry.get("properties", []):
             if each["name"] == "ENVIRONMENT":
                 self.environment.update(row.split("=", 1) for row in each["value"])
@@ -57,7 +60,7 @@ class Test:
                 check=False,
             )
         except subprocess.TimeoutExpired:
-            return f"{self.name}: no end"
+            return f"{self.name}: {NO_END}"
         if not result.returncode:
             return ""
         lines = [line for line in result.stderr.splitlines() if "FAIL" in line]
@@ -81,6 +84,11 @@ def read_commands(build: Path) -> dict[Path, list[dict]]:
     for entry in json.loads((build / "compile_commands.json").read_text()):
         commands.setdefault(Path(entry["file"]).resolve(), []).append(entry)
     return commands
+
+
+def find_output(entry: dict) -> Path:
+    """The object of a command, without the links in its path."""
+    return (Path(entry["directory"]) / entry.get("output", "")).resolve()
 
 
 def read_link(build: Path, target: str) -> list[str]:
@@ -128,18 +136,20 @@ def run(mistake: dict, build: Path, commands: dict, tests: dict) -> tuple[bool, 
             link = list(test.link)
             link[link.index("-o") + 1] = str(program)
             # The test has the source itself, or a library has it.
-            objects = {str((build / part).resolve()): at for at, part in enumerate(link)}
-            own = [each for each in commands[source] if each.get("output") in objects]
+            objects = {(build / part).resolve(): at for at, part in enumerate(link)}
+            own = [each for each in commands[source] if find_output(each) in objects]
             entry = own[0] if own else commands[source][0]
             problem = compile_change(entry, source, text, changed)
             if problem:
                 return False, "it does not compile: " + problem.splitlines()[0]
             if own:
-                link[objects[entry["output"]]] = str(changed)
+                link[objects[find_output(entry)]] = str(changed)
             else:
                 first = next(at for at, part in enumerate(link) if part.endswith(".a"))
                 link.insert(first, str(changed))
-            subprocess.run(link, cwd=build, check=True, capture_output=True)
+            result = subprocess.run(link, cwd=build, check=False, capture_output=True, text=True)
+            if result.returncode:
+                return False, "it cannot be linked: " + (result.stderr.splitlines() or ["?"])[0]
             reason = test.run(str(program))
             if reason:
                 return True, reason
@@ -160,19 +170,22 @@ def main() -> int:
     ]
     commands = read_commands(build)
     tests = read_tests(build, {test for each in mistakes for test in each["tests"]})
-    missed = 0
+    missed = endless = 0
     start = time.monotonic()
     with ThreadPoolExecutor(options.jobs) as pool:
         for problem in pool.map(lambda test: test.run(test.program), tests.values()):
             if problem:
                 sys.exit("without a mistake, " + problem)
-        results = pool.map(lambda each: run(each, build, commands, tests), mistakes)
-        for mistake, (is_found, reason) in zip(mistakes, results):
+        results = {pool.submit(run, each, build, commands, tests): each for each in mistakes}
+        for result in as_completed(results):
+            mistake = results[result]
+            is_found, reason = result.result()
             missed += not is_found
+            endless += reason.endswith(NO_END)
             print(f"{'found ' if is_found else 'MISSED'} {mistake['name']}: {reason}", flush=True)
     print(
         f"{len(mistakes) - missed} of {len(mistakes)} mistakes found in "
-        f"{time.monotonic() - start:.0f} s"
+        f"{time.monotonic() - start:.0f} s, {endless} of them because a test had no end"
     )
     return 1 if missed or not mistakes else 0
 

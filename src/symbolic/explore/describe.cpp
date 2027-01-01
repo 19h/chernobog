@@ -28,12 +28,16 @@ std::map<Ways::Way, Answer> list_answers(const Model &model, const Ways &ways)
     return found;
 }
 
-// Marks what is impossible now, and takes back what has no proof anymore. `refused` has the
-// ways that lost their proof. Returns whether something is different.
-bool mark_impossible(Code &code, const std::map<Ways::Way, Answer> &answers,
-                     std::set<Ways::Way> &refused)
+struct Changed
 {
-    bool has_changed = false;
+    bool has_more = false, has_less = false;
+};
+// Marks what is impossible now, and takes back what has no proof anymore. `refused` has the
+// ways that lost their proof.
+Changed mark_impossible(Code &code, const std::map<Ways::Way, Answer> &answers,
+                        std::set<Ways::Way> &refused)
+{
+    Changed changed;
     for (const auto &[way, answer] : answers)
     {
         Block &block = code.blocks[way.node];
@@ -48,30 +52,50 @@ bool mark_impossible(Code &code, const std::map<Ways::Way, Answer> &answers,
             block.targets[way.way].is_impossible = is_impossible;
         if (is_marked)
             refused.insert(way);
-        has_changed = true;
+        (is_impossible ? changed.has_more : changed.has_less) = true;
     }
-    return has_changed;
+    return changed;
 }
 
 Description settle(Code code, Ways &ways, const DescribeOptions &options)
 {
     std::set<Ways::Way> refused;
-    for (;;)
+    // The last one that has a proof for everything that it leaves out.
+    std::optional<Description> last;
+    try
     {
-        Description result;
-        result.code = std::make_unique<const Code>(code);
-        result.model = explore(*result.code, options.explore);
-        ways.ask(*result.model);
-        if (mark_impossible(code, list_answers(*result.model, ways), refused))
-            continue;
-        result.answers = ways.answers();
-        return result;
+        for (;;)
+        {
+            Description result;
+            result.code = std::make_unique<const Code>(code);
+            result.model = explore(*result.code, options.explore);
+            ways.ask(*result.model);
+            const Changed changed =
+                mark_impossible(code, list_answers(*result.model, ways), refused);
+            if (!changed.has_less)
+            {
+                result.answers = ways.answers();
+                result.is_complete = !options.deadline.is_over();
+                last = std::move(result);
+            }
+            if (!changed.has_less && !changed.has_more)
+                return std::move(*last);
+        }
+    }
+    catch (const OutOfTime &stop)
+    {
+        if (!last || stop.is_cancelled)
+            throw;
+        last->is_complete = false;
+        return std::move(*last);
     }
 }
 } // namespace
 
-Description describe(Code code, const DescribeOptions &options)
+Description describe(Code code, const DescribeOptions &given)
 {
+    DescribeOptions options = given;
+    options.explore.deadline = options.deadline;
     Ways ways(options.ways);
     Description result = settle(std::move(code), ways, options);
     for (uint32_t block = 0; block < result.code->blocks.size(); ++block)
@@ -80,11 +104,22 @@ Description describe(Code code, const DescribeOptions &options)
     std::set<uint32_t> refused;
     for (uint32_t round = 0; round < options.most_splits;)
     {
-        std::optional<Split> split =
-            split_loops(*result.code, *result.model, refused, options.split);
-        if (!split)
+        std::optional<Split> split;
+        Description next;
+        try
+        {
+            split = split_loops(*result.code, *result.model, refused, options.split);
+            if (!split)
+                break;
+            next = settle(std::move(split->code), ways, options);
+        }
+        catch (const OutOfTime &stop)
+        {
+            if (stop.is_cancelled)
+                throw;
+            result.is_complete = false;
             break;
-        Description next = settle(std::move(split->code), ways, options);
+        }
         bool has_all = true;
         for (const auto &[old, rest] : split->rest)
             if (next.model->nodes[rest].is_reached)
@@ -113,6 +148,8 @@ Description describe(Code code, const DescribeOptions &options)
         result = std::move(next);
     }
     result.questions = ways.count();
+    // What comes next has a deadline of its own.
+    result.model->terms.deadline = options.deadline.without_end();
     return result;
 }
 } // namespace chernobog::symbolic

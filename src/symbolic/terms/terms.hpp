@@ -1,4 +1,5 @@
 #pragma once
+#include "deadline.hpp"
 #include "symbolic/code/code.hpp"
 #include <deque>
 #include <functional>
@@ -146,8 +147,13 @@ class Terms
     std::function<Term(uint64_t address, uint32_t bits)> read_constant;
     // Whether nothing is simplified.
     bool is_plain = false;
+    // For the work that makes these terms. When it is over, a new term can throw `OutOfTime`.
+    // All terms and everything that is known about them stay right.
+    Deadline deadline;
 
   private:
+    // How many new terms come between two looks at the deadline.
+    static constexpr size_t terms_between_checks = 256;
     struct Hash
     {
         size_t operator()(Term term) const;

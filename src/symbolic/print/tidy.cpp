@@ -95,36 +95,62 @@ class Tidier
   public:
     explicit Tidier(Outline &outline) : o_(outline), t_(*outline.terms) {}
 
-    void run()
+    // Returns whether there was time for everything.
+    bool run(const Deadline &deadline)
     {
+        // A step that stops in the middle would leave an outline with another meaning.
+        t_.deadline = deadline.without_end();
         find_order();
+        const bool has_all = make_shorter(deadline);
+        clear_unused_nodes();
+        keep_used_variables();
+        return has_all;
+    }
+
+  private:
+    bool make_shorter(const Deadline &deadline)
+    {
+        const auto is_late = [&]
+        {
+            // In this order. Otherwise it would look like the end of the time when somebody
+            // cancels the work in between.
+            const bool is_over = deadline.is_over();
+            t_.deadline.check();
+            return is_over;
+        };
         for (size_t round = 0; round < most_rounds; ++round)
         {
             bool is_changed = false;
             for (const auto step :
                  {&Tidier::skip_nodes, &Tidier::join_conditions, &Tidier::join_ways})
+            {
+                if (is_late())
+                    return false;
                 if ((this->*step)())
                 {
                     is_changed = true;
                     find_order();
                 }
+            }
             if (!is_changed)
                 break;
         }
-        while (join_equal_variables())
-            ;
-        remove_unused();
-        join_copies();
-        remove_unused();
-        shorten_variables();
-        move_values();
-        remove_unused();
-        move_conditions();
-        clear_unused_nodes();
-        keep_used_variables();
+        do
+            if (is_late())
+                return false;
+        while (join_equal_variables());
+        for (const auto step :
+             {&Tidier::remove_unused, &Tidier::join_copies, &Tidier::remove_unused,
+              &Tidier::shorten_variables, &Tidier::move_values, &Tidier::remove_unused,
+              &Tidier::move_conditions})
+        {
+            if (is_late())
+                return false;
+            (this->*step)();
+        }
+        return true;
     }
 
-  private:
     // Everything that reads a term in a node, in the order of execution.
     template <typename Visit> static void for_each_term(Statement &statement, const Visit &visit)
     {
@@ -207,20 +233,25 @@ class Tidier
         // The innermost loop of each node comes last, because its start does.
         depths_.assign(o_.nodes.size(), 0);
         exits_.assign(o_.nodes.size(), Graph::none);
+        std::vector<uint32_t> places(o_.nodes.size(), 0), inside(o_.nodes.size(), Graph::none);
+        for (size_t at = 0; at < order_.size(); ++at)
+            places[order_[at]] = uint32_t(at);
         for (uint32_t head : order_)
         {
             if (!graph_->is_head(head))
                 continue;
-            const std::vector<uint32_t> loop = graph_->list_loop(head);
-            const std::set<uint32_t> inside(loop.begin(), loop.end());
+            std::vector<uint32_t> loop = graph_->list_loop(head);
+            std::sort(loop.begin(), loop.end(),
+                      [&](uint32_t a, uint32_t b) { return places[a] < places[b]; });
+            for (uint32_t node : loop)
+                inside[node] = head;
             // The loop reads best when it goes on behind it from its first line, or the last.
             uint32_t exit = Graph::none;
-            for (uint32_t node : order_)
-                if (inside.count(node) != 0)
-                    for (const Way &way : o_.nodes[node].ways)
-                        if (way.target != Way::outside && inside.count(way.target) == 0 &&
-                            (exit == Graph::none || (node != head && !is_exit_of(head, exit))))
-                            exit = way.target;
+            for (uint32_t node : loop)
+                for (const Way &way : o_.nodes[node].ways)
+                    if (way.target != Way::outside && inside[way.target] != head &&
+                        (exit == Graph::none || (node != head && !is_exit_of(head, exit))))
+                        exit = way.target;
             for (uint32_t node : loop)
             {
                 ++depths_[node];
@@ -723,7 +754,7 @@ class Tidier
         for (const auto &[from, to] : by)
             all.emplace(from, find(to));
         // Its bits are those of both, and the rules trust them.
-        std::unordered_map<Term, std::pair<uint64_t, uint64_t>> bits;
+        std::map<Term, std::pair<uint64_t, uint64_t>, IsOlder> bits;
         for (const auto &[from, to] : all)
         {
             auto &known = bits.emplace(to, std::pair(to->zeros, to->ones)).first->second;
@@ -1052,7 +1083,8 @@ class Tidier
                 }
                 Replacer mark(t_, marked);
                 std::unordered_map<Term, Term> by_marked;
-                for (const auto &[old, now] : by)
+                // In the same order with every run, because it makes new terms.
+                for (const auto &[old, now] : std::map<Term, Term, IsOlder>(by.begin(), by.end()))
                     by_marked.emplace(old, mark(now));
                 const Term result = Replacer(t_, by_marked)(condition);
                 for (Term each : list_inputs(result))
@@ -1170,5 +1202,5 @@ class Tidier
 };
 } // namespace
 
-void tidy(Outline &outline) { Tidier(outline).run(); }
+bool tidy(Outline &outline, const Deadline &deadline) { return Tidier(outline).run(deadline); }
 } // namespace chernobog::symbolic

@@ -7,8 +7,6 @@ namespace chernobog::symbolic
 {
 namespace
 {
-using Clock = std::chrono::steady_clock;
-
 // Names of inputs that nobody can choose, such as flags that the processor leaves undefined.
 constexpr char anything[] = "?";
 
@@ -251,7 +249,7 @@ class Finder
 
     Witnesses run()
     {
-        end_ = Clock::now() + options_.most;
+        end_ = options_.deadline.within(options_.most);
         // The first path of all begins in front of the first node.
         auto start = std::make_shared<Context>();
         start->terms->emplace(model_.stack, t_.number(model_.stack->bits, options_.stack));
@@ -270,13 +268,26 @@ class Finder
             if (from.leave != ModelNode::Leave::no)
                 all.push_back({node, Ways::Way::leaves});
         }
-        for (size_t part = largest_part; part != 0; part /= 4)
-            for (const Ways::Way &way : all)
-            {
-                const auto reason = result_.open.find(way);
-                if (reason == result_.open.end() || reason->second == Witnesses::Reason::limit)
-                    look_for(root, way, part);
-            }
+        t_.deadline = end_;
+        try
+        {
+            for (size_t part = largest_part; part != 0; part /= 4)
+                for (const Ways::Way &way : all)
+                {
+                    const auto reason = result_.open.find(way);
+                    if (reason == result_.open.end() || reason->second == Witnesses::Reason::limit)
+                        look_for(root, way, part);
+                }
+        }
+        catch (const OutOfTime &)
+        {
+            // Everything that was found until now is right.
+        }
+        if (end_.is_cancelled())
+            throw OutOfTime(true);
+        for (const Ways::Way &way : all)
+            if (known_.count(way) == 0)
+                result_.open.emplace(way, Witnesses::Reason::limit);
         return std::move(result_);
     }
 
@@ -285,6 +296,7 @@ class Finder
 
     Term replace(const Context &context, Term root)
     {
+        end_.check();
         Context::Meanings &known = *context.terms;
         std::vector<Term> open{root};
         while (!open.empty())
@@ -388,6 +400,7 @@ class Finder
     // are left out, with all that has no value because of that.
     Term decide(Term root, Step &step)
     {
+        end_.check();
         Ranges &ranges = ranges_of(step);
         Context::Meanings known;
         std::vector<Term> open{root};
@@ -655,7 +668,7 @@ class Finder
         return result;
     }
 
-    bool is_late() const { return Clock::now() >= end_; }
+    bool is_late() const { return end_.is_over(); }
 
     // Goes on where an input came near to the way. Takes only a part of the limits.
     void look_for(Step &root, const Ways::Way &wanted, size_t part)
@@ -663,6 +676,8 @@ class Finder
         const auto has_it = [&] { return known_.count(wanted) != 0; };
         if (has_it())
             return;
+        // To measure the distances takes longer than that for a large function.
+        end_.check();
         ++searches_;
         const Distances distances = measure(wanted.node);
         struct Entry
@@ -859,9 +874,7 @@ class Finder
         limits_ = options_.limits;
         const uint32_t more = uint32_t(largest_part / part);
         limits_.steps *= more;
-        limits_.milliseconds = uint32_t(std::min<int64_t>(
-            int64_t(limits_.milliseconds) * more,
-            std::max<int64_t>(1, (end_ - Clock::now()) / std::chrono::milliseconds(1))));
+        limits_.milliseconds *= more;
         std::vector<Term> conditions = list_conditions(step);
         // What another input needs for the first part of the path.
         const Step *found = step.before;
@@ -1109,7 +1122,7 @@ class Finder
     std::vector<std::vector<const Visit *>> visits_;
     std::set<Ways::Way> known_;
     Witnesses result_;
-    Clock::time_point end_;
+    Deadline end_;
 };
 } // namespace
 

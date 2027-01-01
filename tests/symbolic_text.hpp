@@ -1252,6 +1252,7 @@ class Texts
                 options = *wanted;
             Outline outline = make_outline(model, signature, options);
             tidy(outline);
+            numbers_.older_memories += outline.older_memories;
             if (has_names)
             {
                 random.add_items(list_addresses(outline));
@@ -1266,31 +1267,15 @@ class Texts
                                          uint32_t(subject.registers.size()))]
                                      ->place});
             }
-            const Text text =
-                write_text(subject.code, outline, signature, has_names ? random.names : Names());
-            const std::string written = to_text(text);
-            ++numbers_.texts;
-            numbers_.lines += text.lines.size();
-            numbers_.jumps += text.jumps;
-            numbers_.older_memories += outline.older_memories;
-            size_t jumps = 0;
-            for (const Line &line : text.lines)
-                for (const Token &token : line.tokens)
-                {
-                    numbers_.fields += token.kind == Token::Kind::field;
-                    jumps += token.kind == Token::Kind::keyword && token.text == "goto";
-                }
-            check(jumps == text.jumps, name_ + ": the number of jumps is wrong");
-            try
-            {
-                all_.push_back(std::make_unique<TextSubject>(subject, std::move(outline), signature,
-                                                             written, text));
-            }
-            catch (const std::exception &problem)
-            {
-                check(false, name_ + ", text: " + problem.what() + "\n" + written);
-            }
+            add(subject, std::move(outline), signature, has_names ? random.names : Names());
         }
+    }
+    // The text of an outline that is there already.
+    Texts(const Subject &subject, Outline outline, const Signature &signature, std::string name,
+          Numbers &numbers)
+        : name_(std::move(name)), numbers_(numbers)
+    {
+        add(subject, std::move(outline), signature, Names());
     }
 
     void compare(const Trace &trace, Inputs &inputs, const std::string &run);
@@ -1303,6 +1288,33 @@ class Texts
     }
 
   private:
+    void add(const Subject &subject, Outline outline, const Signature &signature,
+             const Names &names)
+    {
+        const Text text = write_text(subject.code, outline, signature, names);
+        const std::string written = to_text(text);
+        ++numbers_.texts;
+        numbers_.lines += text.lines.size();
+        numbers_.jumps += text.jumps;
+        size_t jumps = 0;
+        for (const Line &line : text.lines)
+            for (const Token &token : line.tokens)
+            {
+                numbers_.fields += token.kind == Token::Kind::field;
+                jumps += token.kind == Token::Kind::keyword && token.text == "goto";
+            }
+        check(jumps == text.jumps, name_ + ": the number of jumps is wrong");
+        try
+        {
+            all_.push_back(std::make_unique<TextSubject>(subject, std::move(outline), signature,
+                                                         written, text));
+        }
+        catch (const std::exception &problem)
+        {
+            check(false, name_ + ", text: " + problem.what() + "\n" + written);
+        }
+    }
+
     std::string name_;
     Numbers &numbers_;
     std::vector<std::unique_ptr<TextSubject>> all_;

@@ -84,9 +84,8 @@ void Regions::add_origin(Term input, const std::set<Term, IsOlder> &objects)
         throw std::logic_error("the origin of an input comes too late");
 }
 
-std::set<Term, IsOlder> Regions::find_origins(Term term)
+std::set<Term, IsOlder> Regions::list_objects(Origins origins) const
 {
-    const Origins origins = origins_of(term);
     std::set<Term, IsOlder> found;
     for (const Object &object : objects_)
         if ((origins & bit_of(object.address)) != 0)

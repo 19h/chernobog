@@ -4,7 +4,7 @@
 
 namespace chernobog::symbolic
 {
-Graph::Graph(std::vector<std::vector<uint32_t>> next) : next_(std::move(next))
+Graph::Graph(std::vector<std::vector<uint32_t>> next, bool has_cuts) : next_(std::move(next))
 {
     before_.resize(next_.size());
     place_.assign(next_.size(), none);
@@ -21,6 +21,12 @@ Graph::Graph(std::vector<std::vector<uint32_t>> next) : next_(std::move(next))
         }
     find_dominators();
     is_ambiguous_.assign(next_.size(), false);
+    if (has_cuts)
+    {
+        for (size_t at = 1; at < order_.size(); ++at)
+            is_ambiguous_[order_[at]] = before_[order_[at]].size() > 1;
+        return;
+    }
     // Loops that have a way around their start.
     std::vector<bool> is_irregular(next_.size(), false);
     bool has_any = false;
@@ -33,10 +39,14 @@ Graph::Graph(std::vector<std::vector<uint32_t>> next) : next_(std::move(next))
     for (size_t at = 1; at < order_.size(); ++at)
     {
         const uint32_t node = order_[at];
-        const std::vector<uint32_t> between = list_between(node);
-        is_ambiguous_[node] =
-            is_irregular[node] || std::any_of(between.begin(), between.end(),
-                                              [&](uint32_t each) { return is_irregular[each]; });
+        is_ambiguous_[node] = is_irregular[node];
+        if (!is_irregular[node])
+            visit_between(node,
+                          [&](uint32_t each)
+                          {
+                              is_ambiguous_[node] = is_irregular[each];
+                              return !is_irregular[each];
+                          });
     }
 }
 
@@ -146,13 +156,13 @@ std::vector<uint32_t> Graph::list_loop(uint32_t node) const
     return found;
 }
 
-std::vector<uint32_t> Graph::list_between(uint32_t node) const
+template <typename Visit> void Graph::visit_between(uint32_t node, const Visit &visit) const
 {
     std::vector<bool> seen(next_.size(), false);
-    std::vector<uint32_t> found, open;
+    std::vector<uint32_t> open;
     const uint32_t start = dominator_[node];
     seen[start] = seen[node] = true;
-    const auto visit = [&](uint32_t from)
+    const auto add = [&](uint32_t from)
     {
         if (!seen[from])
         {
@@ -162,21 +172,65 @@ std::vector<uint32_t> Graph::list_between(uint32_t node) const
     };
     for (uint32_t from : before_[node])
         if (!goes_back(from, node))
-            visit(from);
+            add(from);
     while (!open.empty())
     {
         const uint32_t next = open.back();
         open.pop_back();
-        found.push_back(next);
+        if (!visit(next))
+            return;
         for (uint32_t from : before_[next])
-            visit(from);
+            add(from);
     }
+}
+
+std::vector<uint32_t> Graph::list_between(uint32_t node) const
+{
+    std::vector<uint32_t> found;
+    visit_between(node,
+                  [&](uint32_t each)
+                  {
+                      found.push_back(each);
+                      return true;
+                  });
     std::sort(found.begin(), found.end(),
               [&](uint32_t a, uint32_t b) { return place_[a] < place_[b]; });
     return found;
 }
 
-Graph make_graph(const Code &code)
+std::vector<std::vector<uint32_t>>
+Graph::find_meetings(const std::vector<std::vector<uint32_t>> &lists) const
+{
+    // The dominance frontier of each node: where ways around it meet the ways from it.
+    std::vector<std::vector<uint32_t>> frontiers(next_.size());
+    for (uint32_t node : order_)
+        if (before_[node].size() > 1)
+            for (uint32_t from : before_[node])
+                for (; from != none && from != dominator_[node]; from = dominator_[from])
+                    if (frontiers[from].empty() || frontiers[from].back() != node)
+                        frontiers[from].push_back(node);
+    std::vector<std::vector<uint32_t>> found(lists.size());
+    for (size_t at = 0; at < lists.size(); ++at)
+    {
+        std::vector<bool> is_found(next_.size(), false);
+        std::vector<uint32_t> open = lists[at];
+        while (!open.empty())
+        {
+            const uint32_t node = open.back();
+            open.pop_back();
+            for (uint32_t each : frontiers[node])
+                if (!is_found[each])
+                {
+                    is_found[each] = true;
+                    found[at].push_back(each);
+                    open.push_back(each);
+                }
+        }
+    }
+    return found;
+}
+
+Graph make_graph(const Code &code, bool has_cuts)
 {
     std::vector<std::vector<uint32_t>> next;
     for (const Block &block : code.blocks)
@@ -186,7 +240,7 @@ Graph make_graph(const Code &code)
             if (!target.is_impossible)
                 next.back().push_back(target.block);
     }
-    return Graph(std::move(next));
+    return Graph(std::move(next), has_cuts);
 }
 
 std::vector<std::vector<bool>> find_live_bytes(const Code &code)

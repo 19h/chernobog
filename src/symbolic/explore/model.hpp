@@ -149,6 +149,8 @@ struct Model
     std::unordered_map<Term, uint32_t> defined_in;
     // How often the function was executed until nothing changed anymore.
     uint32_t passes = 0;
+    // Each node where ways meet begins anew, as the start of a loop does.
+    bool is_quick = false;
 };
 
 // For tests and messages.

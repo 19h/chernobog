@@ -478,6 +478,7 @@ class TextWriter
 
     void write_shape(const Shape &shape, uint32_t indent)
     {
+        t_.deadline.check();
         switch (shape.kind)
         {
         case Shape::Kind::node:

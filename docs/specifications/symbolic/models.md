@@ -227,6 +227,27 @@ An ordinary loop is not split. Its blocks would get more copies than there are b
 half as many more are allowed, without the blocks that only choose. Inner loops have their
 turn after the outer ones.
 
+## When the time is over
+
+All of this can have a deadline. What is there by then is right for every input, and only
+tells less:
+
+| Missing | Result |
+|---|---|
+| Answers about ways | The ways stay, and count as unknown |
+| A model without the ways that were proved to be impossible | The last model in which every way that is left out has its proof. It can still have ways that are [called impossible](#labels) |
+| Loops that are split | The loops stay as they are |
+| The first model | A quick one takes its place |
+
+A quick model has a value without a limit wherever ways meet, for each register that one of
+them can change there. These places follow from the graph alone: they are the dominance
+frontiers of the blocks that write the register. So few passes are needed, no choice gets
+long, and there are no questions. The rules of the terms still leave out ways.
+
+Somebody can also cancel the work at any time, from another thread. Then there is no result.
+A question that Z3 works on ends, too. Z3 forgets an interrupt that comes while it is about to
+begin, so the interrupt is repeated every 10 milliseconds until the question has ended.
+
 ## Assumptions
 
 Two kinds are those of the [terms](terms.md#places-that-are-apart). There is a third one:
@@ -298,13 +319,14 @@ compared with every recorded execution in this way.
 
 ### Labels
 
-Each way has one of three labels:
+Each way has one of four labels:
 
 | Label | Meaning |
 |---|---|
 | `recorded` | At least one recording shows it, with how often, and the event of the first time |
 | `proved` | No recording shows it, but there is [an input](#inputs-that-take-a-way) that takes it |
 | `unknown` | Neither of them, with the reason |
+| `impossible` | Z3 has proved it. Only a model that is [not complete](#when-the-time-is-over) still has such a way. A recorded call that takes it refutes the model |
 
 A block has the best label of the ways that lead to it. The start of the function is recorded
 when one of its calls is.
@@ -348,6 +370,12 @@ which takes the same ways. Random inputs take a way for which none was found in 
 cases. In the functions with recordings, every recorded way also has an input, which was found
 without the recordings. Each recorded way was then called impossible, one at a time, and a
 recording refuted that whenever no other way leads to the same block.
+
+The work on every random function is also stopped at a random place, and the result is executed
+like all others. For half of them, this is done twice. Both results have the same text, the same
+assumptions and the same answers about ways, and one that says that it is complete is the same as
+without a deadline. Every way that a stopped description calls impossible is proved again. The
+search for inputs is stopped the same way, and other threads cancel the work at random times.
 
 **Assumed:** what the list of assumptions says. An input with results of calls is a proof only
 when the called functions can return them.

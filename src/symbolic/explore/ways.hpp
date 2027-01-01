@@ -29,6 +29,8 @@ class Ways
 
     // Asks about every way that has a condition, also those that the code calls impossible. The
     // same question is asked only once, also when it comes from another model.
+    //
+    // After the deadline of the model, the answers that are left are `unknown`.
     void ask(Model &model);
 
     struct Way

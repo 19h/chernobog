@@ -2,8 +2,8 @@
   {
     "name": "a loop variable that one way leaves alone is not compared",
     "file": "src/symbolic/explore/explorer.cpp",
-    "old": "(head.registers.count(found->place.offset) != 0 ||",
-    "new": "(false ||",
+    "old": "                    head.registers.count(place.offset) != 0 || !work.start->shares(place, end))",
+    "new": "                    !work.start->shares(place, end))",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -457,8 +457,8 @@
   {
     "name": "the range of a loop variable is not compared again",
     "file": "src/symbolic/explore/explorer.cpp",
-    "old": "            shape.range_changes > most_changes)",
-    "new": "            shape.range_changes != 0)",
+    "old": "            shape.range_changes > most_changes ||",
+    "new": "            shape.range_changes != 0 ||",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -1227,8 +1227,8 @@
   {
     "name": "a variable comes before those that it uses",
     "file": "src/symbolic/print/outline.cpp",
-    "old": "                    if (std::find(numbers.begin(), numbers.end(), other) != numbers.end())\n                        define(other);",
-    "new": "                    if (std::find(numbers.begin(), numbers.end(), other) == numbers.end())\n                        define(number);",
+    "old": "                    if (here.count(other) != 0)\n                        define(other);",
+    "new": "                    if (here.count(other) == 0)\n                        define(number);",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -1411,7 +1411,7 @@
     "file": "src/symbolic/print/expression.cpp",
     "old": "        append(result.tokens, write_truth(term->of[2], is_inverted).tokens);",
     "new": "        append(result.tokens, write_truth(term->of[2], false).tokens);",
-    "tests": ["chernobog_symbolic_explore_tests"]
+    "tests": ["chernobog_symbolic_print_tests"]
   },
   {
     "name": "an inverted condition keeps the operation between its parts",
@@ -2091,5 +2091,159 @@
     "old": "    return rest == 0 ? text : text + \" and \" + std::to_string(rest) + \" more\";",
     "new": "    return text;",
     "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "limits of several cases are joined in the order of addresses",
+    "file": "src/symbolic/terms/ranges.cpp",
+    "old": "    std::map<Term, Range, IsOlder> common;",
+    "new": "    std::unordered_map<Term, Range> common;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "places that are read have the order of addresses",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "a.first->number < b.first->number : a.second < b.second;",
+    "new": "a.first < b.first : a.second < b.second;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody can cancel work without an end",
+    "file": "src/symbolic/terms/deadline.cpp",
+    "old": "    return is_cancelled() || (has_end() && Clock::now() >= end_);",
+    "new": "    return has_end() && (is_cancelled() || Clock::now() >= end_);",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a part of the work has more time than all of it",
+    "file": "src/symbolic/terms/deadline.cpp",
+    "old": "    if (most < end_ - now)\n        part.end_ = now + most;",
+    "new": "    part.end_ = now + most;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "an interrupt that Z3 forgets is the only one",
+    "file": "src/symbolic/terms/deadline.cpp",
+    "old": "        repeats_ = std::thread(repeat);",
+    "new": "        (void)repeat;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a question does not hear that it was cancelled",
+    "file": "src/symbolic/prove/question.cpp",
+    "old": "[this] { context.interrupt(); });",
+    "new": "[] {});",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "without time, everything is impossible",
+    "file": "src/symbolic/prove/question.cpp",
+    "old": "            reason = \"no time is left\";\n            return z3::unknown;",
+    "new": "            reason = \"no time is left\";\n            return z3::unsat;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "new terms do not look at the deadline",
+    "file": "src/symbolic/terms/terms.cpp",
+    "old": "        deadline.check();",
+    "new": "        (void)deadline;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a way without an answer is impossible",
+    "file": "src/symbolic/explore/ways.cpp",
+    "old": "            Answer &answer = answers_[{number, way}] = Answer::unknown;",
+    "new": "            Answer &answer = answers_[{number, way}] = Answer::impossible;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a description is complete although its time was over",
+    "file": "src/symbolic/explore/describe.cpp",
+    "old": "                result.is_complete = !options.deadline.is_over();",
+    "new": "                result.is_complete = true;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody hears that there was no time to split a loop",
+    "file": "src/symbolic/explore/describe.cpp",
+    "old": "                throw;\n            result.is_complete = false;",
+    "new": "                throw;\n            result.is_complete = true;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a view is complete when only its text is",
+    "file": "src/symbolic/print/view.cpp",
+    "old": "tidy_up(view, options) && view.description.is_complete;",
+    "new": "tidy_up(view, options);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a text that could be shorter is complete",
+    "file": "src/symbolic/print/view.cpp",
+    "old": "tidy_up(view, options) && view.description.is_complete;",
+    "new": "(tidy_up(view, options) || true) && view.description.is_complete;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a view that somebody has cancelled is missing because of the time",
+    "file": "src/symbolic/print/view.cpp",
+    "old": "        if (stop.is_cancelled)\n            throw;",
+    "new": "        (void)stop;",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a text becomes shorter only in a part of its places",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "        t_.deadline = deadline.without_end();",
+    "new": "        t_.deadline = deadline;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a register whose bytes are all open never gets another origin",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                    origins |= origins_at_end(each, number);",
+    "new": "                    (void)each;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a register with a part of a term is the whole term",
+    "file": "src/symbolic/terms/state.cpp",
+    "old": "        if (same == place.size)\n            return whole;",
+    "new": "        if (same != 0)\n            return whole;",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a quick model keeps a register that a call changes",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "                std::for_each(call.results.begin(), call.results.end(), write);\n                std::for_each(call.spoiled.begin(), call.spoiled.end(), write);",
+    "new": "                (void)call;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "in a quick model, ways meet only behind the first place",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                    found[at].push_back(each);\n                    open.push_back(each);",
+    "new": "                    found[at].push_back(each);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a search for inputs that was stopped is silent about the rest",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "            if (known_.count(way) == 0)\n                result_.open.emplace(way, Witnesses::Reason::limit);",
+    "new": "            (void)way;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a way that is impossible is called unknown",
+    "file": "src/symbolic/recordings/labels.cpp",
+    "old": "        if (entry.count == 0 && !description.is_impossible(way))",
+    "new": "        if (entry.count == 0)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a recording takes an impossible way, and nobody notices",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "                fail(\"way\", \"another one\", \"impossible\");\n            ++ways;",
+    "new": "                (void)way;\n            ++ways;",
+    "tests": ["chernobog_symbolic_function_tests"]
   }
 ]

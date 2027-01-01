@@ -135,7 +135,8 @@ Ranges::Ranges(const std::vector<Term> &conditions, const Ranges *other, uint32_
 
 void Ranges::learn_cases(const std::vector<Term> &conditions, bool holds, size_t &budget)
 {
-    std::unordered_map<Term, Range> common;
+    // In the same order with every run, because it decides which limits are kept.
+    std::map<Term, Range, IsOlder> common;
     for (size_t at = 0; at < conditions.size(); ++at)
     {
         if (budget == 0)
@@ -145,7 +146,7 @@ void Ranges::learn_cases(const std::vector<Term> &conditions, bool holds, size_t
         // Some of it is from before the condition was known.
         one.known_.clear();
         if (at == 0)
-            common = one.limits_;
+            common = {one.limits_.begin(), one.limits_.end()};
         else
             for (auto each = common.begin(); each != common.end();)
             {

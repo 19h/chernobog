@@ -10,7 +10,8 @@ class Graph
   public:
     static constexpr uint32_t none = ~uint32_t(0);
 
-    explicit Graph(std::vector<std::vector<uint32_t>> next);
+    // With `has_cuts`, each node where ways meet is ambiguous.
+    explicit Graph(std::vector<std::vector<uint32_t>> next, bool has_cuts = false);
 
     size_t size() const { return next_.size(); }
     const std::vector<uint32_t> &next(uint32_t node) const { return next_[node]; }
@@ -28,7 +29,8 @@ class Graph
     // Whether every way to `node` goes through `other`, which can be the same.
     bool dominates(uint32_t other, uint32_t node) const;
     // Whether the conditions on the way from the dominator do not tell by which edge execution
-    // came to a node, because a loop there can be entered at more than one place.
+    // came to a node, because a loop there can be entered at more than one place. Such a node
+    // begins anew, like the start of a loop.
     bool is_ambiguous(uint32_t node) const { return is_ambiguous_[node]; }
     // The nodes that can be executed between two visits of the start of a loop, and itself. For
     // an ambiguous node, between the last visit of its dominator and its own.
@@ -36,10 +38,16 @@ class Graph
     // The nodes on ways from the dominator of a node to it without edges back to it. Both are
     // left out. In the order of execution.
     std::vector<uint32_t> list_between(uint32_t node) const;
+    // For each list of nodes: where ways meet on which something from before one of them, and
+    // something from it, can arrive.
+    std::vector<std::vector<uint32_t>>
+    find_meetings(const std::vector<std::vector<uint32_t>> &lists) const;
 
   private:
     void find_order();
     void find_dominators();
+    // Those of `list_between` in any order, until the function returns false.
+    template <typename Visit> void visit_between(uint32_t node, const Visit &visit) const;
 
     std::vector<std::vector<uint32_t>> next_, before_;
     std::vector<uint32_t> order_, place_, dominator_;
@@ -47,7 +55,7 @@ class Graph
 };
 
 // The blocks of a function, without the ways that are impossible.
-Graph make_graph(const Code &code);
+Graph make_graph(const Code &code, bool has_cuts = false);
 
 // For the start of each block: the bytes of registers that something can read before they are
 // written. At the end of the function, all but temporary ones count as read.

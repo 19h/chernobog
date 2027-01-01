@@ -32,8 +32,10 @@ struct WitnessOptions
     // Where the program and the stack pointer are.
     uint64_t distance = 0;
     uint64_t stack = 0x7ffd0000;
-    // For all ways of a function.
+    // For all ways of a function. Those that are left have no input then.
     std::chrono::milliseconds most{2000};
+    // Ends the search, too. When somebody cancels it, there is no result.
+    Deadline deadline;
     // How many steps of paths are tried for each way, and how many of them are kept together.
     size_t most_steps = 2000, most_kept = 200000;
     // Of the conditions of a path, and how many are calculated before Z3 gets a question.

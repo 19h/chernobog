@@ -383,10 +383,10 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
 {
     std::map<Label, size_t> numbers;
     // Blocks with ways of different labels to them.
-    size_t predicted = 0, missed = 0, different = 0;
+    size_t predicted = 0, missed = 0, different = 0, impossible = 0, refuted = 0;
     for (size_t at = 0; at < functions.size(); ++at)
     {
-        const Description description = describe(functions[at]);
+        Description description = describe(functions[at]);
         WitnessOptions search;
         // The steps are limited, so that every run finds the same.
         search.most = std::chrono::minutes(10);
@@ -481,6 +481,37 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
                 different += found.size() > 1;
             }
         }
+        // As if there had been no time to leave a way out after its proof.
+        for (const auto &each_way : both.ways)
+        {
+            const Ways::Way &way = each_way.first;
+            const std::string place = names[at] + ": way " + std::to_string(way.way) +
+                                      " out of block " + std::to_string(way.node);
+            const std::map<Ways::Way, Answer> answers = description.answers;
+            description.answers[way] = Answer::impossible;
+            const LabelledWay entry = label({0, 1}).ways.at(way);
+            if (each_way.second.label != Label::recorded)
+            {
+                check(entry.label == Label::impossible && !entry.witness,
+                      place + " is " + name_of(entry.label) + " and impossible");
+                ++impossible;
+            }
+            else
+            {
+                // The recording refutes the proof.
+                check(entry.label == Label::recorded, place + " is not recorded anymore");
+                if (checks[0].ways.count(way) != 0)
+                {
+                    FunctionCheckOptions options;
+                    options.most_calls = 1000;
+                    const FunctionCheck check_again = comparison.run(description, 0, at, options);
+                    check(checks[0].wrong == 0 && check_again.wrong != 0,
+                          place + " is impossible, but nobody notices that it was taken");
+                    ++refuted;
+                }
+            }
+            description.answers = answers;
+        }
     }
     std::printf("%zu ways are recorded, %zu proved and %zu unknown; %zu of %zu recorded ones have "
                 "an input without the recordings\n",
@@ -490,6 +521,7 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
               numbers[Label::unknown] == 0 && missed == 0,
           "too many ways are unknown");
     check(different != 0, "no block has ways of different labels");
+    check(impossible != 0 && refuted >= 10, "too few ways are called impossible");
 }
 
 // The steps of a block that something uses. Nothing uses most flags.

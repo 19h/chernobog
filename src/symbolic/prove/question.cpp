@@ -386,19 +386,19 @@ struct Question::Data
 
     Answer ask(const std::function<Number(const Number &)> &change)
     {
-        z3::params parameters(context);
-        parameters.set("rlimit", limits.steps);
-        parameters.set("timeout", limits.milliseconds);
-        // Z3 counts the memory of all threads together.
-        const uint64_t used = Z3_get_estimated_alloc_size() >> 20;
-        parameters.set("max_memory", unsigned(used) + limits.megabytes);
-        solver.set(parameters);
-        const z3::check_result result = solver.check();
+        const z3::check_result result = check();
+        // After an interrupt, the context gives no solution.
+        if (terms.deadline.is_cancelled())
+        {
+            reason = "the work was cancelled";
+            return Answer::unknown;
+        }
         if (result == z3::unsat)
             return Answer::impossible;
         if (result == z3::unknown)
         {
-            reason = solver.reason_unknown();
+            if (reason.empty())
+                reason = solver.reason_unknown();
             return Answer::unknown;
         }
         uint32_t address_bits = 64;
@@ -418,6 +418,27 @@ struct Question::Data
                 return Answer::unknown;
             }
         return Answer::possible;
+    }
+
+    z3::check_result check()
+    {
+        // First of all, so that it cannot miss when somebody cancels the work.
+        const Deadline::Interrupt interrupt(terms.deadline, [this] { context.interrupt(); });
+        const auto time = terms.deadline.limit(std::chrono::milliseconds(limits.milliseconds));
+        // Z3 would take it for no limit.
+        if (time.count() == 0)
+        {
+            reason = "no time is left";
+            return z3::unknown;
+        }
+        z3::params parameters(context);
+        parameters.set("rlimit", limits.steps);
+        parameters.set("timeout", unsigned(time.count()));
+        // Z3 counts the memory of all threads together.
+        const uint64_t used = Z3_get_estimated_alloc_size() >> 20;
+        parameters.set("max_memory", unsigned(used) + limits.megabytes);
+        solver.set(parameters);
+        return solver.check();
     }
 
     // Equations and simple facts first. It is faster for memory, and seldom slower.

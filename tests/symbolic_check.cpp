@@ -157,7 +157,7 @@ Value describe(const symbolic::Labels &labels)
             numbers["counted exactly"] += entry.is_exact;
         else if (entry.label == symbolic::Label::proved)
             numbers["without calls"] += entry.witness->given.empty();
-        else
+        else if (entry.label == symbolic::Label::unknown)
             ++numbers[std::string("unknown: ") + symbolic::name_of(entry.reason)];
         numbers["uncertain"] += entry.is_uncertain;
     }

@@ -12,6 +12,8 @@ const char *name_of(Label label)
         return "proved";
     case Label::unknown:
         return "unknown";
+    case Label::impossible:
+        return "impossible";
     }
     return "";
 }
@@ -51,9 +53,9 @@ Labels label_ways(const Description &description, const std::vector<Evidence> &e
             }
             entry.count += best->count;
         }
-        if (entry.count == 0)
+        if (entry.count == 0 && !description.is_impossible(way))
             return;
-        entry.label = Label::recorded;
+        entry.label = entry.count != 0 ? Label::recorded : Label::impossible;
         entry.is_uncertain = false;
         options.known.insert(way);
     };
@@ -72,7 +74,7 @@ Labels label_ways(const Description &description, const std::vector<Evidence> &e
     labels.questions = witnesses.questions;
     for (auto &[way, entry] : labels.ways)
     {
-        if (entry.label == Label::recorded)
+        if (options.known.count(way) != 0)
             continue;
         entry.is_exact = false;
         if (const auto found = witnesses.found.find(way); found != witnesses.found.end())
@@ -83,7 +85,7 @@ Labels label_ways(const Description &description, const std::vector<Evidence> &e
         else
             entry.reason = witnesses.open.at(way);
     }
-    labels.nodes.assign(model.nodes.size(), Label::unknown);
+    labels.nodes.assign(model.nodes.size(), Label::impossible);
     if (!labels.nodes.empty())
     {
         labels.nodes[0] = Label::proved;

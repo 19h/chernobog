@@ -83,6 +83,11 @@ Every question has its own context, and limits for steps, memory and time. The l
 does not depend on the computer. Z3 counts the memory of all questions together, so the limit
 for one begins at what the others have at that time.
 
+All terms of a function can have a deadline together. A question gets no more time than what is
+left of it. New terms are refused after it, which ends the work wherever it is at that moment.
+Another thread can end it earlier, also while Z3 works on a question. The terms that are there
+stay right.
+
 Z3 does not get the stores. A byte that several of them can have written is a choice between
 their values, by the distance of the addresses. Z3 answers more questions that way. Above
 20,000 choices, it gets the stores after all. It then compares each store with each address,

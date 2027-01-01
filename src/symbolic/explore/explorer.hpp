@@ -8,6 +8,13 @@ struct ExploreOptions
     // The function is executed again until nothing changes, but not more often than this. Then
     // loops are taken to change everything.
     uint32_t most_passes = 40;
+    // For functions that take too long otherwise. Where ways meet, each register that one of them
+    // can have written gets a variable, instead of a choice. The model is as right, and tells
+    // less: nothing connects a value with the way that it came on.
+    bool is_quick = false;
+    // After it, `explore` throws `OutOfTime`. It stays in the terms of the model for the work that
+    // comes next.
+    Deadline deadline;
     // Gets a line for everything that makes another pass necessary.
     std::function<void(const std::string &line)> explain;
 };

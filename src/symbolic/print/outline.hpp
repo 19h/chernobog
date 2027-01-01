@@ -167,8 +167,10 @@ struct OutlineOptions
     uint32_t most_splits = 200;
     // For tests: without it, a value from before a store is always written byte by byte.
     bool has_older_memory = true;
+    Deadline deadline;
 };
 
-// Uses the terms of the model and adds to them. It can also add to its assumptions.
+// Uses the terms of the model and adds to them. It can also add to its assumptions. After the
+// deadline, it throws `OutOfTime`, and the model is as good as before.
 Outline make_outline(Model &model, const Signature &signature, const OutlineOptions &options = {});
 } // namespace chernobog::symbolic

@@ -164,6 +164,7 @@ class Pass : public Effects
           registers_(list_large_registers(code)), model_(std::make_unique<Model>(code)),
           t_(model_->terms), work_(code.blocks.size()), frame_(known.frame)
     {
+        t_.deadline = options.deadline;
         model_->regions.add_object(model_->stack, frame_, code.address_bits / 8);
         if (last)
             copier_.emplace(t_, last->terms);
@@ -224,6 +225,9 @@ class Pass : public Effects
         if (!known_.has_changed)
             for (uint32_t node : heads)
                 compare_limit(node);
+        // Another pass begins from the start.
+        if (known_.has_changed)
+            return std::move(model_);
         for (uint32_t node : graph_.order())
             if (model_->nodes[node].is_reached)
             {
@@ -375,6 +379,9 @@ class Pass : public Effects
         std::unique_ptr<Ranges> ranges;
         // For the start of a loop: the state without what the loop changes, and with it.
         std::optional<State> outside, start;
+        // For each of `registers_`, when somebody has asked: the objects to which the value at the
+        // end can point.
+        std::vector<std::optional<Regions::Origins>> origins;
     };
 
     // Another pass has to use this.
@@ -706,6 +713,7 @@ class Pass : public Effects
     // The state at the start of a node. Returns whether anything leads there.
     bool enter(uint32_t node)
     {
+        t_.deadline.check();
         node_ = node;
         ModelNode &entry = model_->nodes[node];
         entry.dominator = graph_.dominator(node);
@@ -1117,8 +1125,10 @@ class Pass : public Effects
         // passes and help nobody.
         constexpr uint64_t most_length = 4096;
         constexpr uint32_t most_changes = 2;
+        constexpr size_t most_quick_ways = 16;
         if (shape.kind != Variable::Kind::value || shape.width == 1 || shape.width > 64 ||
-            shape.range_changes > most_changes)
+            shape.range_changes > most_changes ||
+            (options_.is_quick && from.size() > most_quick_ways))
             return;
         std::optional<Range> found;
         if (!known_.is_coarse)
@@ -1233,6 +1243,7 @@ class Pass : public Effects
     // Adds what the rounds of a loop change and nobody knew.
     void compare(uint32_t node)
     {
+        t_.deadline.check();
         node_ = node;
         const std::vector<uint32_t> from = list_last(node);
         if (from.empty())
@@ -1240,15 +1251,30 @@ class Pass : public Effects
         const Work &work = work_[node];
         Head &head = known_.heads[node];
         before_loop_.clear();
-        for (uint32_t each : from)
+        for (size_t number = 0; number < registers_.size(); ++number)
         {
-            const State &end = *model_->nodes[each].end;
-            for (const Register *found : registers_)
+            const Place &place = registers_[number]->place;
+            if (!is_live(node, place))
+                continue;
+            const auto known = head.registers.find(place.offset);
+            if (known != head.registers.end() && has_all_bits(known->second, place.size))
+            {
+                // Only the objects to which the value can point are open. There can be very many
+                // ways to a node, and most of the ways from one place are ways to all others.
+                Regions::Origins origins = model_->regions.origins_of(work.outside->read(place));
+                for (uint32_t each : from)
+                    origins |= origins_at_end(each, number);
+                Shape &shape = known->second.second;
+                if (add_objects(shape.origins, origins))
+                    learn("loop " + std::to_string(node) + " changes register " +
+                          std::to_string(place.offset) + " as " + to_text(shape));
+                continue;
+            }
+            for (uint32_t each : from)
                 // What one round changes can stay the same in another one.
-                if (is_live(node, found->place) &&
-                    (head.registers.count(found->place.offset) != 0 ||
-                     !work.start->shares(found->place, end)))
-                    compare_register(head, found->place, end);
+                if (const State &end = *model_->nodes[each].end;
+                    head.registers.count(place.offset) != 0 || !work.start->shares(place, end))
+                    compare_register(head, place, end);
         }
         std::vector<Change::Place> own, others, reached;
         bool has_everything_else = false;
@@ -1280,17 +1306,39 @@ class Pass : public Effects
         }
         if (!head.slots.empty() || !head.places.empty() || head.has_everything_else)
         {
-            const auto add = [&](Term memory)
-            {
-                for (Term object : model_->regions.find_origins(memory))
-                    if (head.memory_origins.insert(t_.name_of(object)).second)
-                        learn("memory of loop " + std::to_string(node) + " has pointers to " +
-                              t_.name_of(object));
-            };
-            add(work.outside->memory);
+            Regions::Origins origins = model_->regions.origins_of(work.outside->memory);
             for (uint32_t each : from)
-                add(model_->nodes[each].end->memory);
+                origins |= model_->regions.origins_of(model_->nodes[each].end->memory);
+            if (add_objects(head.memory_origins, origins))
+                learn("memory of loop " + std::to_string(node) + " has pointers to " +
+                      std::to_string(head.memory_origins.size()) + " objects");
         }
+    }
+
+    // Whether a register has a variable about which nothing else can be learned than origins.
+    static bool has_all_bits(const std::pair<uint32_t, Shape> &about, uint32_t size)
+    {
+        const Shape &shape = about.second;
+        return about.first == size && shape.kind == Variable::Kind::value &&
+               shape.width == size * 8 && shape.aligned == 0;
+    }
+    // Those of a register when a node is left.
+    Regions::Origins origins_at_end(uint32_t node, size_t number)
+    {
+        std::vector<std::optional<Regions::Origins>> &all = work_[node].origins;
+        all.resize(registers_.size());
+        if (!all[number])
+            all[number] = model_->regions.origins_of(
+                model_->nodes[node].end->read(registers_[number]->place));
+        return *all[number];
+    }
+    // Returns whether one of them is new.
+    bool add_objects(std::set<std::string> &names, Regions::Origins origins) const
+    {
+        const size_t count = names.size();
+        for (Term object : model_->regions.list_objects(origins))
+            names.insert(t_.name_of(object));
+        return names.size() != count;
     }
 
     // The nodes at the end of a round.
@@ -1614,18 +1662,65 @@ class Pass : public Effects
     // The one that is executed.
     uint32_t node_ = 0;
 };
+
+// Where ways meet, each register that one of them writes can have another value. Passes would find
+// that, too, but each of them only a little. The stack pointer is mostly the same again.
+std::map<uint32_t, Head> expect_changes(const Code &code, const Graph &graph,
+                                        const std::vector<std::vector<bool>> &live)
+{
+    const std::vector<const Register *> registers = list_large_registers(code);
+    std::vector<std::vector<uint32_t>> writers(registers.size());
+    for (uint32_t number : graph.order())
+    {
+        const auto write = [&](const Place &place)
+        {
+            for (size_t at = 0; at < registers.size(); ++at)
+                if (registers[at]->place.overlaps(place) &&
+                    (writers[at].empty() || writers[at].back() != number))
+                    writers[at].push_back(number);
+        };
+        const Block &block = code.blocks[number];
+        for (const Step &step : block.steps)
+            if (step.op == Op::write)
+                write({uint32_t(step.value), block.steps[step.of[0]].bits / 8u});
+            else if (step.op == Op::call)
+            {
+                const Call &call = code.calls[size_t(step.value)];
+                std::for_each(call.results.begin(), call.results.end(), write);
+                std::for_each(call.spoiled.begin(), call.spoiled.end(), write);
+            }
+    }
+    std::map<uint32_t, Head> heads;
+    const std::vector<std::vector<uint32_t>> meetings = graph.find_meetings(writers);
+    for (size_t at = 0; at < registers.size(); ++at)
+    {
+        const Place &place = registers[at]->place;
+        if (place.offset == code.stack_pointer)
+            continue;
+        Shape shape;
+        shape.width = place.size * 8;
+        for (uint32_t node : meetings[at])
+            if (const auto first = live[node].begin() + place.offset;
+                std::find(first, first + place.size, true) != first + place.size)
+                heads[node].registers[place.offset] = {place.size, shape};
+    }
+    return heads;
+}
 } // namespace
 
 std::unique_ptr<Model> explore(const Code &code, const ExploreOptions &options)
 {
-    const Graph graph = make_graph(code);
+    const Graph graph = make_graph(code, options.is_quick);
     const std::vector<std::vector<bool>> live = find_live_bytes(code);
     Knowledge known;
+    if (options.is_quick)
+        known.heads = expect_changes(code, graph, live);
     std::unique_ptr<Model> model;
     for (uint32_t pass = 1;; ++pass)
     {
         model = Pass(code, options, graph, live, known, model.get()).run();
         model->passes = pass;
+        model->is_quick = options.is_quick;
         if (!known.has_changed)
             return model;
         if (pass == options.most_passes)

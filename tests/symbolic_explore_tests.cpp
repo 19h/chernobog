@@ -2,11 +2,12 @@
 // files with code. See symbolic_runs.hpp for what is compared.
 #include "symbolic/code/builder.hpp"
 #include "symbolic/code/text.hpp"
-#include "symbolic/explore/describe.hpp"
 #include "symbolic/explore/insert.hpp"
 #include "symbolic/explore/witness.hpp"
+#include "symbolic/print/view.hpp"
 #include "symbolic_text.hpp"
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -491,6 +492,116 @@ class Flattener
 };
 
 Texts::Numbers text_numbers;
+// Of views that were stopped, and how many of them had each detail.
+Numbers stopped_numbers;
+std::array<std::atomic<size_t>, 3> view_numbers{};
+
+// Executes a function next to its model and its texts.
+void run_texts(const Subject &subject, Model &model, Texts &texts, const std::string &name,
+               uint64_t seed, size_t runs, size_t most_visits, Numbers &numbers)
+{
+    count_model(model, numbers);
+    for (const ModelNode &node : model.nodes)
+        for (const ModelEdge &edge : node.edges)
+            check(node.is_reached && model.nodes[edge.target].is_reached,
+                  name + ": a way to block " + std::to_string(edge.target) +
+                      ", which is never reached");
+    for (size_t run = 1; run <= runs; ++run)
+    {
+        const std::string input = "input " + std::to_string(run);
+        check_run(subject, model, name + ", " + input, mix(seed * 1000 + run), most_visits, numbers,
+                  [&](const Trace &trace, Inputs &inputs) { texts.compare(trace, inputs, input); });
+    }
+}
+
+// Everything that somebody can see of a view.
+std::string write_all(View &view, const Signature &signature)
+{
+    const Model &model = *view.description.model;
+    std::string all = name_of(view.detail);
+    for (const Assumption &each : model.regions.assumptions())
+    {
+        all += '\n' + std::to_string(int(each.kind)) + ' ' +
+               (each.object ? to_text(model.terms, each.object) : "") + ' ' +
+               to_text(model.terms, each.pointer);
+        for (const Assumption::Condition &condition : each.conditions)
+            all += "\n  " + std::to_string(condition.place) + ' ' +
+                   to_text(model.terms, condition.term);
+    }
+    for (const auto &[way, answer] : view.description.answers)
+        all += "\nway " + std::to_string(way.way) + " out of block " + std::to_string(way.node) +
+               " is " + name_of(answer);
+    return all + '\n' +
+           to_text(write_text(*view.description.code, view.outline, signature, Names()));
+}
+
+// The first line that two texts do not have in common, and nothing when they are the same.
+std::string find_different(const std::string &one, const std::string &other)
+{
+    std::istringstream a(one), b(other);
+    for (std::string left, right;;)
+    {
+        const bool is_left = bool(std::getline(a, left)), is_right = bool(std::getline(b, right));
+        if (!is_left && !is_right)
+            return {};
+        if (is_left != is_right || left != right)
+            return '"' + (is_left ? left : "") + "\" and \"" + (is_right ? right : "") + '"';
+    }
+}
+
+// What a description calls impossible has a proof, also when it was stopped before others had one.
+void check_proofs(const Description &description, const std::string &name)
+{
+    std::optional<Ways> again;
+    for (const auto &[way, answer] : description.answers)
+    {
+        if (answer != Answer::impossible)
+            continue;
+        if (!again)
+            again.emplace(WayOptions()).ask(*description.model);
+        check(again->answers().at(way) == answer, name + ": nobody has proved that way " +
+                                                      std::to_string(way.way) + " out of block " +
+                                                      std::to_string(way.node) + " is impossible");
+    }
+}
+
+// A view is right wherever its time ends.
+void test_stopped(const Subject &subject, const std::string &name, uint64_t seed, size_t runs,
+                  size_t most_visits)
+{
+    Random random{mix(seed * 1000)};
+    ViewOptions options;
+    const auto some = [&] { return random.below(2u << random.below(14)); };
+    const uint32_t checks = some(), describing = some();
+    options.deadline = Deadline::after_checks(checks);
+    if (random.happens(2))
+        options.describing = Deadline::after_checks(describing);
+    const Signature signature = make_signature(subject.code, random.happens(2));
+    View view = make_view(subject.code, signature, options);
+    ++view_numbers[size_t(view.detail)];
+    if (random.happens(2))
+    {
+        // The same again. The addresses of terms are others then, and must not matter. When nothing
+        // was left out, it is also the same without a limit.
+        const bool is_complete = view.detail == View::Detail::complete;
+        options.deadline = is_complete ? Deadline() : Deadline::after_checks(checks);
+        if (options.describing)
+            options.describing = is_complete ? Deadline() : Deadline::after_checks(describing);
+        View again = make_view(subject.code, signature, options);
+        const std::string different =
+            find_different(write_all(view, signature), write_all(again, signature));
+        check(different.empty(), name + ", stopped after " + std::to_string(checks) +
+                                     " checks, is not the same again: " + different);
+    }
+    Subject viewed(*view.description.code, view.description.origins);
+    viewed.written_bytes = subject.written_bytes;
+    const std::string title =
+        name + ", stopped after " + std::to_string(checks) + " checks, " + name_of(view.detail);
+    check_proofs(view.description, title);
+    Texts texts(viewed, std::move(view.outline), signature, title, text_numbers);
+    run_texts(viewed, *view.description.model, texts, title, seed, runs, most_visits,
+              stopped_numbers);
+}
 
 // Returns the function without what is impossible.
 Description test_function(const Subject &subject, const std::string &name, uint64_t seed,
@@ -501,21 +612,10 @@ Description test_function(const Subject &subject, const std::string &name, uint6
     {
         const auto run_all = [&](const Subject &tested, Model &model, const std::string &title)
         {
-            count_model(model, numbers);
-            for (const ModelNode &node : model.nodes)
-                for (const ModelEdge &edge : node.edges)
-                    check(node.is_reached && model.nodes[edge.target].is_reached,
-                          title + ": a way to block " + std::to_string(edge.target) +
-                              ", which is never reached");
             Texts texts(tested, model, title, text_numbers, wanted);
-            for (size_t run = 1; run <= runs; ++run)
-            {
-                const std::string input = "input " + std::to_string(run);
-                check_run(tested, model, title + ", " + input, mix(seed * 1000 + run), most_visits,
-                          numbers, [&](const Trace &trace, Inputs &inputs)
-                          { texts.compare(trace, inputs, input); });
-            }
+            run_texts(tested, model, texts, title, seed, runs, most_visits, numbers);
         };
+        test_stopped(subject, name, seed, runs, most_visits);
         run_all(subject, *explore(subject.code), name);
         // The same without what is impossible.
         Description description = describe(subject.code);
@@ -653,6 +753,33 @@ class Shapes
                                "    return (*r1)(...);\n"
                                "}\n"}};
     }
+    // Functions whose quick model is there after one pass, because it knows in front where values of
+    // registers meet.
+    static std::vector<Code> list_quick()
+    {
+        // A call on one way, with its result and a register that it changes. Memory would need
+        // another pass.
+        Code calls = make_code("call on one way", 3);
+        branch(calls, 0, below(calls, 0, 2, 5), 1, 2);
+        {
+            Builder b(calls, calls.blocks[1]);
+            Call one = call(b, b.read({3 * 8, 8}));
+            one.writes_memory = false;
+            b.call(one);
+        }
+        go(calls, 1, 2);
+        leave(calls, 2);
+        // The value from block 2 meets the old one in block 3, and both meet it again in block 4.
+        Code meets = make_code("values that meet twice", 5);
+        branch(meets, 0, below(meets, 0, 2, 5), 1, 4);
+        branch(meets, 1, below(meets, 1, 3, 5), 2, 3);
+        write(meets, 2, 4, 7);
+        go(meets, 2, 3);
+        go(meets, 3, 4);
+        leave(meets, 4);
+        return {calls, meets};
+    }
+
     // The blocks of a function that execution never reaches, although a condition leads there.
     static std::set<uint32_t> list_unreached(const std::string &name)
     {
@@ -1750,6 +1877,17 @@ void test_shapes()
                                                               " is not reached");
         }
     }
+    for (const Code &code : Shapes::list_quick())
+    {
+        test_function(Subject(code), code.name, 3, 50, 80, numbers);
+        ExploreOptions quick;
+        quick.is_quick = true;
+        std::string reasons;
+        quick.explain = [&](const std::string &line) { reasons += "\n" + line; };
+        const uint32_t passes = explore(code, quick)->passes;
+        check(passes == 1,
+              code.name + ": a quick model needs " + std::to_string(passes) + " passes" + reasons);
+    }
     print(numbers);
 }
 
@@ -2379,9 +2517,10 @@ std::set<Ways::Way> list_ways(const Model &model)
 
 // Searches inputs for all ways of a model, and executes the code with them.
 Witnesses check_witnesses(const Description &description, const std::string &name,
-                          WitnessNumbers &numbers)
+                          WitnessNumbers &numbers, const Deadline &deadline = {})
 {
     WitnessOptions options;
+    options.deadline = deadline;
     options.distance = moved;
     // The steps are limited, so that every run finds the same. Only products of large numbers
     // can take longer, because Z3 does not count all steps for them.
@@ -2475,13 +2614,23 @@ void show_witnesses(uint64_t seed)
 
 void test_witnesses(size_t count, bool is_explained = false)
 {
-    WitnessNumbers numbers;
+    WitnessNumbers numbers, stopped;
     numbers.is_explained = is_explained;
-    const auto test = [&](Code code, const std::string &name)
+    // Searches that were stopped and have found less than others.
+    std::atomic<size_t> fewer{0};
+    const auto test = [&](Code code, const std::string &name, uint64_t seed)
     {
         const Subject subject(std::move(code));
         const Description description = describe(subject.code);
-        check_witnesses(description, name + ", described", numbers);
+        Random random{mix(seed + 23)};
+        const size_t found =
+            check_witnesses(description, name + ", described", numbers).found.size();
+        // The same when it ends at any time.
+        const uint32_t checks = random.below(2u << random.below(12));
+        const Witnesses some = check_witnesses(
+            description, name + ", stopped after " + std::to_string(checks) + " checks", stopped,
+            Deadline::after_checks(checks));
+        fewer += some.found.size() < found;
         // No input takes a way that was removed.
         Description plain;
         plain.code = std::make_unique<const Code>(subject.code);
@@ -2493,10 +2642,11 @@ void test_witnesses(size_t count, bool is_explained = false)
                   name + ": an input takes way " + std::to_string(way.way) + " out of block " +
                       std::to_string(way.node) + ", which is called impossible");
     };
+    uint64_t number = 0;
     for (Code &code : Shapes::list())
     {
         const std::string name = code.name;
-        test(std::move(code), name);
+        test(std::move(code), name, --number);
     }
     for (Shapes::Promise &each : Shapes::list_promises())
     {
@@ -2516,7 +2666,7 @@ void test_witnesses(size_t count, bool is_explained = false)
              [&](size_t at)
              {
                  const uint64_t seed = at + 1;
-                 test(write_with_names(seed), "function " + std::to_string(seed));
+                 test(write_with_names(seed), "function " + std::to_string(seed), seed);
              });
     std::printf("%zu of %zu ways have an input, %zu of them without calls; random inputs take %zu "
                 "ways: for %zu of them nobody can choose an input, and for %zu none was found; "
@@ -2525,6 +2675,76 @@ void test_witnesses(size_t count, bool is_explained = false)
                 numbers.taken.load(), numbers.undecided.load(), numbers.missed.load(),
                 numbers.questions.load(), double(numbers.milliseconds.load()) / 1000);
     check(numbers.missed * 50 < numbers.taken, "most ways that can be taken have an input");
+    std::printf("searches that were stopped at any time: %zu found less, %zu of %zu ways have an "
+                "input\n",
+                fewer.load(), stopped.found.load(), stopped.ways.load());
+    check(fewer * 10 > count && stopped.found * 10 > stopped.ways,
+          "searches are hardly ever stopped in the middle");
+}
+
+// Another thread cancels the work at any time. Then there is a view, or nothing.
+void test_cancelled(size_t count)
+{
+    std::atomic<size_t> ready{0}, cancelled{0};
+    for_each(count,
+             [&](size_t at)
+             {
+                 const std::string name = "function " + std::to_string(at + 1) + ", cancelled";
+                 const Code code = Writer(at + 1).write();
+                 Random random{mix(at + 17)};
+                 const std::chrono::microseconds wait(random.below(2u << random.below(16)));
+                 ViewOptions options;
+                 std::thread other(
+                     [wait, deadline = options.deadline]
+                     {
+                         std::this_thread::sleep_for(wait);
+                         deadline.cancel();
+                     });
+                 try
+                 {
+                     const Signature signature = make_signature(code, false);
+                     View view = make_view(code, signature, options);
+                     check(view.detail == View::Detail::complete, name + ", but not complete");
+                     write_text(*view.description.code, view.outline, signature);
+                     find_witnesses(view.description,
+                                    [&]
+                                    {
+                                        WitnessOptions search;
+                                        search.deadline = options.deadline;
+                                        return search;
+                                    }());
+                     ++ready;
+                 }
+                 catch (const OutOfTime &stop)
+                 {
+                     check(stop.is_cancelled, name + ": " + stop.what());
+                     ++cancelled;
+                 }
+                 catch (const std::exception &problem)
+                 {
+                     check(false, name + ": " + problem.what());
+                 }
+                 other.join();
+             });
+    std::printf("%zu views were ready before somebody cancelled them, and %zu were not\n",
+                ready.load(), cancelled.load());
+    check(ready != 0 && cancelled != 0, "views are always cancelled, or never");
+    // Here it happens at the last question, and not much comes after it.
+    for (const Code &code : Shapes::list_quick())
+    {
+        ViewOptions options;
+        options.describe.ways.explain = [&](const std::string &) { options.deadline.cancel(); };
+        bool has_stopped = false;
+        try
+        {
+            make_view(code, make_signature(code, false), options);
+        }
+        catch (const OutOfTime &stop)
+        {
+            has_stopped = stop.is_cancelled;
+        }
+        check(has_stopped, code.name + ": there is a view although somebody has cancelled it");
+    }
 }
 
 // Files with code, or directories with them.
@@ -2705,7 +2925,15 @@ int main(int count, char **arguments)
         test_not_inserted();
         test_inserted(all.empty() ? 2000 : 40000);
         test_witnesses(all.empty() ? 200 : 5000);
+        test_cancelled(all.empty() ? 1000 : 20000);
         print(text_numbers);
+        print(stopped_numbers);
+        std::printf("views that were stopped at any time: %zu complete, %zu partial, %zu quick\n",
+                    view_numbers[0].load(), view_numbers[1].load(), view_numbers[2].load());
+        // Few random functions need a second model, and only those can be partial before the text.
+        for (const std::atomic<size_t> &each : view_numbers)
+            check(each * 50 > view_numbers[0] + view_numbers[1] + view_numbers[2],
+                  "views have hardly ever one of their details");
     }
     if (failures)
     {

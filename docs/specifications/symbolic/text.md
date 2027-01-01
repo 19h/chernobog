@@ -218,6 +218,24 @@ for which a limit is reached: 400,000 steps of Z3 for a proof, 400 ms for a thor
 of these searches for a function, and four in a row without a result. Only the time of a search
 depends on the speed of the computer. It can change how long a text is, but not what it means.
 
+## Views
+
+A view is the text with the model behind it, for somebody who waits. It has a limit of 20
+seconds if nothing else is asked for. The model gets half of it, and the text the rest. There
+is always another quarter of the limit to make the text shorter.
+
+| View | Contents | Comment in front of the text |
+|---|---|---|
+| `complete` | Everything | None |
+| `partial` | The model or the text was [not complete](models.md#when-the-time-is-over) when the time was over | `// Not complete: the time was over. Some of this can be impossible or shorter.` |
+| `quick` | There was no model or no text by then. This one is from a quick model, where memory is written as it is, without a search for shorter forms | `// Only a quick look: the time was over. Nobody has checked what is impossible.` |
+
+Every view has the same meaning as the function. A quick one takes as long as it needs, because
+there would be nothing to show without it. Work that somebody has cancelled gives no view.
+
+With enough time, each run gives the same view, apart from the searches for shorter sums that
+reach their time.
+
 ## Proof and assumptions
 
 **Assumed:** the same as for the [model](models.md#assumptions). The text has no assumptions of
@@ -275,4 +293,5 @@ and a variable with another name changes nothing but this name.
 | Text | `src/symbolic/print/writer.cpp`, `src/symbolic/print/expression.cpp` |
 | Names and types, and the fields at an address | `src/symbolic/print/names.cpp`, `src/symbolic/print/paths.cpp` |
 | Assumptions in words | `src/symbolic/print/assumed.cpp` |
+| Views | `src/symbolic/print/view.cpp` |
 | Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp` |
