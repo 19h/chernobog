@@ -17,6 +17,7 @@ a family.
 | [Steps of a function](symbolic/steps.md) | What every instruction does, for formulas of whole functions. It changes nothing |
 | [Terms](symbolic/terms.md) | What a function calculates, for every input, and questions about it for Z3 |
 | [Models of functions](symbolic/models.md) | A whole function as terms, with its ways, loops, calls and memory |
+| [Text of functions](symbolic/text.md) | A model as text that is close to C, and has the same meaning for every input |
 
 Every chapter uses the words *proved*, *observed*, *assumed* and *unverified* in the sense
 of the [documentation policy](../documentation-policy.md#claims).

@@ -5,7 +5,7 @@
 #include "symbolic/explore/describe.hpp"
 #include "symbolic/explore/insert.hpp"
 #include "symbolic/explore/witness.hpp"
-#include "symbolic_runs.hpp"
+#include "symbolic_text.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -466,6 +466,8 @@ class Flattener
     uint32_t start_ = 0;
 };
 
+Texts::Numbers text_numbers;
+
 // Returns the function without what is impossible.
 Description test_function(const Subject &subject, const std::string &name, uint64_t seed,
                           size_t runs, size_t most_visits, Numbers &numbers)
@@ -475,9 +477,19 @@ Description test_function(const Subject &subject, const std::string &name, uint6
         const auto run_all = [&](const Subject &tested, Model &model, const std::string &title)
         {
             count_model(model, numbers);
+            for (const ModelNode &node : model.nodes)
+                for (const ModelEdge &edge : node.edges)
+                    check(node.is_reached && model.nodes[edge.target].is_reached,
+                          title + ": a way to block " + std::to_string(edge.target) +
+                              ", which is never reached");
+            Texts texts(tested, model, title, text_numbers);
             for (size_t run = 1; run <= runs; ++run)
-                check_run(tested, model, title + ", input " + std::to_string(run),
-                          mix(seed * 1000 + run), most_visits, numbers);
+            {
+                const std::string input = "input " + std::to_string(run);
+                check_run(tested, model, title + ", " + input, mix(seed * 1000 + run), most_visits,
+                          numbers, [&](const Trace &trace, Inputs &inputs)
+                          { texts.compare(trace, inputs, input); });
+            }
         };
         run_all(subject, *explore(subject.code), name);
         // The same without what is impossible.
@@ -521,12 +533,58 @@ class Shapes
   public:
     static std::vector<Code> list()
     {
-        return {count_with_two_entries(), go_on_after_the_end(),  store_an_address(),
-                check_an_index(),         give_away_a_register(), give_an_address_away(),
-                check_after_a_call(),     jump_through_a_table(), follow_a_table(),
-                go_back_both_ways(),      ask_what_is_known(),    ask_twice(),
-                jump_after_a_proof(),     jump_to_one_of_four(),  keep_below_the_stack(),
-                store_in_a_loop(),        store_at_any_index(),   set_a_flag()};
+        return {count_with_two_entries(),
+                go_on_after_the_end(),
+                store_an_address(),
+                check_an_index(),
+                give_away_a_register(),
+                give_an_address_away(),
+                check_after_a_call(),
+                jump_through_a_table(),
+                follow_a_table(),
+                go_back_both_ways(),
+                ask_what_is_known(),
+                ask_twice(),
+                jump_after_a_proof(),
+                jump_to_one_of_four(),
+                keep_below_the_stack(),
+                store_in_a_loop(),
+                store_at_any_index(),
+                set_a_flag(),
+                wait(),
+                jump_to_two_places(),
+                use_a_saved_place(),
+                compare_a_choice()};
+    }
+    // All of what some functions do, when the result is in the first register.
+    static std::map<std::string, std::string> list_texts()
+    {
+        return {{"choice", "u64 choice(u64 r0, u64 r1, u64 r2)\n"
+                           "{\n"
+                           "    u64 v1;\n"
+                           "    if (r0 >= 5) {\n"
+                           "        v1 = r0 < 7 ? u64[r1] : u64[r2];\n"
+                           "        if (v1 >= 9) {\n"
+                           "            u64[r1] = 6;\n"
+                           "            return r0;\n"
+                           "        }\n"
+                           "    }\n"
+                           "    u64[r1] = 5;\n"
+                           "    return r0;\n"
+                           "}\n"},
+                {"wait", "u64 wait(u8 r0)\n"
+                         "{\n"
+                         "    while ((r0 & 1) != 0) {\n"
+                         "    }\n"
+                         "    return 7;\n"
+                         "}\n"},
+                {"two places", "u64 two places(u64 r2, u64 r0, u64 r1)\n"
+                               "{\n"
+                               "    if (r0 >= 5) {\n"
+                               "        return (*r2)(r0);\n"
+                               "    }\n"
+                               "    return (*r1)(r0);\n"
+                               "}\n"}};
     }
     // The blocks of a function that execution never reaches, although a condition leads there.
     static std::set<uint32_t> list_unreached(const std::string &name)
@@ -556,6 +614,80 @@ class Shapes
     }
 
   private:
+    // Nothing in the loop changes its condition.
+    static Code wait()
+    {
+        Code code = make_code("wait", 3);
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            branch(code, 1, is_clear(b, b.read({0, 8}), 1), 2, 1);
+        }
+        write(code, 2, 0, 7);
+        leave(code, 2);
+        return code;
+    }
+
+    // Two jumps to other functions, and nothing else.
+    static Code jump_to_two_places()
+    {
+        Code code = make_code("two places", 3);
+        branch(code, 0, below(code, 0, 0, 5), 1, 2);
+        for (uint32_t block : {1u, 2u})
+        {
+            code.blocks[block].value = Builder(code, code.blocks[block]).read({block * 8, 8});
+            code.blocks[block].end = Block::End::computed;
+        }
+        return code;
+    }
+
+    // The frame keeps a register for the caller, and later the same place has something else that
+    // another function gets.
+    static Code use_a_saved_place()
+    {
+        Code code = make_code("saved place", 3);
+        {
+            Builder b(code, code.blocks[0]);
+            const uint32_t place = enter(b);
+            b.store(place, b.read({first_saved * 8, 8}));
+            b.call(call(b, b.number(64, 1)));
+        }
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t place = b.move(b.read({stack_offset, 8}), 32);
+            b.write(4 * 8, b.load(place, 64));
+            b.store(place, b.number(64, 5));
+            b.call(call(b, place));
+        }
+        go(code, 1, 2);
+        leave(code, 2, 64);
+        return code;
+    }
+
+    // What two ways have given to a variable decides about a third one, which leads to the same
+    // place as the first condition.
+    static Code compare_a_choice()
+    {
+        Code code = make_code("choice", 7);
+        branch(code, 0, below(code, 0, 0, 5), 5, 1);
+        branch(code, 1, below(code, 1, 0, 7), 2, 3);
+        for (uint32_t block : {2u, 3u})
+        {
+            Builder b(code, code.blocks[block]);
+            b.write(3 * 8, b.load(b.read({(block - 1) * 8, 8}), 64));
+            go(code, block, 4);
+        }
+        branch(code, 4, below(code, 4, 3, 9), 5, 6);
+        for (uint32_t block : {5u, 6u})
+        {
+            Builder b(code, code.blocks[block]);
+            b.store(b.read({8, 8}), b.number(64, block));
+            leave(code, block);
+        }
+        return code;
+    }
+
     // Two addresses lead to the first way, and the processor refuses to store at one of them.
     static Code store_beside_a_table(bool is_reversed)
     {
@@ -1150,6 +1282,7 @@ class Shapes
 void test_shapes()
 {
     Numbers numbers;
+    const std::map<std::string, std::string> texts = Shapes::list_texts();
     for (Code &code : Shapes::list())
     {
         check_code(code);
@@ -1159,6 +1292,13 @@ void test_shapes()
         const Description description = test_function(subject, name, 1, 200, 80, numbers);
         check((numbers.open != open) == (name == "one of four"),
               name + ": whether a jump can go elsewhere");
+        if (const auto text = texts.find(name); text != texts.end())
+        {
+            const std::unique_ptr<Model> model = explore(subject.code);
+            const std::string written =
+                Texts::write(subject.code, *model, make_signature(subject.code, false));
+            check(written == text->second, name + ": another text:\n" + written);
+        }
         const std::set<uint32_t> unreached = Shapes::list_unreached(name);
         for (uint32_t block = 0; description.model && block < description.origins.size(); ++block)
             check(unreached.count(description.origins[block]) == 0 ||
@@ -1184,11 +1324,15 @@ void test_shapes()
 void test_random(size_t count)
 {
     Numbers numbers;
+    // In the first one, a loop with several entries is reached only in some passes. In the next
+    // one, all facts of a block together cannot hold. In the others, the text used a value
+    // before it was there, or a variable that nothing had set, or would do so when a variable
+    // replaced a value everywhere behind it.
+    const std::vector<uint64_t> first{46595, 29140, 16299, 24762, 68480, 6043};
     for_each(count,
              [&](size_t at)
              {
-                 // In the first one, a loop with several entries is reached only in some passes.
-                 const uint64_t seed = at == 0 ? 46595 : at;
+                 const uint64_t seed = at < first.size() ? first[at] : at - first.size() + 1;
                  test_function(Subject(Writer(seed).write()), "function " + std::to_string(seed),
                                seed, 12, 60, numbers);
              });
@@ -2071,7 +2215,7 @@ int main(int count, char **arguments)
     // Without anything: some random functions, or many with `--long`. Otherwise files with code,
     // or directories with them, whose models are only made with `--time`. With `--describe`, it
     // removes what is impossible and splits loops, and `--questions` after it writes what Z3 is
-    // asked. `--show` writes the model of one function.
+    // asked. `--show` writes the model of one function, and `--code` the code of a random one.
     std::vector<std::string> all(arguments + 1, arguments + count);
     FileOptions options;
     if (all.size() > 1 && all[0] == "--time")
@@ -2096,6 +2240,9 @@ int main(int count, char **arguments)
         const uint64_t seed = std::strtoull(all[1].c_str(), nullptr, 10);
         show(Subject(Flattener(Writer(seed).write(), seed).run()), "function", seed);
     }
+    else if (all.size() == 2 && all[0] == "--code")
+        std::fputs(to_text(Writer(std::strtoull(all[1].c_str(), nullptr, 10)).write()).c_str(),
+                   stdout);
     else if (all.size() == 2 && all[0] == "--show")
     {
         if (std::filesystem::exists(all[1]))
@@ -2121,6 +2268,7 @@ int main(int count, char **arguments)
         test_not_inserted();
         test_inserted(all.empty() ? 2000 : 40000);
         test_witnesses(all.empty() ? 200 : 5000);
+        print(text_numbers);
     }
     if (failures)
     {

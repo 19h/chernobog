@@ -973,6 +973,398 @@
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
+    "name": "a place to which two ways lead is written inside one of them",
+    "file": "src/symbolic/print/structure.cpp",
+    "old": "{ return !graph_.goes_back(from, node); }) > 1;",
+    "new": "{ return !graph_.goes_back(from, node); }) > 2;",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a way out of a loop ends like one to the next line",
+    "file": "src/symbolic/print/structure.cpp",
+    "old": "        else if (to == around.next)\n            return true;",
+    "new": "        else if (to == around.next || to == around.after)\n            return true;",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "the end of a loop leads behind it",
+    "file": "src/symbolic/print/structure.cpp",
+    "old": "        write(node, {node, node, around.next}, loop.parts[0], depth + 1, true);",
+    "new": "        write(node, {around.next, node, around.next}, loop.parts[0], depth + 1, true);",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "the last way of a choice has no text when another one comes to its end",
+    "file": "src/symbolic/print/structure.cpp",
+    "old": "            if (goes_on)\n                write_way(node, targets[last], around, choice.parts[last], depth + 1);",
+    "new": "            if (goes_on && targets[last].node == NodeWay::outside)\n                write_way(node, targets[last], around, choice.parts[last], depth + 1);",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "nothing comes to what follows a loop",
+    "file": "src/symbolic/print/structure.cpp",
+    "old": "        return left_.count(node) != 0;",
+    "new": "        return false;",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a loop with two entries becomes a loop",
+    "file": "src/symbolic/print/structure.cpp",
+    "old": "                             [&](uint32_t each) { return graph_.dominates(node, each); }))",
+    "new": "                             [&](uint32_t each) { return each < ways_.size(); }))",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "two ways out of the function are the same",
+    "file": "src/symbolic/print/structure.cpp",
+    "old": "                             { return each.node == way.target && way.target != NodeWay::outside; });",
+    "new": "                             { return each.node == way.target; });",
+    "tests": ["chernobog_symbolic_print_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "conditions that are far from what they decide do not count",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                for (; at != end && at != none; at = graph_->dominator(at))",
+    "new": "                for (; at != end && at > count_; at = graph_->dominator(at))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "others read only from the first byte of a store",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "               (int64_t(found->distance.last()) + int64_t(size) > result_.shown_from &&",
+    "new": "               (int64_t(found->distance.last()) >= result_.shown_from &&",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a load from an unknown place reads nothing from the frame",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                    return !model_.regions.are_apart(place.first, place.second, effect.address,\n                                                     size);",
+    "new": "                    return false;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "places in the frame overlap only when they begin together",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        return !between.is_within(size_b, (0 - uint64_t(size_a)) & mask_of(between.bits));",
+    "new": "        return size_a + size_b != 0 && !between.is_within(1, mask_of(between.bits));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a way leaves the wrong part of a choice",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                    const Term left = term->of[condition->is_zero() ? 2 : 1];",
+    "new": "                    const Term left = term->of[condition->is_zero() ? 1 : 2];",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what gets its value later becomes zero",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        return can_follow(point, end_of(from)) || can_follow(start_of(to), point);",
+    "new": "        return can_follow(point, end_of(from)) || point == start_of(to);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a condition hides a value that comes only later",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        return is_any([&](const Point &each) { return can_follow(each, point); }) &&\n                       !is_any([&](const Point &each) { return can_follow(point, each); })\n                   ? Value::sometimes",
+    "new": "        return !points.empty()\n                   ? Value::sometimes",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "stores of a node do not change what a load there gets",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        return point.at == 0 ? node.start->memory : node.effects[point.at - 1].after;",
+    "new": "        return point.at < 2 ? node.start->memory : node.effects[point.at - 2].after;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "every byte of a store is the first one",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                                 t_.extract(value, each * 8, 8), byte);",
+    "new": "                                 t_.extract(value, 0, 8), byte);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a place counts as saved although the function uses it again",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            at = count == 1 ? std::next(at) : result_.saved.erase(at);",
+    "new": "            at = count != 0 ? std::next(at) : result_.saved.erase(at);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an address in another register of a call shows nothing of the frame",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                    for (const auto &[place, value] : effect.others)\n                        show(value);",
+    "new": "                    for (const auto &[place, value] : effect.others)\n                        show(place.size == 0 ? value : nullptr);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable is used where it has no value",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (dominates(point, at->first))\n            {",
+    "new": "            if (can_follow(point, at->first))\n            {",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop without an end disappears",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (graph_.is_head(node) && !has_limit(here))",
+    "new": "            if (graph_.is_head(node) && !has_limit(here) && here.edges.empty())",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody hears of a register that the caller expects unchanged",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (const Term value = node.end->read(place); value != model_.start.read(place))",
+    "new": "            if (const Term value = node.end->read(place); value == nullptr)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable comes before those that it uses",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                    if (std::find(numbers.begin(), numbers.end(), other) != numbers.end())\n                        define(other);",
+    "new": "                    if (std::find(numbers.begin(), numbers.end(), other) == numbers.end())\n                        define(number);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a load from older memory reads the memory of now",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            return out.load(form.holder != none ? variable(form.holder) : result_.memory, of[0],",
+    "new": "            return out.load(form.holder == none ? variable(form.holder) : result_.memory, of[0],",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the results of a call are in the wrong order",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                                statement.to.push_back(variable(holder));",
+    "new": "                                statement.to.insert(statement.to.begin(), variable(holder));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a jump uses the values from before the way to it",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "        way.jump = replace(after.jump);",
+    "new": "        way.jump = after.jump;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a result uses the values from before the way to it",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            way.results.emplace_back(place, replace(value));",
+    "new": "            way.results.emplace_back(place, value);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a node with statements is skipped",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                if (!next.statements.empty() || next.ways.size() != 1 ||",
+    "new": "                if (next.statements.size() > 1 || next.ways.size() != 1 ||",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "two ways that become one exchange their values",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            return t_.choose(way.condition, a, b);",
+    "new": "            return t_.choose(way.condition, b, a);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "ways that leave the function for two places become one",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "        if (way.target != other.target || way.jump != other.jump ||",
+    "new": "        if (way.target != other.target || !way.jump != !other.jump ||",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a condition replaces the one before it",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                    way.condition = t_.bit_and(ways[at].condition, each.condition);",
+    "new": "                    way.condition = each.condition;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "variables that are equal on one way become one",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                const auto [same, is_new] = found.emplace(std::move(values), to);",
+    "new": "                const auto [same, is_new] = found.emplace(std::vector<Term>{values[0]}, to);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value that only the next round uses is unused",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                if (!now.is_in(live[order_[at]]))\n                {\n                    live[order_[at]] = std::move(now);\n                    is_changed = true;",
+    "new": "                if (!now.is_in(live[order_[at]]))\n                {\n                    live[order_[at]] = std::move(now);\n                    is_changed = at == ~size_t(0);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "two variables share a name although one of them is still used",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            if (is_apart(name, old) || is_apart(old, name))",
+    "new": "            if (is_apart(name, old) && is_apart(old, name))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a copy forgets that its variables are apart elsewhere",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            const bool is_copy = found != numbers_.end() && !apart.has(found->second);",
+    "new": "            const bool is_copy = found != numbers_.end();",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a name keeps what was known about the bits of one variable",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            known.first &= from->zeros;\n            known.second &= from->ones;",
+    "new": "            known.first |= from->zeros;\n            known.second |= from->ones;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable loses bits that a shift reads",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                    add(term->of[0], uint32_t(term->value) + count);",
+    "new": "                    add(term->of[0], count);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a load moves behind a store",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                    if (value->bits == 0 || (has_load && has_effects) ||",
+    "new": "                    if (value->bits == 0 || (has_load && has_effects && next.ways.empty()) ||",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value moves behind a change of what it reads",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                                    [&](size_t each) { return changed.has(each); }) ||",
+    "new": "                                    [&](size_t each) { return changed.has(each + 1); }) ||",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the condition at the end of a loop counts in the wrong direction",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                    by[to] = t_.subtract(to, added);",
+    "new": "                    by[to] = t_.add(to, added);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the condition at the end of a loop uses old values",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            back.condition = stays;\n            leave.condition = goes;",
+    "new": "            leave.condition = goes;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "brackets are missing on the right side",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "    if (!is_unclear && (piece.level > level || (piece.level == level && !is_right)))",
+    "new": "    if (!is_unclear && (piece.level > level || (piece.level == level && is_right == is_right)))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value with a sign is written like one without",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        return cast(write(term->of[0], true), bits, 's');",
+    "new": "        return cast(write(term->of[0], true), bits);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a comparison with exchanged sides keeps its direction",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        operation = is_turned ? (is_inverted ? \"<=\" : \">\") : (is_inverted ? \">=\" : \"<\");",
+    "new": "        operation = is_turned && is_signed ? (is_inverted ? \"<=\" : \">\") : (is_inverted ? \">=\" : \"<\");",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "the opposite of below is above",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        operation = is_turned ? (is_inverted ? \"<=\" : \">\") : (is_inverted ? \">=\" : \"<\");",
+    "new": "        operation = is_turned ? (is_inverted ? \"<\" : \">\") : (is_inverted ? \">\" : \"<\");",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a comparison with a sign has none in the text",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        if (is_signed)\n            operation += 's';",
+    "new": "        if (is_signed && is_inverted)\n            operation += 's';",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a part of a joined value loses its size",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        append(result.tokens, write(of[at], true).tokens);",
+    "new": "        append(result.tokens, write(of[at]->op == Op::zero_extend ? of[at]->of[0] : of[at], true).tokens);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a shift loses the size of its value",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        return join(write(term->of[0], true),\n                    term->op == Op::shift_left",
+    "new": "        return join(write(term->of[0]->op == Op::zero_extend ? term->of[0]->of[0] : term->of[0], true),\n                    term->op == Op::shift_left",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "only one side of an inverted choice changes",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        append(result.tokens, write_truth(term->of[2], is_inverted).tokens);",
+    "new": "        append(result.tokens, write_truth(term->of[2], false).tokens);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an inverted condition keeps the operation between its parts",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        const bool is_and = (term->op == Op::bit_and) != is_inverted;",
+    "new": "        const bool is_and = term->op == Op::bit_and;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what is subtracted from a number gets added",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "            result = join(std::move(*result), part.is_negative ? \"-\" : \"+\", std::move(piece),",
+    "new": "            result = join(std::move(*result), part.is_negative && has_size ? \"-\" : \"+\", std::move(piece),",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "one bit of a value is the one below",
+    "file": "src/symbolic/print/expression.cpp",
+    "old": "        mask.set_bit(uint32_t(term->value), true);",
+    "new": "        mask.set_bit(uint32_t(term->value == 0 ? 0 : term->value - 1), true);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a variable changes before another one reads it",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                    is_read |= other != next && reads[other].count(values[next].first) != 0;",
+    "new": "                    is_read |= other < next && reads[other].count(values[next].first) != 0;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a counter begins where another way leaves it",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                if (shape.kind == Shape::Kind::loop && structure_.named.count(shape.node) == 0)",
+    "new": "                if (shape.kind == Shape::Kind::loop)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop stays while its condition to leave holds",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                expressions_.write_condition(condition_of(node, body[1].ways[leaving]), true);",
+    "new": "                expressions_.write_condition(condition_of(node, body[1].ways[leaving]), false);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "values on the way out of a loop are left out",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                    part[1].kind == Shape::Kind::leave_loop &&\n                    values_of(node, part[0].ways[0]).empty())",
+    "new": "                    part[1].kind == Shape::Kind::leave_loop &&\n                    !part[0].ways[0].empty())",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop with a second way back ends with its condition",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                if (shape.kind == Shape::Kind::again && shape.node == loop.node)\n                    return false;",
+    "new": "                if (shape.kind == Shape::Kind::again && shape.node != loop.node)\n                    return false;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
     "name": "a shorter term needs no proof",
     "file": "src/symbolic/simplify/shorten.cpp",
     "old": "        ask_different(t_, before, after, limits_for_guesses()) == Answer::impossible;",

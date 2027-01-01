@@ -1,0 +1,188 @@
+[← Specifications](../README.md) · [Steps of a function](steps.md) · [Terms](terms.md) · [Models of functions](models.md) · [Records](../../records/symbolic/README.md)
+
+# Text of functions
+
+What a function does, as text that is close to C. It is made from a [model](models.md) and has
+the same meaning for every input. Each expression has one meaning only, so a program can read
+the text and execute it. This part uses neither IDA nor recordings.
+
+## Form
+
+This is all of `flat` in `tests/fixtures/symbolic/obfuscated.c`, compiled without
+optimization. The source has a loop around a `switch`, and sums that are hidden behind other
+operations:
+
+```text
+u64 flat(u32 a1, u32 a2, u64 a3, u64 a4, u64 a5, u64 a6)
+{
+    if (a2 < a1) {
+        return a1 - a2 + 5;
+    }
+    return 2 * a2 + 5;
+}
+```
+
+And this is the loop of `digest`, for every `a2`:
+
+```text
+    v1 = 0x811c9dc5;
+    for (i = 0; i < a2; i = i + 1) {
+        v1 = 0x1000193 * (v1 ^ u8[a1 + i]);
+    }
+    return v1;
+```
+
+### Values
+
+Every value is a number with a fixed count of bits and without a sign. Results that do not fit
+lose their highest bits.
+
+| Text | Meaning |
+|---|---|
+| `bool`, `u8`, `u32`, `u128` | 1, 8, 32 and 128 bits. Every size up to `u512` can occur, such as `u2` |
+| `u32(x)` | `x` with 32 bits: the lowest ones, or zeros above it |
+| `s64(x)` | `x` with 64 bits, filled with its highest bit |
+| `7`, `0x811c9dc5` | A number. It has the size of what is around it |
+| `u8[x]` | The byte in memory at the address `x`. Larger values have their lowest byte first |
+| `&local_20`, `&stack_8`, `&return_address` | Places in the frame: 0x20 bytes below the address to which the function returns, 8 bytes above it, and that place itself |
+| `&m_4010` | The address 0x4010 of the database |
+
+When the operands of an operation have different sizes, the shorter ones get zeros above them.
+So `a1 + i` has 64 bits when `a1` has 64 and `i` has 32.
+
+### Operations
+
+They have the order of C. Brackets are also there where few people know that order.
+
+| Text | Meaning |
+|---|---|
+| `+`, `-`, `*`, `&`, `\|`, `^`, `~`, `<<` | As in C for numbers without a sign |
+| `/`, `%`, `<`, `<=`, `>`, `>=`, `>>` | The same |
+| `/s`, `%s`, `<s`, `<=s`, `>s`, `>=s`, `>>s` | For numbers with a sign. `>>s` repeats the highest bit |
+| `==`, `!=`, `!`, `&&`, `\|\|`, `c ? a : b` | As in C. Only what decides is calculated |
+| `join(a, b)` | The bits of `a` above those of `b` |
+| `clz(x)`, `ctz(x)`, `popcount(x)` | Zeros at the top, zeros at the bottom, and ones |
+| `parity(x)` | Whether the lowest 8 bits have an even number of ones |
+| `name<64>(x)` | An operation of which only the name is known. Equal operands give the same result of 64 bits |
+
+A shift by the size of the value or more gives 0, or the highest bit everywhere for `>>s`. A
+division by zero has no result.
+
+### Statements
+
+| Text | Meaning |
+|---|---|
+| `v1 = x;` | A variable gets a value |
+| `v1, v2 = v2, v1;` | All of them at once |
+| `u32[x] = y;` | A store |
+| `v1 = f(x, y);` | A call. Only results that something uses are there. With several of them, each one is in its own register |
+| `v1 = (*x)(y);` | The same with a calculated target |
+| `f(x, rsi: &local_30);` | The database knows no argument in RSI, but the function finds an [address of the frame](models.md#loops) there |
+| `v1 = clock();` | What an instruction gets from elsewhere, such as a counter of the processor |
+| `older = memory;`, `older.u8[x]` | All of memory as it is now, and a value from there later |
+| `return x;` | The way back to the caller |
+| `return (*x)(y);` | A jump out of the function, with the values in the registers for results |
+| `out rbx = x;` | A register that the caller expects unchanged, but is not |
+| `stop;` | The function does not go on |
+| `if`, `while`, `do`, `for`, `break`, `continue`, `goto` | As in C |
+
+A `for` counts the rounds of its loop from 0. Its variable has the same meaning everywhere in
+the loop.
+
+A variable can have no value on some ways. Then nothing depends on it there, and it can be any
+number.
+
+## What is left out
+
+| Left out | Reason |
+|---|---|
+| Stores to the frame that the function does not load again | Nobody can notice them, unless another function has an address below them |
+| Registers that are saved in the frame, and loaded from there at the end | They are the same for the caller |
+| Conditions after which everything is the same | Nothing depends on them. A condition stays when a loop ends with it and nothing limits the number of rounds |
+| Results of calls that nothing uses | The call itself stays |
+
+The numbers of stores and of conditions that are left out are counted.
+
+## From the model to the text
+
+1. **What counts.** Stores that others can see, calls, results, and the conditions that decide
+   about them. Everything else is there only when one of these needs it.
+2. **Shorter terms.** A search looks for [sums and ranges](#sums-and-ranges) that the rules for
+   terms do not find.
+3. **Variables.** A term is written where it is used. It becomes a variable when it is used
+   several times and is long, when it has another value on each way to a node, or when memory
+   has changed since. So the text grows with the number of different terms, and not with the
+   number of ways in which they use each other. A choice between ways that execution has made
+   already is a variable that gets its value on each way.
+4. **Fewer statements.** Conditions that lead to the same place become one. Copies of a variable
+   disappear, variables lose bits that nothing uses, and a value that is used once moves to its
+   use, when nothing between them changes it.
+5. **Structure.** What belongs into an `if` or a loop follows from the order in which execution
+   has to pass the nodes. That works for every function. Where neither `break` nor `continue`
+   fits, there is a `goto`.
+
+### Sums and ranges
+
+The rules for terms make each operation as short as they can. A sum that is spread over several
+operations on bits needs a search, and so does a condition whose calculation hides one
+comparison. This is `mixed` from the same file, without its first lines:
+
+| Source | Text |
+|---|---|
+| `((kind ^ 0x5a) - 0x5a + 2 * (~kind & 0x5a)) == 3` | `a3 == 0xffffff97` |
+| `(x ^ y) + 2 * (x & y)` | `a2 + a1` |
+| `(x \| 1) + (x & ~1u) + (x & 1) * 2 + (x \| 0) - (x & 1) + 1 - 1 + (~x & 1)` | `3 * a1 + ((a1 & 1) != 0 ? 0xfffffffe : 0) + 2` |
+
+| Search | How it finds a result |
+|---|---|
+| Sum, quick | Each operation of a value with a fixed number becomes a sum: `x \| 1` is `x + 1 - (x & 1)`. Then the factors of equal parts are added |
+| Sum, thorough | The search of Chernobog for [microcode](../mba/README.md), with 8 parts at most, when the quick one finds nothing |
+| Range | For a condition about one value: an example for which it holds and one for which it does not, by trying numbers or from Z3. Between both, halves lead to the two places where the condition changes |
+
+A search only guesses. **Proved:** Z3 shows for each result that it is equal for all values of
+its parts. Without that proof, or when it is not shorter, the term stays as it is. So does one
+for which a limit is reached: 400 ms for a thorough search, 200 of them for a function, and
+eight in a row without a result. The first of these limits depends on the speed of the
+computer. It can change how long a text is, but not what it means.
+
+## Proof and assumptions
+
+**Assumed:** the same as for the [model](models.md#assumptions). The text has no assumptions of
+its own.
+
+**Tested:** the text is read again and executed next to the function with the same inputs.
+Every store that others can see, every call with its target, arguments and the memory that it
+finds, every result and the way out are compared. That covers the random functions that test the
+models, with nested loops, loops with several entries, a frame, pointers that meet, calls and
+tables of jumps. A variable that is used without a value gets a random one, and the results
+have to be the same.
+
+The structure is tested alone with random graphs. Execution has to pass the same nodes in the
+same order. Expressions are tested alone with random terms of all operations.
+
+Shorter terms are tested with sums that were hidden by known equations. At least nine of ten
+have to become as short as before. Random conditions about a value of 8 bits are calculated for
+each of its values, and each one that is a range has to become one. Guesses that are wrong for
+one value of 2<sup>32</sup> have to fail in the proof.
+
+## Limits
+
+- Assumptions are not in the text.
+- A long expression that is used several times becomes a variable before the conditions behind
+  which it is used. The text can therefore load from an address although the function does not
+  do that there. The value has no effect then.
+- Functions in which many pointers can meet have long conditions about them. Single lines can
+  have thousands of characters then.
+- Names of the database are used when the caller of this part gives them. Without them, names
+  are made from addresses.
+
+## Source and tests
+
+| | |
+|---|---|
+| Structure | `src/symbolic/print/structure.cpp` |
+| What counts, and variables | `src/symbolic/print/outline.cpp` |
+| Sums and ranges | `src/symbolic/simplify/` |
+| Fewer statements | `src/symbolic/print/tidy.cpp` |
+| Text | `src/symbolic/print/writer.cpp`, `src/symbolic/print/expression.cpp` |
+| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, with the reader in `tests/symbolic_text.hpp` |

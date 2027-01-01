@@ -1,4 +1,4 @@
-[← Specifications](../README.md) · [Steps of a function](steps.md) · [Terms](terms.md) · [Records](../../records/symbolic/README.md)
+[← Specifications](../README.md) · [Steps of a function](steps.md) · [Terms](terms.md) · [Text of functions](text.md) · [Records](../../records/symbolic/README.md)
 
 # Models of functions
 

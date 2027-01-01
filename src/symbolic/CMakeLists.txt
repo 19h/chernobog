@@ -21,6 +21,11 @@ add_library(
     memory/regions.cpp
     memory/resolve.cpp
     memory/rules.cpp
+    print/expression.cpp
+    print/outline.cpp
+    print/structure.cpp
+    print/tidy.cpp
+    print/writer.cpp
     prove/question.cpp
     prove/search.cpp
     simplify/conditions.cpp
@@ -84,6 +89,9 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_symbolic_memory_tests PRIVATE chernobog_symbolic_terms
                                                                   Threads::Threads)
     add_test(NAME chernobog.symbolic_memory COMMAND chernobog_symbolic_memory_tests)
+    add_executable(chernobog_symbolic_print_tests "${_symbolic_tests}/symbolic_print_tests.cpp")
+    target_link_libraries(chernobog_symbolic_print_tests PRIVATE chernobog_symbolic_terms)
+    add_test(NAME chernobog.symbolic_print COMMAND chernobog_symbolic_print_tests)
     add_executable(chernobog_symbolic_sample_tests "${_symbolic_tests}/symbolic_sample_tests.cpp")
     target_link_libraries(chernobog_symbolic_sample_tests PRIVATE chernobog_symbolic_recordings)
     add_test(NAME chernobog.symbolic_samples COMMAND chernobog_symbolic_sample_tests
