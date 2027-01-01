@@ -71,6 +71,7 @@ The models of whole functions brought these:
 | L45 | Only some calls of a function that is called very often can be followed, so a way could seem to be missing, and a wrong proof could stay hidden | The addresses of all executed instructions are compared | A way that was recorded and is called impossible is noticed | solved: `chernobog.symbolic_functions` |
 | L46 | A model has one thread. What others change in memory meanwhile does not occur in it, such as the second round of a loop that repeats an exchange | Such places become a visible assumption, which a recording can refute | A program with two threads that disturb each other | open |
 | L47 | Code that several functions share counts for each of them, also when another one executed it | Only executions inside of the calls of the function count there | Two functions with a common end | open |
+| L48 | The database can know fewer arguments than a function has. An address in another register was then lost, and the function seemed to leave the variable there alone | A call finds addresses of the frame in all registers that the architecture has for arguments | `PyLong_FromString`, [MODELS](MODELS.md#assumptions-that-do-not-hold). The mistake "nobody reads argument registers that the database does not know" | solved: `chernobog.symbolic_explore` |
 
 ## Measures
 
