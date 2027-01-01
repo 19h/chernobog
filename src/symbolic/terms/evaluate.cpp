@@ -32,10 +32,19 @@ MaybeNumber Evaluation::find(Term root)
                 open.push_back(&of);
         if (open.size() != count)
             continue;
+        refused_.reset();
         entry.value = entry.term->bits == 0 ? std::nullopt : calculate(entry.term);
         entry.is_current = true;
-        if (!entry.value && entry.term->bits != 0)
-            unknown_.push_back(&entry);
+        if (refused_)
+        {
+            if (entry.missing == none)
+            {
+                entry.missing = uint32_t(missing_.size());
+                missing_.emplace_back();
+            }
+            refused_->entry = &entry;
+            missing_[entry.missing] = *refused_;
+        }
         if (!entry.is_linked)
             link(entry);
         open.pop_back();
@@ -86,18 +95,24 @@ void Evaluation::change(Term term)
 
 void Evaluation::forget_unknown()
 {
-    for (Entry *entry : std::exchange(unknown_, {}))
+    size_t count = 0;
+    for (const Missing &each : missing_)
     {
-        if (!entry->is_current || entry->value)
+        Entry &entry = *each.entry;
+        entry.missing = none;
+        if (!entry.is_current || entry.value)
             continue;
-        entry->is_current = false;
-        if (entry->is_watched)
-            changed_.push_back(entry->term);
-        // Others that it makes unknown are in the list, too. Memory is not.
-        for (uint32_t use = entry->first_use; use != none; use = uses_[use].next)
-            if (Entry &user = *uses_[use].user; user.term->bits == 0)
-                forget(user);
+        if (each.memory
+                ? environment_.find_byte(terms_.name_of(each.memory), each.address).has_value()
+                : calculate(entry.term).has_value())
+        {
+            forget(entry);
+            continue;
+        }
+        entry.missing = uint32_t(count);
+        missing_[count++] = each;
     }
+    missing_.resize(count);
 }
 
 void Evaluation::give(Term term, const Number &value)
@@ -135,21 +150,32 @@ MaybeNumber Evaluation::calculate(Term term)
     case Op::number:
         return terms_.number_of(term);
     case Op::input:
-        return environment_.find_input(terms_.name_of(term), term->bits);
+    case Op::named:
+    {
+        if (!is_known)
+            return std::nullopt;
+        const std::string &name = terms_.name_of(term);
+        const MaybeNumber value = term->op == Op::input
+                                      ? environment_.find_input(name, term->bits)
+                                      : environment_.find_named(name, term->bits, of);
+        if (!value)
+            refused_.emplace();
+        return value;
+    }
     case Op::address:
         return Number(term->bits, environment_.locate(term->value));
-    case Op::named:
-        return is_known ? environment_.find_named(terms_.name_of(term), term->bits, of)
-                        : std::nullopt;
     case Op::load:
     {
         const MaybeNumber &address = current(term->of[1]);
         std::vector<uint8_t> bytes(term->bits / 8u);
         for (size_t at = 0; at < bytes.size(); ++at)
         {
-            const Byte byte =
-                address ? load(term->of[0], add(*address, Number(address->bits(), at)).low())
-                        : Byte();
+            if (!address)
+                return std::nullopt;
+            const uint64_t place = add(*address, Number(address->bits(), at)).low();
+            const Byte byte = load(term->of[0], place);
+            if (byte.memory)
+                refused_ = Missing{nullptr, byte.memory, place};
             if (!byte.value)
                 return std::nullopt;
             bytes[at] = *byte.value;
@@ -205,7 +231,11 @@ Evaluation::Byte Evaluation::load(Term memory, uint64_t address)
             memory = memory->of[condition->is_zero() ? 2 : 1];
         }
         else
-            return {environment_.find_byte(terms_.name_of(memory), address)};
+        {
+            const std::optional<uint8_t> value =
+                environment_.find_byte(terms_.name_of(memory), address);
+            return {value, nullptr, value ? nullptr : memory};
+        }
 }
 
 Term Evaluation::find_cause(Term term)

@@ -84,8 +84,9 @@ class Evaluation
     struct Byte
     {
         std::optional<uint8_t> value;
-        // Otherwise the term that is not known, or nothing when it is the memory itself.
-        Term cause = nullptr;
+        // Otherwise the term that is not known, or nothing when it is the memory itself. That is
+        // the other one then.
+        Term cause = nullptr, memory = nullptr;
     };
     static constexpr uint32_t none = ~uint32_t(0);
     // When one is current, all operands are, unless it was given. When one is not, those that
@@ -97,6 +98,8 @@ class Evaluation
         bool is_current = false, is_given = false, is_watched = false;
         // Whether the operands know that it uses them.
         bool is_linked = false;
+        // In `missing_`, where it stays until the next `forget_unknown`.
+        uint32_t missing = none;
         // In `uses_`.
         uint32_t first_use = none;
     };
@@ -104,6 +107,15 @@ class Evaluation
     {
         Entry *user = nullptr;
         uint32_t next = none;
+    };
+    // A term without a value because the environment did not know something. All others without
+    // one depend on such terms.
+    struct Missing
+    {
+        Entry *entry = nullptr;
+        // For a load, the first byte that was not known.
+        Term memory = nullptr;
+        uint64_t address = 0;
     };
 
     Entry &entry_of(Term term);
@@ -118,7 +130,9 @@ class Evaluation
     // Entries stay where they are.
     std::unordered_map<Term, Entry> values_;
     std::vector<Use> uses_;
-    std::vector<Entry *> unknown_;
+    std::vector<Missing> missing_;
+    // What `calculate` has not got from the environment.
+    std::optional<Missing> refused_;
     std::vector<std::pair<Term, Number>> given_;
     std::vector<Term> changed_;
 };

@@ -95,6 +95,9 @@ struct Subject
     std::unordered_map<uint64_t, InstructionCalls> instructions;
     // Whether the last instruction of a block is over at its end.
     std::vector<bool> ends_instruction;
+    // The calls do not add to the assumptions, so that all of them have the same one.
+    const std::shared_ptr<const ModelMachine::Preparation> preparation =
+        std::make_shared<ModelMachine::Preparation>(model);
 
   private:
     bool leads_to(uint32_t block, uint64_t address, std::set<uint32_t> &seen) const
@@ -793,7 +796,7 @@ void follow(Subject &subject, const RecordedRun &run, const trace::Store &store,
 {
     ++check.followed;
     RunFollower follower(subject, run, store, check);
-    ModelMachine machine(subject.model, follower, follower.first_memory());
+    ModelMachine machine(subject.model, follower, follower.first_memory(), subject.preparation);
     const RegisterFile start =
         read_registers(subject.links, run.start, subject.code.register_bytes);
     for (const Register *each : list_large_registers(subject.code))

@@ -1212,7 +1212,7 @@ class Changing : public PartialEnvironment
     std::optional<uint8_t> find_byte(const std::string &memory, uint64_t address) override
     {
         const std::string key = key_of(memory, 0);
-        return hidden.count(key) != 0 && mix(address) % 3 != 0
+        return hidden.count(key) != 0 && mix(address) % 16 >= 5 + shown[key]
                    ? std::nullopt
                    : std::optional(numbers_of(key).byte(memory, address));
     }
@@ -1224,6 +1224,8 @@ class Changing : public PartialEnvironment
     uint64_t locate(uint64_t address) override { return RandomInputs(seed_).locate(address); }
 
     std::set<std::string> hidden;
+    // For a hidden memory, how many more of 16 bytes are known.
+    std::map<std::string, uint32_t> shown;
     std::map<std::string, uint64_t> changes;
 
   private:
@@ -1279,12 +1281,17 @@ void test_changing_values(size_t count)
                 break;
             case 2:
                 environment.hidden.insert(key);
+                environment.shown.erase(key);
                 given.erase(source);
                 kept.change(source);
                 break;
             case 3:
                 // Nothing becomes another number.
-                environment.hidden.clear();
+                if (random.happens(3))
+                    environment.hidden.clear();
+                else
+                    for (const std::string &each : environment.hidden)
+                        environment.shown[each] += 1 + random.below(3);
                 kept.forget_unknown();
                 break;
             default:
