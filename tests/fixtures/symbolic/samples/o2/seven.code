@@ -1,0 +1,71 @@
+chernobog code 1
+name seven
+architecture x86-64 64
+start 2016f0
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 160 4 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 2016f0 5
+%0 number 32 7
+%1 write %0 160
+%2 write %0 8
+%3 zero-extend 64 %0
+%4 write %3 8
+at 2016f5 1
+%5 read 64 40
+%6 load 64 %5
+%7 number 64 8
+%8 add 64 %5 %7
+%9 write %8 40
+%10 write %6 208
+%11 read 16 240
+%12 write %11 216
+computed %6
+block 2
+stop

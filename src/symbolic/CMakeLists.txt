@@ -11,6 +11,7 @@ add_library(
     explore/describe.cpp
     explore/explorer.cpp
     explore/graph.cpp
+    explore/insert.cpp
     explore/model.cpp
     explore/model_machine.cpp
     explore/split.cpp
@@ -79,6 +80,10 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_symbolic_memory_tests PRIVATE chernobog_symbolic_terms
                                                                   Threads::Threads)
     add_test(NAME chernobog.symbolic_memory COMMAND chernobog_symbolic_memory_tests)
+    add_executable(chernobog_symbolic_sample_tests "${_symbolic_tests}/symbolic_sample_tests.cpp")
+    target_link_libraries(chernobog_symbolic_sample_tests PRIVATE chernobog_symbolic_recordings)
+    add_test(NAME chernobog.symbolic_samples COMMAND chernobog_symbolic_sample_tests
+                                                     "${_symbolic_tests}/fixtures/symbolic/samples")
     add_executable(chernobog_symbolic_term_tests "${_symbolic_tests}/symbolic_term_tests.cpp")
     target_link_libraries(chernobog_symbolic_term_tests PRIVATE chernobog_symbolic_terms
                                                                 Threads::Threads)

@@ -3,6 +3,7 @@
 #include "symbolic/code/builder.hpp"
 #include "symbolic/code/text.hpp"
 #include "symbolic/explore/describe.hpp"
+#include "symbolic/explore/insert.hpp"
 #include "symbolic_runs.hpp"
 
 #include <chrono>
@@ -1088,6 +1089,382 @@ void test_flattened(size_t count)
                 split_in_frame.load(), in_frame.load());
 }
 
+// Calls of a function, and the function in their place.
+
+// Moves the blocks and the constants of a random function to other addresses.
+Code move_function(Code code)
+{
+    const uint64_t last = address_of(uint32_t(code.blocks.size())),
+                   last_constant = first_constant + code.constants.size() * 0x100;
+    const auto move = [&](uint64_t &address)
+    {
+        if ((address >= first_address && address < last) ||
+            (address >= first_constant && address < last_constant))
+            address += 0x100000;
+    };
+    move(code.start);
+    for (Block &block : code.blocks)
+    {
+        for (Mark &mark : block.marks)
+            move(mark.address);
+        for (Step &step : block.steps)
+            if (step.op == Op::address)
+                move(step.value);
+    }
+    for (Constant &constant : code.constants)
+    {
+        move(constant.address);
+        for (auto &[at, address] : constant.pointers)
+            move(address);
+    }
+    return code;
+}
+
+// Operations that refer to a list of the code.
+void add_names(Code &code, Random &random)
+{
+    for (Block &block : code.blocks)
+        if (random.happens(3))
+        {
+            Builder b(code, block);
+            const uint32_t known = b.read({random.below(first_saved) * 8, 8});
+            const uint32_t name =
+                random.happens(2) ? b.named(64, "mystery", {known}) : b.outside(64, "clock", {});
+            const uint32_t wide =
+                b.calculate(Op::multiply, b.number(random.number(128)), b.resize(name, 128));
+            b.write(random.below(first_saved) * 8, b.extract(wide, 64, 64));
+        }
+}
+
+// Every call gets an instruction of its own, and most of them go to the function at `start`.
+// Returns how many.
+size_t add_calls(Code &code, uint64_t start, Random &random)
+{
+    size_t count = 0;
+    const uint64_t first = code.blocks[0].marks[0].address;
+    const auto place_of = [&](uint32_t block) { return first + block * block_bytes; };
+    for (uint32_t number = 0; number < code.blocks.size(); ++number)
+    {
+        Block &block = code.blocks[number];
+        block.marks = {{place_of(number), 16, 0}};
+        for (uint32_t at = 0; at < block.steps.size(); ++at)
+        {
+            if (block.steps[at].op != Op::call)
+                continue;
+            Call &call = code.calls[size_t(block.steps[at].value)];
+            if (!random.happens(4))
+            {
+                block.steps[call.target].value = start;
+                // `Nested` needs them.
+                call.results.clear();
+                call.spoiled.clear();
+                ++count;
+            }
+            // The next block can begin behind the call.
+            Mark &last = block.marks.back();
+            const uint32_t next = block.end == Block::End::go ? block.targets[0].block : 0;
+            if (at + 1 == block.steps.size() && next > number)
+                last.size = uint32_t(place_of(next) - last.address);
+            else
+                block.marks.push_back({last.address + last.size, 16, at + 1});
+        }
+    }
+    check_code(code);
+    return count;
+}
+
+// A function whose instructions have addresses of their own, because it can have copies.
+struct Numbered
+{
+    explicit Numbered(const Code &function) : code(function), original(function)
+    {
+        for (uint32_t number = 0; number < code.blocks.size(); ++number)
+        {
+            std::vector<Mark> &marks = code.blocks[number].marks;
+            // Nothing comes first, so that a block that leads to itself is no instruction that
+            // repeats itself.
+            marks.insert(marks.begin(), Mark{0, 1, 0});
+            for (uint32_t at = 0; at < marks.size(); ++at)
+            {
+                marks[at].address = places.size();
+                marks[at].size = 1;
+                places.push_back({number, at});
+            }
+        }
+    }
+
+    Code code;
+    const Code &original;
+    std::vector<Position> places;
+};
+
+// Executes one instruction after the other, and follows calls of one function.
+class Nested : public Direct
+{
+  public:
+    Nested(const Subject &subject, const Numbered &callee, Inputs &inputs, Trace &trace,
+           uint64_t seed)
+        : Direct(subject, inputs, trace, Random{mix(seed + 2)}), subject_(subject), callee_(callee),
+          inputs_(inputs), trace_(trace), registers(subject.code.register_bytes)
+    {
+        for (size_t at = 0; at < subject.registers.size(); ++at)
+            registers.write(subject.registers[at]->place.offset, inputs.registers[at]);
+    }
+
+    // Until it leaves the function, or cannot go on.
+    void run(const Numbered &function)
+    {
+        for (Position at;;)
+        {
+            const Block &block = function.original.blocks[at.block];
+            if (at.mark != 0)
+            {
+                if (trace_.real_visits == most_instructions)
+                {
+                    is_over_ = true;
+                    return;
+                }
+                ++trace_.real_visits;
+                next_ = block.marks[at.mark - 1].address + block.marks[at.mark - 1].size;
+            }
+            const Outcome outcome = Machine(function.code, *this, registers).execute(at);
+            if (is_over_ || trace_.is_unknown)
+                return;
+            if (outcome.kind == Outcome::Kind::instruction)
+            {
+                at = function.places[size_t(outcome.next)];
+                continue;
+            }
+            trace_.has_stopped = outcome.kind == Outcome::Kind::stop;
+            trace_.is_unknown = outcome.kind == Outcome::Kind::unknown;
+            if (outcome.kind != Outcome::Kind::computed)
+            {
+                is_over_ = true;
+                return;
+            }
+            const auto target = std::find_if(
+                block.targets.begin(), block.targets.end(),
+                [&](const Block::Target &each)
+                {
+                    return locate(function.original.blocks[each.block].marks[0].address) ==
+                           outcome.next;
+                });
+            if (target == block.targets.end())
+            {
+                trace_.next = outcome.next;
+                return;
+            }
+            at = {target->block, 0};
+        }
+    }
+
+    void call(const Call &call, const MaybeNumber &target,
+              const std::vector<MaybeNumber> &arguments, RegisterFile &file) override
+    {
+        if (!target || target->low() != locate(callee_.original.start))
+        {
+            Direct::call(call, target, arguments, file);
+            return;
+        }
+        const uint64_t back = locate(next_);
+        const Number stack = subtract(*file.read(subject_.stack()), Number(64, 8));
+        file.write(subject_.stack().offset, stack);
+        store(stack, Number(64, back), 64);
+        if (trace_.is_unknown)
+            return;
+        run(callee_);
+        // It can also leave for another place.
+        if (trace_.next == back)
+            trace_.next.reset();
+        else
+            is_over_ = true;
+        returned += !is_over_;
+    }
+
+    size_t returned = 0;
+
+  private:
+    static constexpr size_t most_instructions = 400;
+
+    const Subject &subject_;
+    const Numbered &callee_;
+    Inputs &inputs_;
+    Trace &trace_;
+    // Where the instruction ends.
+    uint64_t next_ = 0;
+    bool is_over_ = false;
+
+  public:
+    RegisterFile registers;
+};
+
+// The function with the copies does the same as the calls.
+void test_inserted(size_t count)
+{
+    Numbers numbers;
+    std::atomic<size_t> functions{0}, calls{0}, runs{0}, returned{0}, unknown{0};
+    for_each(
+        count,
+        [&](size_t at)
+        {
+            const uint64_t seed = at + 1;
+            const std::string name = "inserted function " + std::to_string(seed);
+            Random random{mix(seed + 77)};
+            Code caller = Writer(seed).write(),
+                 callee = move_function(Writer(seed + count).write());
+            add_names(caller, random);
+            add_names(callee, random);
+            // It can call itself.
+            add_calls(callee, random.happens(2) ? callee.start : 0x9000, random);
+            const size_t calls_of_function = add_calls(caller, callee.start, random);
+            const std::optional<Code> inserted = insert_function(caller, callee);
+            check(inserted.has_value() == (calls_of_function != 0),
+                  name + ": whether the calls are replaced");
+            if (!inserted)
+                return;
+            ++functions;
+            calls += calls_of_function;
+            const Subject subject(*inserted);
+            const Numbered with_calls(caller), with_copies(*inserted), called(callee);
+            for (uint64_t run = 1; run <= 12; ++run)
+            {
+                const uint64_t input = mix(seed * 1000 + run);
+                Inputs inputs(subject, input), same_inputs(subject, input);
+                Trace expected, trace;
+                Nested right(subject, called, inputs, expected, input),
+                    other(subject, called, same_inputs, trace, input);
+                right.run(with_calls);
+                other.run(with_copies);
+                const std::string title = name + ", input " + std::to_string(run);
+                ++runs;
+                returned += right.returned;
+                if (!check(expected.is_unknown == trace.is_unknown, title + " ends elsewhere"))
+                    continue;
+                // What happens then is not defined.
+                unknown += trace.is_unknown;
+                if (trace.is_unknown)
+                    continue;
+                check(expected.next == trace.next && expected.has_stopped == trace.has_stopped &&
+                          expected.real_visits == trace.real_visits,
+                      title + " goes another way");
+                check(right.memory->changes() == other.memory->changes(),
+                      title + " has other memory");
+                for (const Register *each : subject.registers)
+                    check(right.registers.read(each->place) == other.registers.read(each->place),
+                          title + ": " + each->name + " is different");
+                bool is_same = expected.calls.size() == trace.calls.size();
+                for (size_t call = 0; is_same && call < trace.calls.size(); ++call)
+                    is_same = expected.calls[call].arguments == trace.calls[call].arguments;
+                check(is_same, title + " calls something else");
+            }
+            if (seed % 5 == 0)
+                test_function(subject, name, seed, 4, 100, numbers);
+        });
+    print(numbers);
+    std::printf("%zu functions with copies for %zu calls: %zu of %zu runs are the same, and %zu "
+                "calls returned\n",
+                functions.load(), calls.load(), runs.load() - unknown.load(), runs.load(),
+                returned.load());
+    check(functions * 3 > count && unknown * 4 < runs && returned * 2 > runs,
+          "too few calls are executed");
+}
+
+// Calls that cannot be replaced.
+void test_not_inserted()
+{
+    const auto end = [](Builder &b, Block &block)
+    {
+        const uint32_t stack = b.read({stack_offset, 8});
+        b.write(stack_offset, b.move(stack, 8));
+        block.end = Block::End::computed;
+        block.value = b.load(stack, 64);
+    };
+    Code square = make_code("square", 1);
+    {
+        Builder b(square, square.blocks[0]);
+        const uint32_t value = b.read({8, 8});
+        b.write(0, b.calculate(Op::multiply, value, value));
+        end(b, square.blocks[0]);
+    }
+    square = move_function(std::move(square));
+    // A call in an instruction of its own, and what somebody adds in front of it or after it.
+    using Add = std::function<void(Builder &)>;
+    const auto call = [&](const Add &before, const Add &in, const Add &after, bool is_direct = true)
+    {
+        Code code = make_code("caller", 1);
+        Block &block = code.blocks[0];
+        Builder b(code, block);
+        before(b);
+        const uint32_t first = uint32_t(b.count());
+        Call called;
+        called.target = is_direct ? b.address(square.start) : b.read({0, 8});
+        called.results = {{0, 8}};
+        b.call(std::move(called));
+        in(b);
+        const uint32_t next = uint32_t(b.count());
+        after(b);
+        end(b, block);
+        block.marks = {{0x1000, 4, 0}, {0x1004, 5, first}, {0x1009, 1, next}};
+        check_code(code);
+        return code;
+    };
+    const Add nothing = [](Builder &) {};
+    uint32_t kept = 0;
+    const Add keep = [&](Builder &b) { kept = b.read({16, 8}); },
+              keep_number = [&](Builder &b) { kept = b.number(64, 5); },
+              use = [&](Builder &b) { b.write(24, kept); };
+    check(insert_function(call(nothing, nothing, nothing), square).has_value(), "a call");
+    check(insert_function(call(keep_number, nothing, use), square).has_value(),
+          "a number from before the call");
+    check(!insert_function(call(keep, nothing, use), square), "a value from before the call");
+    check(!insert_function(call(keep, use, nothing), square), "more in the same instruction");
+    check(!insert_function(call(nothing, nothing, nothing, false), square), "an unknown target");
+    check(!insert_function(square, square), "no call");
+
+    Code jump = square;
+    Builder b(jump, jump.blocks[0]);
+    jump.blocks[0].value = b.address(0x9000);
+    check(!insert_function(call(nothing, nothing, nothing), jump), "a jump to another function");
+
+    Code other = square;
+    other.architecture = "x86";
+    check(!insert_function(call(nothing, nothing, nothing), other), "another processor");
+
+    // Both functions know a part of the same table.
+    Code caller = call(nothing, nothing, nothing);
+    const auto add_table = [](Code &code, uint64_t address, uint32_t size)
+    {
+        Constant table;
+        table.address = address;
+        for (uint32_t at = 0; at < size; ++at)
+            table.bytes.push_back(uint8_t(address + at));
+        if (address <= 0x8010 && address + size >= 0x8018)
+            table.pointers[uint32_t(0x8010 - address)] = 0x1234;
+        code.constants.push_back(std::move(table));
+    };
+    for (uint64_t address = 0x7ff0; address <= 0x8030; address += 8)
+        for (uint32_t size = 8; size <= 0x40; size += 8)
+        {
+            Code first = caller, second = square;
+            add_table(first, 0x8000, 0x20);
+            add_table(second, address, size);
+            const std::optional<Code> both = insert_function(first, second);
+            if (!check(both.has_value(), "two tables"))
+                continue;
+            for (uint64_t at = 0x7fe0; at < 0x8080; at += 8)
+            {
+                const std::optional<ConstantValue> found = read_constant(*both, at, 64),
+                                                   one = read_constant(first, at, 64),
+                                                   two = read_constant(second, at, 64);
+                const std::optional<ConstantValue> &wanted = one ? one : two;
+                check(found.has_value() == wanted.has_value() &&
+                          (!found || (found->number == wanted->number &&
+                                      found->is_address == wanted->is_address)),
+                      "two tables at " + std::to_string(address) + " and " + std::to_string(at));
+            }
+        }
+}
+
 Code read(const std::filesystem::path &path)
 {
     std::ifstream file(path, std::ios::binary);
@@ -1261,6 +1638,8 @@ int main(int count, char **arguments)
         test_shapes();
         test_random(all.empty() ? 5000 : 100000);
         test_flattened(all.empty() ? 1000 : 20000);
+        test_not_inserted();
+        test_inserted(all.empty() ? 2000 : 40000);
     }
     if (failures)
     {

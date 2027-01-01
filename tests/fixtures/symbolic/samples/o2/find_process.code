@@ -1,0 +1,138 @@
+chernobog code 1
+name find_process
+architecture x86-64 64
+start 2016e0
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 160 4 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 2016e0 5
+%0 number 32 27
+%1 write %0 160
+%2 write %0 8
+%3 zero-extend 64 %0
+%4 write %3 8
+at 2016e5 2
+%5 number 32 0
+%6 write %5 56
+%7 number 8 0
+%8 write %7 0
+%9 number 8 0
+%10 write %9 3
+%11 number 32 0
+%12 equal 1 %5 %11
+%13 zero-extend 8 %12
+%14 write %13 1
+%15 number 32 0
+%16 subtract 32 %5 %15
+%17 parity 1 %16
+%18 zero-extend 8 %17
+%19 write %18 4
+%20 extract 1 %5 31
+%21 zero-extend 8 %20
+%22 write %21 2
+%23 zero-extend 64 %5
+%24 write %23 56
+at 2016e7 2
+%25 number 32 0
+%26 write %25 64
+%27 number 8 0
+%28 write %27 0
+%29 number 8 0
+%30 write %29 3
+%31 number 32 0
+%32 equal 1 %25 %31
+%33 zero-extend 8 %32
+%34 write %33 1
+%35 number 32 0
+%36 subtract 32 %25 %35
+%37 parity 1 %36
+%38 zero-extend 8 %37
+%39 write %38 4
+%40 extract 1 %25 31
+%41 zero-extend 8 %40
+%42 write %41 2
+%43 zero-extend 64 %25
+%44 write %43 64
+at 2016e9 2
+%45 number 32 0
+%46 write %45 16
+%47 number 8 0
+%48 write %47 0
+%49 number 8 0
+%50 write %49 3
+%51 number 32 0
+%52 equal 1 %45 %51
+%53 zero-extend 8 %52
+%54 write %53 1
+%55 number 32 0
+%56 subtract 32 %45 %55
+%57 parity 1 %56
+%58 zero-extend 8 %57
+%59 write %58 4
+%60 extract 1 %45 31
+%61 zero-extend 8 %60
+%62 write %61 2
+%63 zero-extend 64 %45
+%64 write %63 16
+at 2016eb 2
+%65 call system sys_getpid spoiled 24 8 spoiled 96 8
+%66 outside 64 sys_getpid.result
+%67 write %66 8
+at 2016ed 1
+%68 read 64 40
+%69 load 64 %68
+%70 number 64 8
+%71 add 64 %68 %70
+%72 write %71 40
+%73 write %69 208
+%74 read 16 240
+%75 write %74 216
+computed %69
+block 2
+stop

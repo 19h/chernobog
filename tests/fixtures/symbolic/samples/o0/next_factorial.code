@@ -1,0 +1,204 @@
+chernobog code 1
+name next_factorial
+architecture x86-64 64
+start 201530
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 144 8 t0
+temporary 160 8 t1
+temporary 192 8 t3
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 248 2 ss
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201530 1
+%0 read 64 48
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 201531 3
+%6 read 64 40
+%7 write %6 48
+at 201534 4
+%8 read 64 40
+%9 number 64 10
+%10 subtract 64 %8 %9
+%11 below 1 %8 %9
+%12 less 1 %8 %9
+%13 extract 1 %10 63
+%14 xor 1 %13 %12
+%15 zero-extend 8 %11
+%16 write %15 0
+%17 zero-extend 8 %14
+%18 write %17 3
+%19 number 64 0
+%20 equal 1 %10 %19
+%21 zero-extend 8 %20
+%22 write %21 1
+%23 extract 1 %10 63
+%24 zero-extend 8 %23
+%25 write %24 2
+%26 parity 1 %10
+%27 zero-extend 8 %26
+%28 write %27 4
+%29 write %10 40
+at 201538 4
+%30 read 64 56
+%31 write %30 144
+%32 read 64 48
+%33 write %32 208
+%34 read 16 248
+%35 write %34 216
+%36 number 64 8
+%37 subtract 64 %32 %36
+%38 write %37 208
+%39 store %37 %30
+at 20153c 4
+%40 read 64 48
+%41 write %40 208
+%42 read 16 248
+%43 write %42 216
+%44 number 64 8
+%45 subtract 64 %40 %44
+%46 write %45 208
+%47 load 64 %45
+%48 write %47 160
+%49 write %47 56
+at 201540 4
+%50 number 64 1
+%51 write %50 160
+%52 read 64 56
+%53 add 64 %50 %52
+%54 below 1 %53 %50
+%55 zero-extend 8 %54
+%56 write %55 0
+%57 not 64 %52
+%58 less 1 %57 %50
+%59 add 64 %50 %52
+%60 extract 1 %59 63
+%61 not 1 %58
+%62 xor 1 %60 %61
+%63 zero-extend 8 %62
+%64 write %63 3
+%65 add 64 %50 %52
+%66 write %65 192
+%67 number 64 0
+%68 equal 1 %65 %67
+%69 zero-extend 8 %68
+%70 write %69 1
+%71 number 64 0
+%72 subtract 64 %65 %71
+%73 parity 1 %72
+%74 zero-extend 8 %73
+%75 write %74 4
+%76 extract 1 %65 63
+%77 zero-extend 8 %76
+%78 write %77 2
+%79 write %65 56
+at 201544 5
+%80 number 64 201549
+%81 write %80 192
+%82 read 16 240
+%83 write %82 216
+%84 address 64 2014e0
+%85 write %84 208
+%86 address 64 2014e0
+%87 read 64 56
+%88 read 64 64
+%89 read 64 16
+%90 read 64 24
+%91 read 64 72
+%92 read 64 80
+%93 call function factorial %86 argument %87 % argument %88 % argument %89 % argument %90 % argument %91 % argument %92 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+go
+to 2
+block 2
+at 201549 4
+%0 read 64 40
+%1 number 64 10
+%2 add 64 %0 %1
+%3 below 1 %2 %0
+%4 not 64 %1
+%5 less 1 %4 %0
+%6 not 1 %5
+%7 extract 1 %2 63
+%8 xor 1 %7 %6
+%9 zero-extend 8 %3
+%10 write %9 0
+%11 zero-extend 8 %8
+%12 write %11 3
+%13 number 64 0
+%14 equal 1 %2 %13
+%15 zero-extend 8 %14
+%16 write %15 1
+%17 extract 1 %2 63
+%18 zero-extend 8 %17
+%19 write %18 2
+%20 parity 1 %2
+%21 zero-extend 8 %20
+%22 write %21 4
+%23 write %2 40
+at 20154d 1
+%24 read 64 40
+%25 load 64 %24
+%26 number 64 8
+%27 add 64 %24 %26
+%28 write %27 40
+%29 write %25 48
+at 20154e 1
+%30 read 64 40
+%31 load 64 %30
+%32 number 64 8
+%33 add 64 %30 %32
+%34 write %33 40
+%35 write %31 208
+%36 read 16 240
+%37 write %36 216
+computed %31
+block 3
+stop

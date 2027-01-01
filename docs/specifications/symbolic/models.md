@@ -97,6 +97,17 @@ These are new values. Whether the function goes on after it is told by the steps
 A load from [memory that never changes](steps.md#memory-that-never-changes) is a number when
 its address is one. No store and no call matters for it.
 
+### A function in the place of its calls
+
+`insert_function` copies the blocks of a called function to each of its calls. The processor
+puts the address behind the call on the stack, and the copy does the same. It returns to the
+address that it finds there, as the function does. So when a function changes where it
+returns to, the model shows that.
+
+Calls inside the copy stay calls. So does every call when the function is not known, when it
+ends with a jump to another function, or when the instruction of the call does something else
+afterwards.
+
 ## Jumps through tables
 
 The target of such a jump is a load whose address has an index. When the range of the index is
@@ -239,6 +250,14 @@ were put into one loop get their order back. In all of them where a register has
 no block has to go through the loop anymore. The split function and the one in a loop execute
 the same blocks, with the same registers after each one.
 
+A random function with calls of another one, which can also call itself, is executed with and
+without copies. Registers, memory, calls and the way out are the same.
+
+The functions of `samples.c` are compared with their source, without optimization and with it.
+For those without loops, Z3 proves that the result is the same for every input, and that
+nothing else can happen. It also proves one round of a loop over a buffer. Loops in loops are
+executed next to the source, with random sizes and with buffers that share bytes.
+
 The models of eight functions were compared with three recordings of their program. Then one
 step of the code was changed at a time, and a model made from it. 430 of 585 such models
 contradict a recorded call. The others have the same result for the recorded inputs, such as
@@ -264,6 +283,7 @@ an overflow that never happens.
 | The values of an index | `src/symbolic/explore/cases.cpp` |
 | Questions about ways | `src/symbolic/explore/ways.cpp` |
 | Copies of loops | `src/symbolic/explore/split.cpp` |
+| A function in the place of its calls | `src/symbolic/explore/insert.cpp` |
 | All of it, until nothing changes | `src/symbolic/explore/describe.cpp` |
 | Execution of a model with numbers | `src/symbolic/explore/model_machine.cpp` |
 | Memory after calls and loops | `src/symbolic/memory/changes.cpp` |
@@ -271,4 +291,5 @@ an overflow that never happens.
 | Their comparison with a model | `src/symbolic/recordings/function_check.cpp` |
 | Test with recordings | `chernobog.symbolic_functions`. The option `--missed` lists changed steps whose model does not contradict a recording. `chernobog_symbolic_check --models` compares [other programs](../../development/testing.md#models-of-functions-against-recordings) |
 | Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible. `--questions` after that tells how long each question took, and how it was answered |
+| Test with sources | `chernobog.symbolic_samples`, for [`samples.c`](../../../tests/fixtures/symbolic/README.md) |
 | Mistakes | [`tests/symbolic_mistakes.py`](../../development/testing.md#mistakes-on-purpose) |

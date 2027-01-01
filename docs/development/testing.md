@@ -38,6 +38,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.symbolic_terms`, `chernobog.symbolic_memory` | [Terms](../specifications/symbolic/terms.md): Z3 proves the rules, random programs, places that can be the same, questions with too little memory, solutions that are none, and those that are found without Z3 |
 | `chernobog.symbolic_explore` | [Models of functions](../specifications/symbolic/models.md): random functions with loops, a frame, calls and tables are executed next to their models, also without the ways that Z3 excludes, and after all blocks were put into one loop |
 | `chernobog.symbolic_functions` | [Models against recordings](../specifications/symbolic/models.md#comparison-with-recorded-calls): recorded calls, also when a part was left out, and models with mistakes |
+| `chernobog.symbolic_samples` | [Functions of known meaning](../../tests/fixtures/symbolic/README.md), with and without optimization: Z3 proves that their models are what the source says, and loops are executed next to the source |
 | `chernobog.trace_boundary` | No code that proves something uses a recording, and none that changes the program uses formulas. The headers of the reader can be used with those of IDA |
 | `chernobog.trace_cli` | `chernobog-trace` |
 | `chernobog.trace_timeline`, `chernobog.trace_cursor`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows`, `chernobog.trace_evidence_window` | Python part of the windows, without IDA |
@@ -182,6 +183,9 @@ something is not known.
 build/src/symbolic/chernobog_symbolic_check --program PROGRAM \
     --functions DIRECTORY/functions --models --recording program.rxt
 ```
+
+It writes how long each function took. With `--part 2/8`, it takes the second of eight parts of
+a large program.
 
 ### Every kind of instruction
 

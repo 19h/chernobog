@@ -1,0 +1,1285 @@
+chernobog code 1
+name multiply
+architecture x86-64 64
+start 201450
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 144 8 t0
+temporary 160 8 t1
+temporary 176 8 t2
+temporary 192 8 t3
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 248 2 ss
+register 256 2 ds
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201450 2
+%0 read 32 24
+%1 write %0 144
+%2 and 32 %0 %0
+%3 write %2 144
+%4 number 8 0
+%5 write %4 0
+%6 number 8 0
+%7 write %6 3
+%8 number 32 0
+%9 equal 1 %2 %8
+%10 zero-extend 8 %9
+%11 write %10 1
+%12 number 32 0
+%13 subtract 32 %2 %12
+%14 parity 1 %13
+%15 zero-extend 8 %14
+%16 write %15 4
+%17 extract 1 %2 31
+%18 zero-extend 8 %17
+%19 write %18 2
+at 201452 6
+%20 read 16 240
+%21 write %20 216
+%22 address 64 201538
+%23 write %22 208
+%24 read 8 1
+%25 number 8 0
+%26 equal 1 %24 %25
+%27 not 1 %26
+branch %27
+to 14
+to 2
+block 2
+at 201458 1
+%0 read 64 48
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 201459 2
+%6 read 64 128
+%7 read 64 40
+%8 number 64 8
+%9 subtract 64 %7 %8
+%10 store %9 %6
+%11 write %9 40
+at 20145b 2
+%12 read 64 120
+%13 read 64 40
+%14 number 64 8
+%15 subtract 64 %13 %14
+%16 store %15 %12
+%17 write %15 40
+at 20145d 2
+%18 read 64 112
+%19 read 64 40
+%20 number 64 8
+%21 subtract 64 %19 %20
+%22 store %21 %18
+%23 write %21 40
+at 20145f 2
+%24 read 64 104
+%25 read 64 40
+%26 number 64 8
+%27 subtract 64 %25 %26
+%28 store %27 %24
+%29 write %27 40
+at 201461 1
+%30 read 64 32
+%31 read 64 40
+%32 number 64 8
+%33 subtract 64 %31 %32
+%34 store %33 %30
+%35 write %33 40
+at 201462 2
+%36 read 32 24
+%37 write %36 8
+%38 zero-extend 64 %36
+%39 write %38 8
+at 201464 3
+%40 read 32 8
+%41 write %40 72
+%42 zero-extend 64 %40
+%43 write %42 72
+at 201467 4
+%44 number 32 fffffffe
+%45 write %44 160
+%46 read 32 72
+%47 and 32 %44 %46
+%48 write %47 72
+%49 number 8 0
+%50 write %49 0
+%51 number 8 0
+%52 write %51 3
+%53 number 32 0
+%54 equal 1 %47 %53
+%55 zero-extend 8 %54
+%56 write %55 1
+%57 number 32 0
+%58 subtract 32 %47 %57
+%59 parity 1 %58
+%60 zero-extend 8 %59
+%61 write %60 4
+%62 extract 1 %47 31
+%63 zero-extend 8 %62
+%64 write %63 2
+%65 zero-extend 64 %47
+%66 write %65 72
+at 20146b 4
+%67 read 64 24
+%68 write %67 160
+%69 add 64 %67 %67
+%70 write %69 160
+%71 extract 32 %69 0
+%72 write %71 80
+%73 zero-extend 64 %71
+%74 write %73 80
+at 20146f 9
+%75 number 64 0
+%76 write %75 160
+%77 write %75 144
+%78 read 64 40
+%79 write %78 208
+%80 read 16 248
+%81 write %80 216
+%82 number 64 10
+%83 subtract 64 %78 %82
+%84 write %83 208
+%85 store %83 %75
+at 201478 3
+%86 number 32 0
+%87 write %86 96
+%88 number 8 0
+%89 write %88 0
+%90 number 8 0
+%91 write %90 3
+%92 number 32 0
+%93 equal 1 %86 %92
+%94 zero-extend 8 %93
+%95 write %94 1
+%96 number 32 0
+%97 subtract 32 %86 %96
+%98 parity 1 %97
+%99 zero-extend 8 %98
+%100 write %99 4
+%101 extract 1 %86 31
+%102 zero-extend 8 %101
+%103 write %102 2
+%104 zero-extend 64 %86
+%105 write %104 96
+at 20147b 2
+%106 read 16 240
+%107 write %106 216
+%108 address 64 20149e
+%109 write %108 208
+go
+to 4
+block 3
+at 201480 5
+%0 read 64 40
+%1 write %0 208
+%2 read 16 248
+%3 write %2 216
+%4 number 64 4
+%5 subtract 64 %0 %4
+%6 write %5 208
+%7 load 32 %5
+%8 write %7 160
+%9 write %7 96
+%10 zero-extend 64 %7
+%11 write %10 96
+at 201485 3
+%12 number 32 1
+%13 read 32 96
+%14 not 32 %13
+%15 less 1 %14 %12
+%16 add 32 %12 %13
+%17 extract 1 %16 31
+%18 not 1 %15
+%19 xor 1 %17 %18
+%20 zero-extend 8 %19
+%21 write %20 3
+%22 number 32 1
+%23 add 32 %13 %22
+%24 write %23 96
+%25 number 32 0
+%26 equal 1 %23 %25
+%27 zero-extend 8 %26
+%28 write %27 1
+%29 number 32 0
+%30 subtract 32 %23 %29
+%31 parity 1 %30
+%32 zero-extend 8 %31
+%33 write %32 4
+%34 extract 1 %23 31
+%35 zero-extend 8 %34
+%36 write %35 2
+%37 zero-extend 64 %23
+%38 write %37 96
+at 201488 5
+%39 read 64 40
+%40 write %39 208
+%41 read 16 248
+%42 write %41 216
+%43 number 64 10
+%44 subtract 64 %39 %43
+%45 write %44 208
+%46 load 64 %44
+%47 write %46 160
+%48 write %46 88
+at 20148d 3
+%49 read 32 24
+%50 read 32 88
+%51 add 32 %49 %50
+%52 below 1 %51 %49
+%53 zero-extend 8 %52
+%54 write %53 0
+%55 not 32 %50
+%56 less 1 %55 %49
+%57 add 32 %49 %50
+%58 extract 1 %57 31
+%59 not 1 %56
+%60 xor 1 %58 %59
+%61 zero-extend 8 %60
+%62 write %61 3
+%63 add 32 %49 %50
+%64 write %63 192
+%65 number 32 0
+%66 equal 1 %63 %65
+%67 zero-extend 8 %66
+%68 write %67 1
+%69 number 32 0
+%70 subtract 32 %63 %69
+%71 parity 1 %70
+%72 zero-extend 8 %71
+%73 write %72 4
+%74 extract 1 %63 31
+%75 zero-extend 8 %74
+%76 write %75 2
+%77 write %63 88
+%78 zero-extend 64 %63
+%79 write %78 88
+at 201490 5
+%80 read 64 88
+%81 write %80 144
+%82 read 64 40
+%83 write %82 208
+%84 read 16 248
+%85 write %84 216
+%86 number 64 10
+%87 subtract 64 %82 %86
+%88 write %87 208
+%89 store %87 %80
+at 201495 3
+%90 read 32 96
+%91 write %90 144
+%92 read 32 24
+%93 below 1 %90 %92
+%94 zero-extend 8 %93
+%95 write %94 0
+%96 subtract 32 %90 %92
+%97 extract 1 %96 31
+%98 less 1 %90 %92
+%99 xor 1 %97 %98
+%100 zero-extend 8 %99
+%101 write %100 3
+%102 subtract 32 %90 %92
+%103 write %102 144
+%104 number 32 0
+%105 equal 1 %102 %104
+%106 zero-extend 8 %105
+%107 write %106 1
+%108 number 32 0
+%109 subtract 32 %102 %108
+%110 parity 1 %109
+%111 zero-extend 8 %110
+%112 write %111 4
+%113 extract 1 %102 31
+%114 zero-extend 8 %113
+%115 write %114 2
+at 201498 6
+%116 read 16 240
+%117 write %116 216
+%118 address 64 20152e
+%119 write %118 208
+%120 read 8 1
+%121 number 8 0
+%122 equal 1 %120 %121
+%123 not 1 %122
+branch %123
+to 13
+to 4
+block 4
+at 20149e 5
+%0 read 32 96
+%1 write %0 144
+%2 read 64 40
+%3 write %2 208
+%4 read 16 248
+%5 write %4 216
+%6 number 64 4
+%7 subtract 64 %2 %6
+%8 write %7 208
+%9 store %7 %0
+at 2014a3 3
+%10 read 32 96
+%11 write %10 32
+%12 zero-extend 64 %10
+%13 write %12 32
+at 2014a6 3
+%14 read 32 32
+%15 write %14 176
+%16 read 32 24
+%17 write %16 192
+%18 sign-extend 64 %14
+%19 write %18 176
+%20 sign-extend 64 %16
+%21 write %20 192
+%22 multiply 64 %20 %18
+%23 write %22 176
+%24 extract 32 %22 0
+%25 write %24 32
+%26 extract 32 %22 0
+%27 sign-extend 64 %26
+%28 write %27 192
+%29 equal 1 %22 %27
+%30 not 1 %29
+%31 zero-extend 8 %30
+%32 write %31 0
+%33 equal 1 %22 %27
+%34 not 1 %33
+%35 zero-extend 8 %34
+%36 write %35 3
+%37 undefined 8
+%38 write %37 1
+%39 undefined 8
+%40 write %39 2
+%41 undefined 8
+%42 write %41 4
+%43 zero-extend 64 %24
+%44 write %43 32
+at 2014a9 3
+%45 number 32 0
+%46 write %45 120
+%47 number 8 0
+%48 write %47 0
+%49 number 8 0
+%50 write %49 3
+%51 number 32 0
+%52 equal 1 %45 %51
+%53 zero-extend 8 %52
+%54 write %53 1
+%55 number 32 0
+%56 subtract 32 %45 %55
+%57 parity 1 %56
+%58 zero-extend 8 %57
+%59 write %58 4
+%60 extract 1 %45 31
+%61 zero-extend 8 %60
+%62 write %61 2
+%63 zero-extend 64 %45
+%64 write %63 120
+at 2014ac 2
+%65 read 16 240
+%66 write %65 216
+%67 address 64 2014dc
+%68 write %67 208
+go
+to 8
+block 5
+at 2014b0 2
+%0 number 32 0
+%1 write %0 48
+%2 number 8 0
+%3 write %2 0
+%4 number 8 0
+%5 write %4 3
+%6 number 32 0
+%7 equal 1 %0 %6
+%8 zero-extend 8 %7
+%9 write %8 1
+%10 number 32 0
+%11 subtract 32 %0 %10
+%12 parity 1 %11
+%13 zero-extend 8 %12
+%14 write %13 4
+%15 extract 1 %0 31
+%16 zero-extend 8 %15
+%17 write %16 2
+%18 zero-extend 64 %0
+%19 write %18 48
+go
+to 6
+block 6
+at 2014b2 3
+%0 read 32 48
+%1 write %0 104
+%2 zero-extend 64 %0
+%3 write %2 104
+at 2014b5 4
+%4 read 64 128
+%5 write %4 160
+%6 read 64 32
+%7 add 64 %6 %4
+%8 write %7 160
+%9 extract 32 %7 0
+%10 write %9 112
+%11 zero-extend 64 %9
+%12 write %11 112
+at 2014b9 4
+%13 read 32 128
+%14 write %13 176
+%15 read 32 24
+%16 write %15 192
+%17 sign-extend 64 %13
+%18 write %17 176
+%19 sign-extend 64 %15
+%20 write %19 192
+%21 multiply 64 %19 %17
+%22 write %21 176
+%23 extract 32 %21 0
+%24 write %23 128
+%25 extract 32 %21 0
+%26 sign-extend 64 %25
+%27 write %26 192
+%28 equal 1 %21 %26
+%29 not 1 %28
+%30 zero-extend 8 %29
+%31 write %30 0
+%32 equal 1 %21 %26
+%33 not 1 %32
+%34 zero-extend 8 %33
+%35 write %34 3
+%36 undefined 8
+%37 write %36 1
+%38 undefined 8
+%39 write %38 2
+%40 undefined 8
+%41 write %40 4
+%42 zero-extend 64 %23
+%43 write %42 128
+at 2014bd 3
+%44 read 32 120
+%45 read 32 128
+%46 add 32 %44 %45
+%47 below 1 %46 %44
+%48 zero-extend 8 %47
+%49 write %48 0
+%50 not 32 %45
+%51 less 1 %50 %44
+%52 add 32 %44 %45
+%53 extract 1 %52 31
+%54 not 1 %51
+%55 xor 1 %53 %54
+%56 zero-extend 8 %55
+%57 write %56 3
+%58 add 32 %44 %45
+%59 write %58 192
+%60 number 32 0
+%61 equal 1 %58 %60
+%62 zero-extend 8 %61
+%63 write %62 1
+%64 number 32 0
+%65 subtract 32 %58 %64
+%66 parity 1 %65
+%67 zero-extend 8 %66
+%68 write %67 4
+%69 extract 1 %58 31
+%70 zero-extend 8 %69
+%71 write %70 2
+%72 write %58 128
+%73 zero-extend 64 %58
+%74 write %73 128
+at 2014c0 4
+%75 read 64 128
+%76 write %75 208
+%77 number 64 4
+%78 multiply 64 %77 %75
+%79 write %78 208
+%80 read 64 16
+%81 add 64 %80 %78
+%82 write %81 208
+%83 read 16 256
+%84 write %83 216
+%85 load 32 %81
+%86 write %85 160
+%87 write %85 48
+%88 zero-extend 64 %85
+%89 write %88 48
+at 2014c4 5
+%90 read 64 112
+%91 write %90 208
+%92 number 64 4
+%93 multiply 64 %92 %90
+%94 write %93 208
+%95 read 64 64
+%96 add 64 %95 %93
+%97 write %96 208
+%98 read 16 256
+%99 write %98 216
+%100 load 32 %96
+%101 write %100 160
+%102 read 32 48
+%103 write %102 176
+%104 write %100 192
+%105 sign-extend 64 %102
+%106 write %105 176
+%107 sign-extend 64 %100
+%108 write %107 192
+%109 multiply 64 %107 %105
+%110 write %109 176
+%111 extract 32 %109 0
+%112 write %111 48
+%113 extract 32 %109 0
+%114 sign-extend 64 %113
+%115 write %114 192
+%116 equal 1 %109 %114
+%117 not 1 %116
+%118 zero-extend 8 %117
+%119 write %118 0
+%120 equal 1 %109 %114
+%121 not 1 %120
+%122 zero-extend 8 %121
+%123 write %122 3
+%124 undefined 8
+%125 write %124 1
+%126 undefined 8
+%127 write %126 2
+%128 undefined 8
+%129 write %128 4
+%130 zero-extend 64 %111
+%131 write %130 48
+at 2014c9 3
+%132 read 32 104
+%133 read 32 48
+%134 add 32 %132 %133
+%135 below 1 %134 %132
+%136 zero-extend 8 %135
+%137 write %136 0
+%138 not 32 %133
+%139 less 1 %138 %132
+%140 add 32 %132 %133
+%141 extract 1 %140 31
+%142 not 1 %139
+%143 xor 1 %141 %142
+%144 zero-extend 8 %143
+%145 write %144 3
+%146 add 32 %132 %133
+%147 write %146 192
+%148 number 32 0
+%149 equal 1 %146 %148
+%150 zero-extend 8 %149
+%151 write %150 1
+%152 number 32 0
+%153 subtract 32 %146 %152
+%154 parity 1 %153
+%155 zero-extend 8 %154
+%156 write %155 4
+%157 extract 1 %146 31
+%158 zero-extend 8 %157
+%159 write %158 2
+%160 write %146 48
+%161 zero-extend 64 %146
+%162 write %161 48
+go
+to 7
+block 7
+at 2014cc 4
+%0 read 64 120
+%1 write %0 160
+%2 read 64 32
+%3 add 64 %2 %0
+%4 write %3 160
+%5 extract 32 %3 0
+%6 write %5 128
+%7 zero-extend 64 %5
+%8 write %7 128
+at 2014d0 4
+%9 read 32 48
+%10 write %9 144
+%11 read 64 128
+%12 write %11 208
+%13 number 64 4
+%14 multiply 64 %13 %11
+%15 write %14 208
+%16 read 64 56
+%17 add 64 %16 %14
+%18 write %17 208
+%19 read 16 256
+%20 write %19 216
+%21 store %17 %9
+at 2014d4 3
+%22 number 64 1
+%23 read 64 120
+%24 not 64 %23
+%25 less 1 %24 %22
+%26 add 64 %22 %23
+%27 extract 1 %26 63
+%28 not 1 %25
+%29 xor 1 %27 %28
+%30 zero-extend 8 %29
+%31 write %30 3
+%32 number 64 1
+%33 add 64 %23 %32
+%34 write %33 120
+%35 number 64 0
+%36 equal 1 %33 %35
+%37 zero-extend 8 %36
+%38 write %37 1
+%39 number 64 0
+%40 subtract 64 %33 %39
+%41 parity 1 %40
+%42 zero-extend 8 %41
+%43 write %42 4
+%44 extract 1 %33 63
+%45 zero-extend 8 %44
+%46 write %45 2
+at 2014d7 3
+%47 read 64 120
+%48 write %47 144
+%49 read 64 8
+%50 below 1 %47 %49
+%51 zero-extend 8 %50
+%52 write %51 0
+%53 subtract 64 %47 %49
+%54 extract 1 %53 63
+%55 less 1 %47 %49
+%56 xor 1 %54 %55
+%57 zero-extend 8 %56
+%58 write %57 3
+%59 subtract 64 %47 %49
+%60 write %59 144
+%61 number 64 0
+%62 equal 1 %59 %61
+%63 zero-extend 8 %62
+%64 write %63 1
+%65 number 64 0
+%66 subtract 64 %59 %65
+%67 parity 1 %66
+%68 zero-extend 8 %67
+%69 write %68 4
+%70 extract 1 %59 63
+%71 zero-extend 8 %70
+%72 write %71 2
+at 2014da 2
+%73 read 16 240
+%74 write %73 216
+%75 address 64 201480
+%76 write %75 208
+%77 read 8 1
+%78 number 8 0
+%79 equal 1 %77 %78
+%80 not 1 %79
+branch %80
+to 3
+to 8
+block 8
+at 2014dc 3
+%0 number 32 0
+%1 write %0 128
+%2 number 8 0
+%3 write %2 0
+%4 number 8 0
+%5 write %4 3
+%6 number 32 0
+%7 equal 1 %0 %6
+%8 zero-extend 8 %7
+%9 write %8 1
+%10 number 32 0
+%11 subtract 32 %0 %10
+%12 parity 1 %11
+%13 zero-extend 8 %12
+%14 write %13 4
+%15 extract 1 %0 31
+%16 zero-extend 8 %15
+%17 write %16 2
+%18 zero-extend 64 %0
+%19 write %18 128
+at 2014df 3
+%20 number 32 1
+%21 write %20 160
+%22 read 32 24
+%23 write %22 144
+%24 below 1 %22 %20
+%25 zero-extend 8 %24
+%26 write %25 0
+%27 subtract 32 %22 %20
+%28 extract 1 %27 31
+%29 less 1 %22 %20
+%30 xor 1 %28 %29
+%31 zero-extend 8 %30
+%32 write %31 3
+%33 subtract 32 %22 %20
+%34 write %33 144
+%35 number 32 0
+%36 equal 1 %33 %35
+%37 zero-extend 8 %36
+%38 write %37 1
+%39 number 32 0
+%40 subtract 32 %33 %39
+%41 parity 1 %40
+%42 zero-extend 8 %41
+%43 write %42 4
+%44 extract 1 %33 31
+%45 zero-extend 8 %44
+%46 write %45 2
+at 2014e2 2
+%47 read 16 240
+%48 write %47 216
+%49 address 64 2014b0
+%50 write %49 208
+%51 read 8 1
+%52 number 8 0
+%53 equal 1 %51 %52
+%54 not 1 %53
+branch %54
+to 5
+to 9
+block 9
+at 2014e4 3
+%0 read 32 120
+%1 write %0 104
+%2 zero-extend 64 %0
+%3 write %2 104
+at 2014e7 5
+%4 read 64 40
+%5 write %4 208
+%6 read 16 248
+%7 write %6 216
+%8 number 64 10
+%9 subtract 64 %4 %8
+%10 write %9 208
+%11 load 64 %9
+%12 write %11 160
+%13 write %11 112
+at 2014ec 2
+%14 number 32 0
+%15 write %14 48
+%16 number 8 0
+%17 write %16 0
+%18 number 8 0
+%19 write %18 3
+%20 number 32 0
+%21 equal 1 %14 %20
+%22 zero-extend 8 %21
+%23 write %22 1
+%24 number 32 0
+%25 subtract 32 %14 %24
+%26 parity 1 %25
+%27 zero-extend 8 %26
+%28 write %27 4
+%29 extract 1 %14 31
+%30 zero-extend 8 %29
+%31 write %30 2
+%32 zero-extend 64 %14
+%33 write %32 48
+at 2014ee 2
+%34 read 16 8
+%35 write %34 144
+%36 write %34 8
+go
+to 10
+block 10
+at 2014f0 3
+%0 read 32 112
+%1 write %0 96
+%2 zero-extend 64 %0
+%3 write %2 96
+at 2014f3 3
+%4 read 32 104
+%5 write %4 88
+%6 zero-extend 64 %4
+%7 write %6 88
+at 2014f6 4
+%8 read 64 88
+%9 write %8 208
+%10 number 64 4
+%11 multiply 64 %10 %8
+%12 write %11 208
+%13 read 64 16
+%14 add 64 %13 %11
+%15 write %14 208
+%16 read 16 256
+%17 write %16 216
+%18 load 32 %14
+%19 write %18 160
+%20 write %18 88
+%21 zero-extend 64 %18
+%22 write %21 88
+at 2014fa 5
+%23 read 64 96
+%24 write %23 208
+%25 number 64 4
+%26 multiply 64 %25 %23
+%27 write %26 208
+%28 read 64 64
+%29 add 64 %28 %26
+%30 write %29 208
+%31 read 16 256
+%32 write %31 216
+%33 load 32 %29
+%34 write %33 160
+%35 read 32 88
+%36 write %35 176
+%37 write %33 192
+%38 sign-extend 64 %35
+%39 write %38 176
+%40 sign-extend 64 %33
+%41 write %40 192
+%42 multiply 64 %40 %38
+%43 write %42 176
+%44 extract 32 %42 0
+%45 write %44 88
+%46 extract 32 %42 0
+%47 sign-extend 64 %46
+%48 write %47 192
+%49 equal 1 %42 %47
+%50 not 1 %49
+%51 zero-extend 8 %50
+%52 write %51 0
+%53 equal 1 %42 %47
+%54 not 1 %53
+%55 zero-extend 8 %54
+%56 write %55 3
+%57 undefined 8
+%58 write %57 1
+%59 undefined 8
+%60 write %59 2
+%61 undefined 8
+%62 write %61 4
+%63 zero-extend 64 %44
+%64 write %63 88
+at 2014ff 3
+%65 read 32 48
+%66 write %65 96
+%67 zero-extend 64 %65
+%68 write %67 96
+at 201502 3
+%69 read 32 88
+%70 read 32 96
+%71 add 32 %69 %70
+%72 below 1 %71 %69
+%73 zero-extend 8 %72
+%74 write %73 0
+%75 not 32 %70
+%76 less 1 %75 %69
+%77 add 32 %69 %70
+%78 extract 1 %77 31
+%79 not 1 %76
+%80 xor 1 %78 %79
+%81 zero-extend 8 %80
+%82 write %81 3
+%83 add 32 %69 %70
+%84 write %83 192
+%85 number 32 0
+%86 equal 1 %83 %85
+%87 zero-extend 8 %86
+%88 write %87 1
+%89 number 32 0
+%90 subtract 32 %83 %89
+%91 parity 1 %90
+%92 zero-extend 8 %91
+%93 write %92 4
+%94 extract 1 %83 31
+%95 zero-extend 8 %94
+%96 write %95 2
+%97 write %83 96
+%98 zero-extend 64 %83
+%99 write %98 96
+at 201505 4
+%100 read 64 112
+%101 write %100 160
+%102 number 64 1
+%103 add 64 %100 %102
+%104 write %103 160
+%105 extract 32 %103 0
+%106 write %105 88
+%107 zero-extend 64 %105
+%108 write %107 88
+at 201509 4
+%109 read 64 104
+%110 write %109 160
+%111 read 64 24
+%112 add 64 %111 %109
+%113 write %112 160
+%114 extract 32 %112 0
+%115 write %114 48
+%116 zero-extend 64 %114
+%117 write %116 48
+at 20150d 3
+%118 read 64 48
+%119 write %118 208
+%120 number 64 4
+%121 multiply 64 %120 %118
+%122 write %121 208
+%123 read 64 16
+%124 add 64 %123 %121
+%125 write %124 208
+%126 read 16 256
+%127 write %126 216
+%128 load 32 %124
+%129 write %128 160
+%130 write %128 48
+%131 zero-extend 64 %128
+%132 write %131 48
+at 201510 5
+%133 read 64 88
+%134 write %133 208
+%135 number 64 4
+%136 multiply 64 %135 %133
+%137 write %136 208
+%138 read 64 64
+%139 add 64 %138 %136
+%140 write %139 208
+%141 read 16 256
+%142 write %141 216
+%143 load 32 %139
+%144 write %143 160
+%145 read 32 48
+%146 write %145 176
+%147 write %143 192
+%148 sign-extend 64 %145
+%149 write %148 176
+%150 sign-extend 64 %143
+%151 write %150 192
+%152 multiply 64 %150 %148
+%153 write %152 176
+%154 extract 32 %152 0
+%155 write %154 48
+%156 extract 32 %152 0
+%157 sign-extend 64 %156
+%158 write %157 192
+%159 equal 1 %152 %157
+%160 not 1 %159
+%161 zero-extend 8 %160
+%162 write %161 0
+%163 equal 1 %152 %157
+%164 not 1 %163
+%165 zero-extend 8 %164
+%166 write %165 3
+%167 undefined 8
+%168 write %167 1
+%169 undefined 8
+%170 write %169 2
+%171 undefined 8
+%172 write %171 4
+%173 zero-extend 64 %154
+%174 write %173 48
+at 201515 3
+%175 read 32 96
+%176 read 32 48
+%177 add 32 %175 %176
+%178 below 1 %177 %175
+%179 zero-extend 8 %178
+%180 write %179 0
+%181 not 32 %176
+%182 less 1 %181 %175
+%183 add 32 %175 %176
+%184 extract 1 %183 31
+%185 not 1 %182
+%186 xor 1 %184 %185
+%187 zero-extend 8 %186
+%188 write %187 3
+%189 add 32 %175 %176
+%190 write %189 192
+%191 number 32 0
+%192 equal 1 %189 %191
+%193 zero-extend 8 %192
+%194 write %193 1
+%195 number 32 0
+%196 subtract 32 %189 %195
+%197 parity 1 %196
+%198 zero-extend 8 %197
+%199 write %198 4
+%200 extract 1 %189 31
+%201 zero-extend 8 %200
+%202 write %201 2
+%203 write %189 48
+%204 zero-extend 64 %189
+%205 write %204 48
+at 201518 4
+%206 number 64 2
+%207 write %206 160
+%208 read 64 128
+%209 add 64 %206 %208
+%210 below 1 %209 %206
+%211 zero-extend 8 %210
+%212 write %211 0
+%213 not 64 %208
+%214 less 1 %213 %206
+%215 add 64 %206 %208
+%216 extract 1 %215 63
+%217 not 1 %214
+%218 xor 1 %216 %217
+%219 zero-extend 8 %218
+%220 write %219 3
+%221 add 64 %206 %208
+%222 write %221 192
+%223 number 64 0
+%224 equal 1 %221 %223
+%225 zero-extend 8 %224
+%226 write %225 1
+%227 number 64 0
+%228 subtract 64 %221 %227
+%229 parity 1 %228
+%230 zero-extend 8 %229
+%231 write %230 4
+%232 extract 1 %221 63
+%233 zero-extend 8 %232
+%234 write %233 2
+%235 write %221 128
+at 20151c 4
+%236 number 32 2
+%237 write %236 160
+%238 read 32 112
+%239 add 32 %236 %238
+%240 below 1 %239 %236
+%241 zero-extend 8 %240
+%242 write %241 0
+%243 not 32 %238
+%244 less 1 %243 %236
+%245 add 32 %236 %238
+%246 extract 1 %245 31
+%247 not 1 %244
+%248 xor 1 %246 %247
+%249 zero-extend 8 %248
+%250 write %249 3
+%251 add 32 %236 %238
+%252 write %251 192
+%253 number 32 0
+%254 equal 1 %251 %253
+%255 zero-extend 8 %254
+%256 write %255 1
+%257 number 32 0
+%258 subtract 32 %251 %257
+%259 parity 1 %258
+%260 zero-extend 8 %259
+%261 write %260 4
+%262 extract 1 %251 31
+%263 zero-extend 8 %262
+%264 write %263 2
+%265 write %251 112
+%266 zero-extend 64 %251
+%267 write %266 112
+at 201520 3
+%268 read 32 80
+%269 read 32 104
+%270 add 32 %268 %269
+%271 below 1 %270 %268
+%272 zero-extend 8 %271
+%273 write %272 0
+%274 not 32 %269
+%275 less 1 %274 %268
+%276 add 32 %268 %269
+%277 extract 1 %276 31
+%278 not 1 %275
+%279 xor 1 %277 %278
+%280 zero-extend 8 %279
+%281 write %280 3
+%282 add 32 %268 %269
+%283 write %282 192
+%284 number 32 0
+%285 equal 1 %282 %284
+%286 zero-extend 8 %285
+%287 write %286 1
+%288 number 32 0
+%289 subtract 32 %282 %288
+%290 parity 1 %289
+%291 zero-extend 8 %290
+%292 write %291 4
+%293 extract 1 %282 31
+%294 zero-extend 8 %293
+%295 write %294 2
+%296 write %282 104
+%297 zero-extend 64 %282
+%298 write %297 104
+at 201523 3
+%299 read 64 72
+%300 write %299 144
+%301 read 64 128
+%302 below 1 %299 %301
+%303 zero-extend 8 %302
+%304 write %303 0
+%305 subtract 64 %299 %301
+%306 extract 1 %305 63
+%307 less 1 %299 %301
+%308 xor 1 %306 %307
+%309 zero-extend 8 %308
+%310 write %309 3
+%311 subtract 64 %299 %301
+%312 write %311 144
+%313 number 64 0
+%314 equal 1 %311 %313
+%315 zero-extend 8 %314
+%316 write %315 1
+%317 number 64 0
+%318 subtract 64 %311 %317
+%319 parity 1 %318
+%320 zero-extend 8 %319
+%321 write %320 4
+%322 extract 1 %311 63
+%323 zero-extend 8 %322
+%324 write %323 2
+at 201526 2
+%325 read 16 240
+%326 write %325 216
+%327 address 64 2014f0
+%328 write %327 208
+%329 read 8 1
+%330 number 8 0
+%331 equal 1 %329 %330
+%332 zero-extend 8 %331
+%333 write %332 192
+%334 number 8 0
+%335 equal 1 %332 %334
+%336 not 1 %335
+branch %336
+to 10
+to 11
+block 11
+at 201528 2
+%0 number 8 1
+%1 write %0 160
+%2 read 8 8
+%3 write %2 144
+%4 and 8 %0 %2
+%5 write %4 144
+%6 number 8 0
+%7 write %6 0
+%8 number 8 0
+%9 write %8 3
+%10 number 8 0
+%11 equal 1 %4 %10
+%12 zero-extend 8 %11
+%13 write %12 1
+%14 number 8 0
+%15 subtract 8 %4 %14
+%16 parity 1 %15
+%17 zero-extend 8 %16
+%18 write %17 4
+%19 extract 1 %4 7
+%20 zero-extend 8 %19
+%21 write %20 2
+at 20152a 2
+%22 read 16 240
+%23 write %22 216
+%24 address 64 2014b2
+%25 write %24 208
+%26 read 8 1
+%27 number 8 0
+%28 equal 1 %26 %27
+%29 zero-extend 8 %28
+%30 write %29 192
+%31 number 8 0
+%32 equal 1 %29 %31
+%33 not 1 %32
+branch %33
+to 6
+to 12
+block 12
+at 20152c 2
+%0 read 16 240
+%1 write %0 216
+%2 address 64 2014cc
+%3 write %2 208
+go
+to 7
+block 13
+at 20152e 1
+%0 read 64 40
+%1 load 64 %0
+%2 number 64 8
+%3 add 64 %0 %2
+%4 write %3 40
+%5 write %1 32
+at 20152f 2
+%6 read 64 40
+%7 load 64 %6
+%8 number 64 8
+%9 add 64 %6 %8
+%10 write %9 40
+%11 write %7 104
+at 201531 2
+%12 read 64 40
+%13 load 64 %12
+%14 number 64 8
+%15 add 64 %12 %14
+%16 write %15 40
+%17 write %13 112
+at 201533 2
+%18 read 64 40
+%19 load 64 %18
+%20 number 64 8
+%21 add 64 %18 %20
+%22 write %21 40
+%23 write %19 120
+at 201535 2
+%24 read 64 40
+%25 load 64 %24
+%26 number 64 8
+%27 add 64 %24 %26
+%28 write %27 40
+%29 write %25 128
+at 201537 1
+%30 read 64 40
+%31 load 64 %30
+%32 number 64 8
+%33 add 64 %30 %32
+%34 write %33 40
+%35 write %31 48
+go
+to 14
+block 14
+at 201538 1
+%0 read 64 40
+%1 load 64 %0
+%2 number 64 8
+%3 add 64 %0 %2
+%4 write %3 40
+%5 write %1 208
+%6 read 16 240
+%7 write %6 216
+computed %1
+block 15
+stop

@@ -1,0 +1,139 @@
+chernobog code 1
+name store
+architecture x86-64 64
+start 201760
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 144 8 t0
+temporary 160 8 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 248 2 ss
+register 256 2 ds
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201760 1
+%0 read 64 48
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 201761 3
+%6 read 64 40
+%7 write %6 48
+at 201764 4
+%8 read 64 56
+%9 write %8 144
+%10 read 64 48
+%11 write %10 208
+%12 read 16 248
+%13 write %12 216
+%14 number 64 8
+%15 subtract 64 %10 %14
+%16 write %15 208
+%17 store %15 %8
+at 201768 3
+%18 read 32 64
+%19 write %18 144
+%20 read 64 48
+%21 write %20 208
+%22 read 16 248
+%23 write %22 216
+%24 number 64 c
+%25 subtract 64 %20 %24
+%26 write %25 208
+%27 store %25 %18
+at 20176b 3
+%28 read 64 48
+%29 write %28 208
+%30 read 16 248
+%31 write %30 216
+%32 number 64 c
+%33 subtract 64 %28 %32
+%34 write %33 208
+%35 load 32 %33
+%36 write %35 160
+%37 write %35 24
+%38 zero-extend 64 %35
+%39 write %38 24
+at 20176e 4
+%40 read 64 48
+%41 write %40 208
+%42 read 16 248
+%43 write %42 216
+%44 number 64 8
+%45 subtract 64 %40 %44
+%46 write %45 208
+%47 load 64 %45
+%48 write %47 160
+%49 write %47 8
+at 201772 2
+%50 read 32 24
+%51 write %50 144
+%52 read 64 8
+%53 write %52 208
+%54 read 16 256
+%55 write %54 216
+%56 store %52 %50
+at 201774 1
+%57 read 64 40
+%58 load 64 %57
+%59 number 64 8
+%60 add 64 %57 %59
+%61 write %60 40
+%62 write %58 48
+at 201775 1
+%63 read 64 40
+%64 load 64 %63
+%65 number 64 8
+%66 add 64 %63 %65
+%67 write %66 40
+%68 write %64 208
+%69 read 16 240
+%70 write %69 216
+computed %64
+block 2
+stop

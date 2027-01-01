@@ -1,0 +1,139 @@
+chernobog code 1
+name find_process
+architecture x86-64 64
+start 201650
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 160 4 t1
+temporary 192 8 t3
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201650 1
+%0 read 64 48
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 201651 3
+%6 read 64 40
+%7 write %6 48
+at 201654 5
+%8 number 32 27
+%9 write %8 160
+%10 write %8 56
+%11 zero-extend 64 %8
+%12 write %11 56
+at 201659 2
+%13 number 32 0
+%14 write %13 8
+%15 number 8 0
+%16 write %15 0
+%17 number 8 0
+%18 write %17 3
+%19 number 32 0
+%20 equal 1 %13 %19
+%21 zero-extend 8 %20
+%22 write %21 1
+%23 number 32 0
+%24 subtract 32 %13 %23
+%25 parity 1 %24
+%26 zero-extend 8 %25
+%27 write %26 4
+%28 extract 1 %13 31
+%29 zero-extend 8 %28
+%30 write %29 2
+%31 zero-extend 64 %13
+%32 write %31 8
+at 20165b 2
+%33 read 32 8
+%34 write %33 24
+%35 zero-extend 64 %33
+%36 write %35 24
+at 20165d 3
+%37 read 64 24
+%38 write %37 64
+at 201660 3
+%39 read 64 24
+%40 write %39 16
+at 201663 5
+%41 number 64 201668
+%42 write %41 192
+%43 read 16 240
+%44 write %43 216
+%45 address 64 201580
+%46 write %45 208
+%47 address 64 201580
+%48 read 64 56
+%49 read 64 64
+%50 read 64 16
+%51 read 64 24
+%52 read 64 72
+%53 read 64 80
+%54 call function call_system %47 argument %48 % argument %49 % argument %50 % argument %51 % argument %52 % argument %53 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+go
+to 2
+block 2
+at 201668 1
+%0 read 64 40
+%1 load 64 %0
+%2 number 64 8
+%3 add 64 %0 %2
+%4 write %3 40
+%5 write %1 48
+at 201669 1
+%6 read 64 40
+%7 load 64 %6
+%8 number 64 8
+%9 add 64 %6 %8
+%10 write %9 40
+%11 write %7 208
+%12 read 16 240
+%13 write %12 216
+computed %7
+block 3
+stop

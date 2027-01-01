@@ -29,17 +29,20 @@ inline bool check(bool condition, const std::string &description)
     return false;
 }
 
+inline Code read_function(const std::filesystem::path &directory, const std::string &name)
+{
+    std::ifstream file(directory / (name + ".code"), std::ios::binary);
+    std::ostringstream text;
+    text << file.rdbuf();
+    return parse_code(text.str());
+}
+
 inline std::vector<Code> read_functions(const std::filesystem::path &directory)
 {
     std::vector<Code> functions;
     for (const char *name :
          {"start", "add", "mix", "measure", "process", "inspect", "report", "run"})
-    {
-        std::ifstream file(directory / (std::string(name) + ".code"), std::ios::binary);
-        std::ostringstream text;
-        text << file.rdbuf();
-        functions.push_back(parse_code(text.str()));
-    }
+        functions.push_back(read_function(directory, name));
     return functions;
 }
 
@@ -49,9 +52,18 @@ struct PairRecording
     std::unique_ptr<trace::Mapping> mapping;
 };
 
-inline std::vector<PairRecording> open_recordings(const std::filesystem::path &directory,
-                                                  const std::vector<std::string> &names = {
-                                                      "pair-a.rxt", "pair-b.rxt"})
+// A program at 0x200000, with its SHA-256 and how many bytes it has in the database.
+struct Program
+{
+    std::string name, digest;
+    uint64_t size = 0;
+};
+
+inline std::vector<PairRecording> open_recordings(
+    const std::filesystem::path &directory,
+    const std::vector<std::string> &names = {"pair-a.rxt", "pair-b.rxt"},
+    const Program &program = {
+        "pair", "5f97349ed88698691137d35b08911faa11906e6fd05d5ba49c5af7b51f11376a", 0x23f0})
 {
     std::vector<PairRecording> recordings;
     for (const std::string &name : names)
@@ -61,14 +73,13 @@ inline std::vector<PairRecording> open_recordings(const std::filesystem::path &d
             std::make_unique<trace::Store>(trace::MappedFile::open((directory / name).string()));
         trace::DatabaseImage image;
         image.format = trace::rxt::ImageFormat::elf;
-        image.name = "pair";
-        const std::vector<uint8_t> digest =
-            *trace::from_hex("5f97349ed88698691137d35b08911faa11906e6fd05d5ba49c5af7b51f11376a");
+        image.name = program.name;
+        const std::vector<uint8_t> digest = *trace::from_hex(program.digest);
         image.digest.emplace();
         std::copy(digest.begin(), digest.end(), image.digest->begin());
         image.isas = {trace::rxt::Isa::x86_64};
         image.base = 0x200000;
-        image.size = 0x23f0;
+        image.size = program.size;
         recording.mapping = std::make_unique<trace::Mapping>(*recording.store, image);
         recordings.push_back(std::move(recording));
     }

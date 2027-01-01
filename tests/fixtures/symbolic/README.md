@@ -9,6 +9,7 @@ function says what it calculates, and the head of each file has the command that
 |---|---|
 | `obfuscated.c` | `mixed`: a condition that is always true, a path for one value out of 2^32, one for two values, and a setting in memory. `digest`: a loop over a buffer. `flat`: a flattened `if` |
 | `limits.c` | `large`: more code than Hex-Rays accepts. `deep`: a larger frame than it accepts |
+| `samples.c` | 23 functions for what a model has to show: a setting that is always zero in the recordings, a result for one input of 2^64, a condition that never holds, loops in loops, recursion, functions that never return, and values from the processor and the system |
 
 [`tests/symbolic_corpus.py`](../../symbolic_corpus.py) builds and records `obfuscated.c`:
 
@@ -25,6 +26,18 @@ SHA-256 of the recordings `pair-a.rxt`, `pair-b.rxt` and `pair-part.rxt`.
 `chernobog.symbolic_translation` compares the steps of each instruction with the first two.
 `chernobog.symbolic_functions` follows every recorded call from its start to its end, also
 in `pair-part.rxt`, which lacks some of the functions.
+
+`samples/` has the same for `samples.c`, without optimization in `o0` and with it in `o2`, and
+two recordings of each program. `chernobog.symbolic_samples` proves that the models of the
+functions are what the source says. This is how the programs and recordings were made, in
+`/tmp/fixture` with clang 23:
+
+```sh
+clang --target=x86_64-linux-gnu -O0 -ffreestanding -fno-stack-protector -fno-vectorize \
+  -fno-slp-vectorize -nostdlib -static -fuse-ld=lld -Wl,--build-id=sha1 -o samples-o0 samples.c
+env -i rax-user --record o0-a.rxt ./samples-o0 word
+env -i rax-user --record o0-b.rxt ./samples-o0 another text
+```
 
 `mistakes.json` has small changes of `src/symbolic`, and the tests that have to fail with
 them. [`tests/symbolic_mistakes.py`](../../symbolic_mistakes.py) tries each one.

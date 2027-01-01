@@ -1,0 +1,208 @@
+chernobog code 1
+name find_model
+architecture x86-64 64
+start 2016b0
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 144 4 t0
+temporary 160 4 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 2016b0 1
+%0 read 64 32
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 2016b1 2
+%6 read 32 56
+%7 write %6 8
+%8 zero-extend 64 %6
+%9 write %8 8
+at 2016b3 2
+%10 number 32 0
+%11 write %10 24
+%12 number 8 0
+%13 write %12 0
+%14 number 8 0
+%15 write %14 3
+%16 number 32 0
+%17 equal 1 %10 %16
+%18 zero-extend 8 %17
+%19 write %18 1
+%20 number 32 0
+%21 subtract 32 %10 %20
+%22 parity 1 %21
+%23 zero-extend 8 %22
+%24 write %23 4
+%25 extract 1 %10 31
+%26 zero-extend 8 %25
+%27 write %26 2
+%28 zero-extend 64 %10
+%29 write %28 24
+at 2016b5 2
+%30 read 64 8
+%31 outside 64 cpuid.rax %30
+%32 write %31 8
+%33 outside 64 cpuid.rdx
+%34 write %33 16
+%35 outside 64 cpuid.rcx
+%36 write %35 24
+%37 outside 64 cpuid.rbx
+%38 write %37 32
+at 2016b7 3
+%39 number 8 4
+%40 write %39 160
+%41 read 32 8
+%42 number 8 1
+%43 subtract 8 %39 %42
+%44 shift-right 32 %41 %43
+%45 extract 1 %44 0
+%46 number 8 0
+%47 equal 1 %39 %46
+%48 number 1 0
+%49 choose 1 %47 %48 %45
+%50 zero-extend 8 %49
+%51 write %50 0
+%52 shift-right 32 %41 %39
+%53 write %52 8
+%54 undefined 8
+%55 write %54 3
+%56 number 32 0
+%57 equal 1 %52 %56
+%58 zero-extend 8 %57
+%59 write %58 1
+%60 number 32 0
+%61 subtract 32 %52 %60
+%62 parity 1 %61
+%63 zero-extend 8 %62
+%64 write %63 4
+%65 extract 1 %52 31
+%66 zero-extend 8 %65
+%67 write %66 2
+%68 zero-extend 64 %52
+%69 write %68 8
+at 2016ba 3
+%70 number 32 f
+%71 write %70 160
+%72 read 32 8
+%73 and 32 %70 %72
+%74 write %73 8
+%75 number 8 0
+%76 write %75 0
+%77 number 8 0
+%78 write %77 3
+%79 number 32 0
+%80 equal 1 %73 %79
+%81 zero-extend 8 %80
+%82 write %81 1
+%83 number 32 0
+%84 subtract 32 %73 %83
+%85 parity 1 %84
+%86 zero-extend 8 %85
+%87 write %86 4
+%88 extract 1 %73 31
+%89 zero-extend 8 %88
+%90 write %89 2
+%91 zero-extend 64 %73
+%92 write %91 8
+at 2016bd 2
+%93 read 32 56
+%94 write %93 144
+%95 and 32 %93 %93
+%96 write %95 144
+%97 number 8 0
+%98 write %97 0
+%99 number 8 0
+%100 write %99 3
+%101 number 32 0
+%102 equal 1 %95 %101
+%103 zero-extend 8 %102
+%104 write %103 1
+%105 number 32 0
+%106 subtract 32 %95 %105
+%107 parity 1 %106
+%108 zero-extend 8 %107
+%109 write %108 4
+%110 extract 1 %95 31
+%111 zero-extend 8 %110
+%112 write %111 2
+at 2016bf 3
+%113 read 8 1
+%114 extract 1 %113 0
+%115 read 32 32
+%116 read 32 8
+%117 choose 32 %114 %115 %116
+%118 write %117 8
+%119 number 32 0
+%120 write %119 12
+go
+to 3
+block 2
+go
+to 3
+block 3
+at 2016c2 1
+%0 read 64 40
+%1 load 64 %0
+%2 number 64 8
+%3 add 64 %0 %2
+%4 write %3 40
+%5 write %1 32
+at 2016c3 1
+%6 read 64 40
+%7 load 64 %6
+%8 number 64 8
+%9 add 64 %6 %8
+%10 write %9 40
+%11 write %7 208
+%12 read 16 240
+%13 write %12 216
+computed %7
+block 4
+stop

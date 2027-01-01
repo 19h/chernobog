@@ -663,5 +663,82 @@
     "old": "std::vector<int>{R_di, R_si, R_dx, R_r10, R_r8, R_r9}",
     "new": "std::vector<int>{R_si, R_di, R_dx, R_r10, R_r8, R_r9}",
     "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "an inserted function returns to the call itself",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "const uint64_t address = std::prev(next)->address + std::prev(next)->size;",
+    "new": "const uint64_t address = std::prev(next)->address;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the address to return to is not on the stack",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "        builder.store(stack, builder.address(address));",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an inserted function never returns",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "block.targets.push_back({*back, {}, false});",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an inserted function has the operations of the other one",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "step.value += names;",
+    "new": "step.value += 0;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an inserted function has the large numbers of the other one",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "step.value += numbers;",
+    "new": "step.value += 0;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value from before a call is taken from after it",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "                is_possible = false;\n                return step;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what the instruction of a call does after it is lost",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "if (next == old.marks.begin() || step + 1 != end)",
+    "new": "if (next == old.marks.begin() || step + 1 > end)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a function that ends with a jump to another one is inserted",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "block.steps[block.value].op == Op::address;",
+    "new": "false;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an address in the table of an inserted function becomes a number",
+    "file": "src/symbolic/explore/insert.cpp",
+    "old": "            last.pointers.emplace(uint32_t(distance + at), address);",
+    "new": "            (void)address;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "ways that are proved to be impossible stay",
+    "file": "src/symbolic/explore/describe.cpp",
+    "old": "answer == Answer::impossible && refused.count(way) == 0;",
+    "new": "false;",
+    "tests": ["chernobog_symbolic_sample_tests"]
+  },
+  {
+    "name": "loops that choose what comes next are not split",
+    "file": "src/symbolic/explore/describe.cpp",
+    "old": "round < options.most_splits;",
+    "new": "round < 0;",
+    "tests": ["chernobog_symbolic_sample_tests"]
   }
 ]

@@ -1,0 +1,126 @@
+chernobog code 1
+name read_clock
+architecture x86-64 64
+start 2016d0
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 160 1 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 2016d0 2
+%0 call instruction __rdtsc reads-nothing writes-nothing
+%1 outside 64 __rdtsc.result
+%2 write %1 8
+%3 extract 32 %1 32
+%4 write %3 16
+%5 extract 32 %1 0
+%6 zero-extend 64 %5
+%7 write %6 8
+%8 zero-extend 64 %3
+%9 write %8 16
+at 2016d2 4
+%10 number 8 20
+%11 write %10 160
+%12 read 64 16
+%13 zero-extend 72 %12
+%14 shift-left 72 %13 %10
+%15 extract 1 %14 64
+%16 zero-extend 8 %15
+%17 write %16 0
+%18 shift-left 64 %12 %10
+%19 write %18 16
+%20 undefined 8
+%21 write %20 3
+%22 number 64 0
+%23 equal 1 %18 %22
+%24 zero-extend 8 %23
+%25 write %24 1
+%26 number 64 0
+%27 subtract 64 %18 %26
+%28 parity 1 %27
+%29 zero-extend 8 %28
+%30 write %29 4
+%31 extract 1 %18 63
+%32 zero-extend 8 %31
+%33 write %32 2
+at 2016d6 2
+%34 read 32 8
+%35 zero-extend 64 %34
+%36 write %35 8
+at 2016d8 3
+%37 read 64 16
+%38 read 64 8
+%39 or 64 %37 %38
+%40 write %39 8
+%41 number 8 0
+%42 write %41 0
+%43 number 8 0
+%44 write %43 3
+%45 number 64 0
+%46 equal 1 %39 %45
+%47 zero-extend 8 %46
+%48 write %47 1
+%49 number 64 0
+%50 subtract 64 %39 %49
+%51 parity 1 %50
+%52 zero-extend 8 %51
+%53 write %52 4
+%54 extract 1 %39 63
+%55 zero-extend 8 %54
+%56 write %55 2
+at 2016db 1
+%57 read 64 40
+%58 load 64 %57
+%59 number 64 8
+%60 add 64 %57 %59
+%61 write %60 40
+%62 write %58 208
+%63 read 16 240
+%64 write %63 216
+computed %58
+block 2
+stop

@@ -2,7 +2,7 @@
 // models of whole functions with their recorded calls.
 //
 //   chernobog_symbolic_check --program FILE --functions DIRECTORY [--runs COUNT]
-//       [--models [--calls COUNT]] --recording FILE...
+//       [--models [--calls COUNT]] [--part NUMBER/COUNT] --recording FILE...
 //
 // tests/ida_symbolic_code.py writes the directory. It has the steps of one function in each
 // file, and the place of the program in functions.json. The result is JSON, and the program
@@ -14,6 +14,7 @@
 #include "trace/json.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -153,30 +154,43 @@ int compare_models(const std::vector<symbolic::Code> &functions, const trace::Da
     options.most_calls = most_calls;
     std::vector<Value> rows(functions.size());
     std::atomic<uint64_t> wrong{0};
-    trace::for_each_parallel(functions.size(),
-                             [&](size_t number)
-                             {
-                                 const auto is_called = [&](const auto &each)
-                                 { return !each->calls.list(number).empty(); };
-                                 if (std::none_of(recordings.begin(), recordings.end(), is_called))
-                                     return;
-                                 const symbolic::Description description =
-                                     symbolic::describe(functions[number]);
-                                 Value row = Value::object();
-                                 row.set("address", Value::address(functions[number].start));
-                                 row.set("name", Value::text(functions[number].name));
-                                 row.set("conditions", Value::number(description.answers.size()));
-                                 Value checks = Value::object();
-                                 for (const auto &each : recordings)
-                                 {
-                                     const symbolic::FunctionCheck check = symbolic::check_function(
-                                         description, each->calls, number, options);
-                                     wrong += check.wrong != 0;
-                                     checks.set(each->name, describe(check));
-                                 }
-                                 row.set("recordings", std::move(checks));
-                                 rows[number] = std::move(row);
-                             });
+    trace::for_each_parallel(
+        functions.size(),
+        [&](size_t number)
+        {
+            const auto is_called = [&](const auto &each)
+            { return !each->calls.list(number).empty(); };
+            if (std::none_of(recordings.begin(), recordings.end(), is_called))
+                return;
+            const auto start = std::chrono::steady_clock::now();
+            const symbolic::Description description = symbolic::describe(functions[number]);
+            const auto described = std::chrono::steady_clock::now();
+            Value row = Value::object();
+            row.set("address", Value::address(functions[number].start));
+            row.set("name", Value::text(functions[number].name));
+            row.set("conditions", Value::number(description.answers.size()));
+            Value checks = Value::object();
+            for (const auto &each : recordings)
+            {
+                const symbolic::FunctionCheck check =
+                    symbolic::check_function(description, each->calls, number, options);
+                wrong += check.wrong != 0;
+                checks.set(each->name, describe(check));
+            }
+            row.set("recordings", std::move(checks));
+            const auto count = [](const auto &time)
+            { return uint64_t(time / std::chrono::milliseconds(1)); };
+            const uint64_t model_time = count(described - start),
+                           check_time = count(std::chrono::steady_clock::now() - described);
+            row.set("model_milliseconds", Value::number(model_time));
+            row.set("check_milliseconds", Value::number(check_time));
+            rows[number] = std::move(row);
+            // Whoever waits wants to know why.
+            if (model_time + check_time >= 20000)
+                std::cerr << functions[number].name + ": " + std::to_string(model_time) +
+                                 " ms for the model, " + std::to_string(check_time) +
+                                 " ms for the comparison\n";
+        });
     Value list = Value::list();
     for (Value &row : rows)
         if (!row.is_missing())
@@ -223,6 +237,17 @@ int run(const std::map<std::string, std::vector<std::string>> &options)
         if (entry.path().extension() == ".code")
             files.push_back(entry.path());
     std::sort(files.begin(), files.end());
+    // Such as "2/8", for the second of eight runs that have all functions together.
+    if (options.count("--part"))
+    {
+        const std::string &part = get("--part").front();
+        const size_t number = size_t(std::stoull(part)),
+                     count = size_t(std::stoull(part.substr(part.find('/') + 1)));
+        std::vector<std::filesystem::path> some;
+        for (size_t at = number - 1; at < files.size(); at += count)
+            some.push_back(files[at]);
+        files = std::move(some);
+    }
     std::vector<symbolic::Code> functions;
     for (const std::filesystem::path &path : files)
         functions.push_back(symbolic::parse_code(read_text(path.string())));

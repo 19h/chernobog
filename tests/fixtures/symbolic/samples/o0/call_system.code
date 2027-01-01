@@ -1,0 +1,223 @@
+chernobog code 1
+name call_system
+architecture x86-64 64
+start 201580
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 144 8 t0
+temporary 160 8 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 248 2 ss
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201580 1
+%0 read 64 48
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 201581 3
+%6 read 64 40
+%7 write %6 48
+at 201584 4
+%8 read 64 56
+%9 write %8 144
+%10 read 64 48
+%11 write %10 208
+%12 read 16 248
+%13 write %12 216
+%14 number 64 8
+%15 subtract 64 %10 %14
+%16 write %15 208
+%17 store %15 %8
+at 201588 4
+%18 read 64 64
+%19 write %18 144
+%20 read 64 48
+%21 write %20 208
+%22 read 16 248
+%23 write %22 216
+%24 number 64 10
+%25 subtract 64 %20 %24
+%26 write %25 208
+%27 store %25 %18
+at 20158c 4
+%28 read 64 16
+%29 write %28 144
+%30 read 64 48
+%31 write %30 208
+%32 read 16 248
+%33 write %32 216
+%34 number 64 18
+%35 subtract 64 %30 %34
+%36 write %35 208
+%37 store %35 %28
+at 201590 4
+%38 read 64 24
+%39 write %38 144
+%40 read 64 48
+%41 write %40 208
+%42 read 16 248
+%43 write %42 216
+%44 number 64 20
+%45 subtract 64 %40 %44
+%46 write %45 208
+%47 store %45 %38
+at 201594 4
+%48 read 64 48
+%49 write %48 208
+%50 read 16 248
+%51 write %50 216
+%52 number 64 8
+%53 subtract 64 %48 %52
+%54 write %53 208
+%55 load 64 %53
+%56 write %55 160
+%57 write %55 8
+at 201598 4
+%58 read 64 48
+%59 write %58 208
+%60 read 16 248
+%61 write %60 216
+%62 number 64 10
+%63 subtract 64 %58 %62
+%64 write %63 208
+%65 load 64 %63
+%66 write %65 160
+%67 write %65 56
+at 20159c 4
+%68 read 64 48
+%69 write %68 208
+%70 read 16 248
+%71 write %70 216
+%72 number 64 18
+%73 subtract 64 %68 %72
+%74 write %73 208
+%75 load 64 %73
+%76 write %75 160
+%77 write %75 64
+at 2015a0 4
+%78 read 64 48
+%79 write %78 208
+%80 read 16 248
+%81 write %80 216
+%82 number 64 20
+%83 subtract 64 %78 %82
+%84 write %83 208
+%85 load 64 %83
+%86 write %85 160
+%87 write %85 16
+at 2015a4 2
+%88 read 64 8
+%89 read 64 56
+%90 read 64 64
+%91 read 64 16
+%92 read 64 88
+%93 read 64 72
+%94 read 64 80
+%95 extract 32 %89 0
+%96 read 64 4096
+%97 read 64 4104
+%98 call system syscall argument %88 number argument %89 % argument %90 % argument %91 % argument %92 % argument %93 % argument %94 % spoiled 24 8 spoiled 96 8
+%99 outside 64 syscall.result
+%100 number 64 9e
+%101 equal 1 %88 %100
+%102 number 64 0
+%103 equal 1 %99 %102
+%104 and 1 %101 %103
+%105 number 32 1002
+%106 equal 1 %95 %105
+%107 and 1 %104 %106
+%108 choose 64 %107 %90 %96
+%109 write %108 4096
+%110 number 32 1001
+%111 equal 1 %95 %110
+%112 and 1 %104 %111
+%113 choose 64 %112 %90 %97
+%114 write %113 4104
+%115 write %99 8
+at 2015a6 4
+%116 read 64 8
+%117 write %116 144
+%118 read 64 48
+%119 write %118 208
+%120 read 16 248
+%121 write %120 216
+%122 number 64 28
+%123 subtract 64 %118 %122
+%124 write %123 208
+%125 store %123 %116
+at 2015aa 4
+%126 read 64 48
+%127 write %126 208
+%128 read 16 248
+%129 write %128 216
+%130 number 64 28
+%131 subtract 64 %126 %130
+%132 write %131 208
+%133 load 64 %131
+%134 write %133 160
+%135 write %133 8
+at 2015ae 1
+%136 read 64 40
+%137 load 64 %136
+%138 number 64 8
+%139 add 64 %136 %138
+%140 write %139 40
+%141 write %137 48
+at 2015af 1
+%142 read 64 40
+%143 load 64 %142
+%144 number 64 8
+%145 add 64 %142 %144
+%146 write %145 40
+%147 write %143 208
+%148 read 16 240
+%149 write %148 216
+computed %143
+block 2
+stop

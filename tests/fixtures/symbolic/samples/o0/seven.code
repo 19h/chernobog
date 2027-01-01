@@ -1,0 +1,88 @@
+chernobog code 1
+name seven
+architecture x86-64 64
+start 201670
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 160 4 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201670 1
+%0 read 64 48
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 201671 3
+%6 read 64 40
+%7 write %6 48
+at 201674 5
+%8 number 32 7
+%9 write %8 160
+%10 write %8 8
+%11 zero-extend 64 %8
+%12 write %11 8
+at 201679 1
+%13 read 64 40
+%14 load 64 %13
+%15 number 64 8
+%16 add 64 %13 %15
+%17 write %16 40
+%18 write %14 48
+at 20167a 1
+%19 read 64 40
+%20 load 64 %19
+%21 number 64 8
+%22 add 64 %19 %21
+%23 write %22 40
+%24 write %20 208
+%25 read 16 240
+%26 write %25 216
+computed %20
+block 2
+stop

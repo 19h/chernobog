@@ -1,0 +1,321 @@
+chernobog code 1
+name add_squares
+architecture x86-64 64
+start 201780
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 144 4 t0
+temporary 160 8 t1
+temporary 192 8 t3
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 248 2 ss
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201780 1
+%0 read 64 48
+%1 read 64 40
+%2 number 64 8
+%3 subtract 64 %1 %2
+%4 store %3 %0
+%5 write %3 40
+at 201781 3
+%6 read 64 40
+%7 write %6 48
+at 201784 4
+%8 read 64 40
+%9 number 64 10
+%10 subtract 64 %8 %9
+%11 below 1 %8 %9
+%12 less 1 %8 %9
+%13 extract 1 %10 63
+%14 xor 1 %13 %12
+%15 zero-extend 8 %11
+%16 write %15 0
+%17 zero-extend 8 %14
+%18 write %17 3
+%19 number 64 0
+%20 equal 1 %10 %19
+%21 zero-extend 8 %20
+%22 write %21 1
+%23 extract 1 %10 63
+%24 zero-extend 8 %23
+%25 write %24 2
+%26 parity 1 %10
+%27 zero-extend 8 %26
+%28 write %27 4
+%29 write %10 40
+at 201788 3
+%30 read 32 56
+%31 write %30 144
+%32 read 64 48
+%33 write %32 208
+%34 read 16 248
+%35 write %34 216
+%36 number 64 4
+%37 subtract 64 %32 %36
+%38 write %37 208
+%39 store %37 %30
+at 20178b 3
+%40 read 32 64
+%41 write %40 144
+%42 read 64 48
+%43 write %42 208
+%44 read 16 248
+%45 write %44 216
+%46 number 64 8
+%47 subtract 64 %42 %46
+%48 write %47 208
+%49 store %47 %40
+at 20178e 3
+%50 read 64 48
+%51 write %50 208
+%52 read 16 248
+%53 write %52 216
+%54 number 64 4
+%55 subtract 64 %50 %54
+%56 write %55 208
+%57 load 32 %55
+%58 write %57 160
+%59 write %57 56
+%60 zero-extend 64 %57
+%61 write %60 56
+at 201791 5
+%62 number 64 201796
+%63 write %62 192
+%64 read 16 240
+%65 write %64 216
+%66 address 64 201750
+%67 write %66 208
+%68 address 64 201750
+%69 read 64 56
+%70 read 64 64
+%71 read 64 16
+%72 read 64 24
+%73 read 64 72
+%74 read 64 80
+%75 call function square %68 argument %69 % argument %70 % argument %71 % argument %72 % argument %73 % argument %74 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+go
+to 2
+block 2
+at 201796 2
+%0 read 32 8
+%1 write %0 64
+%2 zero-extend 64 %0
+%3 write %2 64
+at 201798 4
+%4 read 64 48
+%5 write %4 160
+%6 number 64 c
+%7 subtract 64 %4 %6
+%8 write %7 160
+%9 write %7 56
+at 20179c 5
+%10 number 64 2017a1
+%11 write %10 192
+%12 read 16 240
+%13 write %12 216
+%14 address 64 201760
+%15 write %14 208
+%16 address 64 201760
+%17 read 64 56
+%18 read 64 64
+%19 read 64 16
+%20 read 64 24
+%21 read 64 72
+%22 read 64 80
+%23 call function store %16 argument %17 % argument %18 % argument %19 % argument %20 % argument %21 % argument %22 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+go
+to 3
+block 3
+at 2017a1 3
+%0 read 64 48
+%1 write %0 208
+%2 read 16 248
+%3 write %2 216
+%4 number 64 c
+%5 subtract 64 %0 %4
+%6 write %5 208
+%7 load 32 %5
+%8 write %7 160
+%9 write %7 8
+%10 zero-extend 64 %7
+%11 write %10 8
+at 2017a4 3
+%12 read 32 8
+%13 write %12 144
+%14 read 64 48
+%15 write %14 208
+%16 read 16 248
+%17 write %16 216
+%18 number 64 10
+%19 subtract 64 %14 %18
+%20 write %19 208
+%21 store %19 %12
+at 2017a7 3
+%22 read 64 48
+%23 write %22 208
+%24 read 16 248
+%25 write %24 216
+%26 number 64 8
+%27 subtract 64 %22 %26
+%28 write %27 208
+%29 load 32 %27
+%30 write %29 160
+%31 write %29 56
+%32 zero-extend 64 %29
+%33 write %32 56
+at 2017aa 5
+%34 number 64 2017af
+%35 write %34 192
+%36 read 16 240
+%37 write %36 216
+%38 address 64 201750
+%39 write %38 208
+%40 address 64 201750
+%41 read 64 56
+%42 read 64 64
+%43 read 64 16
+%44 read 64 24
+%45 read 64 72
+%46 read 64 80
+%47 call function square %40 argument %41 % argument %42 % argument %43 % argument %44 % argument %45 % argument %46 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+go
+to 4
+block 4
+at 2017af 2
+%0 read 32 8
+%1 write %0 24
+%2 zero-extend 64 %0
+%3 write %2 24
+at 2017b1 3
+%4 read 64 48
+%5 write %4 208
+%6 read 16 248
+%7 write %6 216
+%8 number 64 10
+%9 subtract 64 %4 %8
+%10 write %9 208
+%11 load 32 %9
+%12 write %11 160
+%13 write %11 8
+%14 zero-extend 64 %11
+%15 write %14 8
+at 2017b4 2
+%16 read 32 24
+%17 read 32 8
+%18 add 32 %16 %17
+%19 below 1 %18 %16
+%20 zero-extend 8 %19
+%21 write %20 0
+%22 not 32 %17
+%23 less 1 %22 %16
+%24 add 32 %16 %17
+%25 extract 1 %24 31
+%26 not 1 %23
+%27 xor 1 %25 %26
+%28 zero-extend 8 %27
+%29 write %28 3
+%30 add 32 %16 %17
+%31 write %30 192
+%32 number 32 0
+%33 equal 1 %30 %32
+%34 zero-extend 8 %33
+%35 write %34 1
+%36 number 32 0
+%37 subtract 32 %30 %36
+%38 parity 1 %37
+%39 zero-extend 8 %38
+%40 write %39 4
+%41 extract 1 %30 31
+%42 zero-extend 8 %41
+%43 write %42 2
+%44 write %30 8
+%45 zero-extend 64 %30
+%46 write %45 8
+at 2017b6 4
+%47 read 64 40
+%48 number 64 10
+%49 add 64 %47 %48
+%50 below 1 %49 %47
+%51 not 64 %48
+%52 less 1 %51 %47
+%53 not 1 %52
+%54 extract 1 %49 63
+%55 xor 1 %54 %53
+%56 zero-extend 8 %50
+%57 write %56 0
+%58 zero-extend 8 %55
+%59 write %58 3
+%60 number 64 0
+%61 equal 1 %49 %60
+%62 zero-extend 8 %61
+%63 write %62 1
+%64 extract 1 %49 63
+%65 zero-extend 8 %64
+%66 write %65 2
+%67 parity 1 %49
+%68 zero-extend 8 %67
+%69 write %68 4
+%70 write %49 40
+at 2017ba 1
+%71 read 64 40
+%72 load 64 %71
+%73 number 64 8
+%74 add 64 %71 %73
+%75 write %74 40
+%76 write %72 48
+at 2017bb 1
+%77 read 64 40
+%78 load 64 %77
+%79 number 64 8
+%80 add 64 %77 %79
+%81 write %80 40
+%82 write %78 208
+%83 read 16 240
+%84 write %83 216
+computed %78
+block 5
+stop
