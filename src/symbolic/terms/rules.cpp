@@ -134,7 +134,11 @@ Term calculate_truth(Terms &t, Term n)
     case Op::shift_right:
         return t.bit_and(n->of[0], t.is_zero(n->of[1]));
     case Op::shift_right_signed:
+    case Op::ones:
         return n->of[0];
+    case Op::leading_zeros:
+    case Op::trailing_zeros:
+        return t.bit_not(n->of[0]);
     default:
         return nullptr;
     }
@@ -1408,7 +1412,7 @@ const std::vector<Rule> &list_rules(Op op)
             {"known bits", use_known_bits});
         put({Op::add, Op::subtract, Op::negate, Op::multiply, Op::divide, Op::divide_signed,
              Op::remainder, Op::remainder_signed, Op::shift_left, Op::shift_right,
-             Op::shift_right_signed},
+             Op::shift_right_signed, Op::leading_zeros, Op::trailing_zeros, Op::ones},
             {"truth values", calculate_truth});
         const auto sums = {Op::add, Op::subtract, Op::negate};
         const auto shifts = {Op::shift_left, Op::shift_right, Op::shift_right_signed};
