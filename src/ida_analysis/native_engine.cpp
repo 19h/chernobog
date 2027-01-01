@@ -1030,6 +1030,14 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
     std::set<ea_t> pending_call_returns;
     std::set<ea_t> pending_stack_stubs;
     std::set<ea_t> pending_flag_fallthroughs;
+    // Branches and calls behind which IDA could have ended their function, because the reference
+    // to the next instruction was missing for some time.
+    std::set<ea_t> possible_cuts;
+    // Where references lead that the engine has added itself, since it has last looked whether
+    // they enter its proofs, and how often that has revoked each proof.
+    std::set<ea_t> own_entries;
+    static constexpr unsigned most_entries = 4;
+    std::map<ea_t, unsigned> entered_proofs;
     // Conclusions/dependencies are session-local. Persisted receipts authorize
     // cleanup only; every reopen recomputes proofs from the current database.
     static constexpr size_t maximum_native_proofs = 4096;
@@ -1108,6 +1116,9 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
         pending_call_returns.clear();
         pending_stack_stubs.clear();
         pending_flag_fallthroughs.clear();
+        possible_cuts.clear();
+        own_entries.clear();
+        entered_proofs.clear();
         statistics = NativeAnalysisStats{};
         post_metadata_scanned = false;
         reported_orphan_functions = 0;
@@ -1947,6 +1958,8 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
         if (ownership_ready && restored_ownership)
             ownership_node.supdel(ea2node(proof.source));
         pending_flag_fallthroughs.erase(proof.source);
+        if (proof.kind == NativeProof::Kind::Condition && proof.intended_edge)
+            possible_cuts.insert(proof.source);
         emulated.sub(proof.source);
         if (schedule)
         {
@@ -2393,11 +2406,15 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
 
     void on_reference_event(ssize_t event, va_list arguments)
     {
-        if (native_mutation_depth != 0)
-            return;
         const ea_t from = va_arg(arguments, ea_t);
         const ea_t to = va_arg(arguments, ea_t);
         const int type = va_arg(arguments, int);
+        if (native_mutation_depth != 0)
+        {
+            if (event == processor_t::ev_add_cref && (type & XREF_MASK) != fl_F)
+                own_entries.insert(to);
+            return;
+        }
         if (pending_ownership_recovery)
         {
             if (event == processor_t::ev_add_cref && (type & XREF_USER) != 0)
@@ -2939,7 +2956,11 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
             return false;
         const auto fact = analyze_x86_condition_before(instruction, size_t(config.flag_scan_depth));
         const auto flags = fact.flags;
-        const auto outcome = fact.value;
+        // Results that revoke each other again and again are none.
+        const auto entered = entered_proofs.find(instruction.ea);
+        const auto outcome = entered != entered_proofs.end() && entered->second >= most_entries
+                                 ? std::nullopt
+                                 : fact.value;
         if (!outcome)
         {
             const auto old = native_proofs.find(instruction.ea);
@@ -3015,6 +3036,7 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
                       decision == BranchDecision::Taken ? "always taken" : "never taken",
                       fact.alternatives ? "universal-alternatives" : "joined-or-prefix-flags",
                       unsigned(flags.known), unsigned(flags.value));
+        possible_cuts.insert(instruction.ea);
         if (!record_proof(std::move(proof), before, comment.c_str()))
             return false;
         if (mark_once(6, instruction.ea))
@@ -3224,6 +3246,12 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
             }
         }
         pending_cfg_edges.clear();
+        restore_flag_fallthroughs();
+    }
+
+    // The references to the next instruction that belong to branches which are never taken.
+    void restore_flag_fallthroughs()
+    {
         const auto pending_flags = std::move(pending_flag_fallthroughs);
         pending_flag_fallthroughs.clear();
         for (ea_t address : pending_flags)
@@ -3247,6 +3275,122 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
                 auto_make_code(continuation);
                 plan_ea(continuation);
             }
+        }
+    }
+
+    // A reference that the engine has added for one proof can lead between the instructions of
+    // another one.
+    void revoke_entered_proofs()
+    {
+        const auto entries = std::move(own_entries);
+        own_entries.clear();
+        if (entries.empty())
+            return;
+        for (auto it = native_proofs.begin(); it != native_proofs.end();)
+        {
+            const auto &dependencies = it->second.dependencies;
+            const bool is_entered =
+                std::any_of(dependencies.begin(), dependencies.end(),
+                            [&](const NativeProofDependency &dependency)
+                            {
+                                const auto entry = entries.lower_bound(dependency.first);
+                                return dependency.code && entry != entries.end() &&
+                                       *entry < dependency.first + dependency.bytes.size();
+                            });
+            if (!is_entered || deleting_donor_tails.count(it->first) != 0 ||
+                pending_donor_revocations.count(it->first) != 0 ||
+                (proof_is_fresh(it->second) && current_proof_conclusion(it->second)))
+            {
+                ++it;
+                continue;
+            }
+            NativeProof proof = std::move(it->second);
+            it = native_proofs.erase(it);
+            ++entered_proofs[proof.source];
+            revoke_proof(std::move(proof), true);
+        }
+    }
+
+    // IDA makes own functions of code that was behind the end of its function, such as a single
+    // RET, or adds it as a tail. Removes those between two addresses when nobody but the function
+    // at `start` goes there, or nothing at all when another function is in between.
+    bool remove_fragments(ea_t start, ea_t first, ea_t end)
+    {
+        std::vector<ea_t> fragments;
+        for (const func_t *each = get_next_func(start); each != nullptr && each->start_ea < end;
+             each = get_next_func(each->start_ea))
+        {
+            const ea_t entry = each->start_ea;
+            if (entry < first || each->end_ea > end || (each->flags & FUNC_LIB) != 0 ||
+                has_user_name(get_flags(entry)) || is_userti(entry))
+                return false;
+            xrefblk_t xref;
+            for (bool ok = xref.first_to(entry, XREF_FLOW); ok; ok = xref.next_to())
+            {
+                const int type = xref.type & XREF_MASK;
+                if (!xref.iscode || type == fl_CN || type == fl_CF || xref.from < start ||
+                    xref.from >= end)
+                    return false;
+            }
+            fragments.push_back(entry);
+        }
+        std::vector<ea_t> tails;
+        func_tail_iterator_t tail(get_func(start));
+        for (bool ok = tail.first(); ok; ok = tail.next())
+            if (const range_t &range = tail.chunk();
+                range.start_ea >= first && range.start_ea < end)
+            {
+                if (range.end_ea > end)
+                    return false;
+                tails.push_back(range.start_ea);
+            }
+        return std::all_of(fragments.begin(), fragments.end(),
+                           [](ea_t entry) { return del_func(entry); }) &&
+               std::all_of(tails.begin(), tails.end(),
+                           [start](ea_t address) { return remove_func_tail_ea(start, address); });
+    }
+
+    // IDA ends a function behind an instruction without a reference to the next one, and keeps
+    // that end when the reference is there again. Gives such functions the rest of their code.
+    void repair_cut_functions()
+    {
+        const auto sites = std::move(possible_cuts);
+        possible_cuts.clear();
+        for (ea_t site : sites)
+        {
+            insn_t instruction;
+            if (!is_code(get_flags(site)) || decode_insn(&instruction, site) <= 0)
+                continue;
+            const func_t *function = get_func(site);
+            const ea_t next = site + instruction.size;
+            const auto leads_out = [&]
+            {
+                for (const existing_code_edge_t &edge : collect_code_edges(site))
+                    if (edge.target >= next && edge.type != fl_CN && edge.type != fl_CF &&
+                        is_code(get_flags(edge.target)))
+                        return true;
+                return false;
+            };
+            if (function == nullptr || function->end_ea != next || !leads_out())
+                continue;
+            const ea_t start = function->start_ea;
+            func_t found(start);
+            if (find_func_bounds(&found, FIND_FUNC_DEFINE | FIND_FUNC_IGNOREFN) != FIND_FUNC_OK ||
+                found.start_ea != start || found.end_ea <= next ||
+                !remove_fragments(start, next, found.end_ea) || !set_func_end(start, found.end_ea))
+                continue;
+            ++statistics.extended_functions;
+            function = get_func(start);
+            if (function == nullptr || (function->flags & FUNC_NORET) == 0 || is_noret(start) ||
+                is_userti(start) || !set_func_flag(start, FUNC_NORET, false))
+                continue;
+            // IDA sets the flag again when the whole function does not return, either.
+            reanalyze_noret_flag(start);
+            xrefblk_t xref;
+            for (bool ok = xref.first_to(start, XREF_FLOW); ok; ok = xref.next_to())
+                if (xref.iscode && (xref.type & XREF_MASK) == fl_CN)
+                    possible_cuts.insert(xref.from);
+            reanalyze_callers(start, false);
         }
     }
 
@@ -3900,6 +4044,22 @@ struct NativeAnalysisEngine::Impl final : event_listener_t
         statistics.outlined_wrappers += marked;
     }
 
+    // IDA calls this again after it has done what is planned here.
+    void on_empty_queues()
+    {
+        if (get_dbctx_id() != owner_database || !config.enabled || post_analysis_running ||
+            replaying_undo || pending_ownership_recovery)
+            return;
+        {
+            NativeMutationGuard guard(native_mutation_depth);
+            restore_flag_fallthroughs();
+        }
+        revoke_entered_proofs();
+        // A new end of a function revokes proofs, so the engine must not regard it as its own
+        // change.
+        repair_cut_functions();
+    }
+
     void on_autoanalysis_complete()
     {
         if (get_dbctx_id() != owner_database || !config.enabled || post_analysis_running)
@@ -3976,6 +4136,12 @@ void NativeAnalysisEngine::on_autoanalysis_complete()
 {
     if (impl_ != nullptr)
         impl_->on_autoanalysis_complete();
+}
+
+void NativeAnalysisEngine::on_empty_queues()
+{
+    if (impl_ != nullptr)
+        impl_->on_empty_queues();
 }
 
 void NativeAnalysisEngine::on_database_event(int event, va_list arguments)

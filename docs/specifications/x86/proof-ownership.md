@@ -28,8 +28,9 @@ own lines above and below it stay yours.
 
 - references and comments of zero-register branches, opposite branches, entry predicates
   and indirect branches (`resolved to …`);
-- bytes that were changed to `db`, created code, created functions, function tails, and
-  the stack delta at the target of a get-PC gadget;
+- bytes that were changed to `db`, created code, created functions, function tails, new
+  [ends of functions](control-flow-repair.md#known-conditions), and the stack delta at the
+  target of a get-PC gadget;
 - the outlined flag of a function, and number formats of character stores;
 - references and comments that start with `DEOBF:`. [Finite
   dispatch](finite-dispatch.md) manages those of jumps by itself, for one session.

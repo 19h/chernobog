@@ -174,8 +174,6 @@ clear. `basis=universal-alternatives` marks a condition that was decided path by
 
 - The default depth is 8 instructions. A definition that is farther away is not seen;
   raise `CHERNOBOG_IDA_FLAG_SCAN_DEPTH`.
-- **Functions can be cut off** behind a branch, also behind an ordinary loop with a
-  constant start value. See [known conditions](control-flow-repair.md#known-conditions).
 - At most 4096 native proofs of all kinds are held for a database.
 
 ## Source and tests

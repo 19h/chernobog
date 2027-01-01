@@ -1335,6 +1335,11 @@ static ssize_t idaapi idb_callback(void *ud, int event_id, va_list arguments)
             if (self->ida_analysis)
                 self->ida_analysis->reset();
         }
+        else if (event_id == idb_event::auto_empty)
+        {
+            if (self->ida_analysis)
+                self->ida_analysis->on_empty_queues();
+        }
         else if (event_id == idb_event::auto_empty_finally)
         {
             if (!self->hexrays_initialized && !self->activate())

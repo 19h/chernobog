@@ -124,33 +124,40 @@ not use these comments; it [calculates `SETcc` and `CMOVcc`](early-hexrays.md) a
 | `1` | `bad input ranges`, because `E8 11 8D 47 09` is decoded as a call |
 | `0` | `return (unsigned int)(a1 + 9);` |
 
-**Known wrong result: functions that are cut off.** There are two cases.
+**Loops with a constant start value.** In the first round, the condition of such a loop
+has one value:
 
-- *A loop with a constant start value*, also in ordinary programs:
+```asm
+1183  mov   edx, 5
+1188  lea   edi, [rdi+rdi*2+1]       ; loop
+118c  mov   eax, edi
+118e  mov   edi, eax
+1190  sub   edx, 1
+1193  jnz   short loc_1188
+1195  retn
+```
 
-  ```asm
-  1183  mov   edx, 5
-  1188  lea   edi, [rdi+rdi*2+1]       ; loop
-  118c  mov   eax, edi
-  118e  mov   edi, eax
-  1190  sub   edx, 1
-  1193  jnz   short loc_1188
-  1195  retn                           ; no longer in the function
-  ```
+When IDA analyzes the branch for the first time, its way back into the loop is not in the
+database yet. The analysis takes it from the instruction, and does not use what is before
+the loop. A jump that IDA finds later revokes the result as soon as it leads to an
+instruction that the result depends on. So does a reference that chernobog adds itself, for
+example for another branch that is always taken. A condition that lost its result four times
+in this way stays undecided until the database is closed.
 
-  When IDA analyzes the branch for the first time, the way back into the loop is not in
-  the database yet. The analysis then decides the condition for the first round only, and
-  removes the exit. It corrects itself when it sees the loop, and the comment and the
-  references are right again. The function keeps its wrong end. The start value must be
-  within the depth of the analysis, 8 instructions by default.
-- *A branch that is never taken*, when nothing except this branch leads to the next
-  instruction.
+**Ends of functions.** A branch that loses a reference, even for a short time, can be where
+IDA ends the function. When the queues of auto-analysis are empty, chernobog looks at each
+function whose last instruction is such a branch:
 
-The pseudocode then shows `JUMPOUT` to the next address, or an endless loop in place of
-the counted one. The function can become `__noreturn`, and its callers end after the call.
-Reanalysis does not repair it. To avoid it, open the file with
-`CHERNOBOG_IDA_KNOWN_FLAGS=0`. In a database that already exists, move the end of the
-function, and set its prototype if it was decompiled before.
+- If the code goes on behind it, IDA calculates the bounds of the function again, and the
+  function gets the new end.
+- Functions and tails in between are removed first, for example a single `RET`. If one has a
+  name or a type, is a library function, is called, or is reached from somewhere else, the
+  function stays as it is.
+- If the function was marked as not returning, and neither you nor a type says so, IDA
+  decides that again, and analyzes the calls of the function again.
+
+A function that already ends there when the database is opened is not changed. Move its end
+yourself, and set its prototype if it was decompiled before.
 
 ## Zero-register branches
 
@@ -255,12 +262,14 @@ the registers of the caller correct after such inlining.
 | Part | Place |
 |---|---|
 | All findings | `src/ida_analysis/native_engine.cpp`: `redundant_rep_prefix`, `handle_opposite_pair`, `handle_entry_predicate`, `handle_known_x86_flag`, `handle_zero_register`, `handle_indirect_branch`, `handle_jump_gap`, `safe_gap_candidate`, `remember_direct_jump_decode`, `bounded_function_end` |
+| Ends of functions | `src/ida_analysis/native_engine.cpp`: `repair_cut_functions`, `remove_fragments`, `revoke_entered_proofs` |
 | Conditions | `src/ida_analysis/x86_analysis.cpp`: `analyze_x86_condition_before` |
 | Options | `src/ida_analysis/analysis_config.cpp` |
 
 Tests: `chernobog.x86_abstract` for the flag model. Probes for IDA:
 `tests/ida_native_prefix_gate_smoke.py`, `tests/ida_native_proof_lifecycle_smoke.py`
-(known conditions), `tests/ida_direct_jump_decode_probe.py`.
+(known conditions), `tests/ida_counted_loops_probe.py` (loops and ends of functions),
+`tests/ida_direct_jump_decode_probe.py`.
 
 Unverified, because no test covers them: opposite branches, entry predicates,
 zero-register branches, indirect branches, jump gaps, orphan functions and outlined

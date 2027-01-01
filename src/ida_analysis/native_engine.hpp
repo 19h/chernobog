@@ -62,6 +62,7 @@ struct NativeAnalysisStats
     size_t gaps_retyped = 0;
     size_t get_pc_tail_extensions = 0;
     size_t orphan_functions = 0;
+    size_t extended_functions = 0;
     size_t outlined_wrappers = 0;
     size_t post_scan_heads = 0;
     size_t post_scan_functions = 0;
@@ -90,6 +91,8 @@ class NativeAnalysisEngine
 
     bool enabled() const;
     void reset();
+    // The queues of auto-analysis are empty, and can get more work now.
+    void on_empty_queues();
     void on_autoanalysis_complete();
     void on_database_event(int event, va_list arguments);
     const NativeAnalysisStats &stats() const;

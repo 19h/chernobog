@@ -25,6 +25,7 @@ The counters of `chernobog_native_stats()`:
 | `push_return_targets`, `indirect_targets` | Targets found for `RET` and indirect jumps |
 | `zero_register_branches`, `opposite_branch_pairs`, `entry_predicates`, `known_flag_branches` | Branches with one possible direction |
 | `gaps_retyped`, `orphan_functions` | Code found after auto-analysis |
+| `extended_functions` | Functions that got the rest of their code, see [ends of functions](../../specifications/x86/control-flow-repair.md#known-conditions) |
 | `direct_jump_decode_attempts`, `direct_jump_targets_decoded`, `direct_jump_heads_reanalyzed`, `direct_jump_decode_truncated` | Decoding at targets of direct jumps |
 | `post_scan_heads`, `post_scan_functions`, `post_scan_truncated` | Size of the scan after auto-analysis, and whether it reached its limit |
 | `function_updates_scoped`, `function_updates_global` | Notifications about one function, or about all |

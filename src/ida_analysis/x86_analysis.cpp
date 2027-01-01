@@ -1967,11 +1967,15 @@ std::vector<insn_t> prefix_before(const insn_t &insn, size_t depth)
     ea_t cursor = insn.ea;
     const auto *segment = getseg(cursor);
     const auto *owner = get_func(cursor);
+    // The database does not have the reference of a branch while IDA analyzes it for the first
+    // time. When it leads back into the prefix, what is before that holds in the first round only.
+    const ea_t own_target = insn.Op1.type == o_near ? to_ea(insn.cs, insn.Op1.addr) : BADADDR;
     for (size_t i = 0; i < depth; ++i)
     {
         const ea_t previous = prev_head(cursor, segment ? segment->start_ea : 0);
         if (previous == BADADDR || !is_code(get_flags(previous)) || getseg(previous) != segment ||
-            get_func(previous) != owner || alternative_entry(cursor, previous))
+            get_func(previous) != owner || (own_target > previous && own_target <= cursor) ||
+            alternative_entry(cursor, previous))
             break;
         insn_t decoded;
         if (decode_insn(&decoded, previous) <= 0 || decoded.size == 0 ||

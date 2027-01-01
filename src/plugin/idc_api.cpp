@@ -995,6 +995,7 @@ error_t native_stats_result(idc_value_t *r, bool run_analysis)
     set_size(r, "gaps_retyped", stats.gaps_retyped);
     set_size(r, "get_pc_tail_extensions", stats.get_pc_tail_extensions);
     set_size(r, "orphan_functions", stats.orphan_functions);
+    set_size(r, "extended_functions", stats.extended_functions);
     set_size(r, "outlined_wrappers", stats.outlined_wrappers);
     set_size(r, "post_scan_heads", stats.post_scan_heads);
     set_size(r, "post_scan_functions", stats.post_scan_functions);

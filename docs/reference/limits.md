@@ -29,11 +29,9 @@ one was reproduced.
 
 | Case | Result | Avoid it |
 |---|---|---|
-| An x86 loop with a constant start value, **also in programs that are not obfuscated** | The [function is cut off](../specifications/x86/control-flow-repair.md#known-conditions) behind the branch of the loop. The pseudocode shows `JUMPOUT` or an endless loop, and callers can end after the call | `CHERNOBOG_IDA_KNOWN_FLAGS=0` before the file is loaded |
-| An x86 branch that is never taken, where only this branch leads to the next instruction | The same | The same |
 | A flattening dispatcher that compares with `cmp state, K` and `jne next`, with state constants such as `0xDEAD1001` | The pseudocode [skips cases](../specifications/hikari/flattening.md#proof-and-assumptions) | None with an option. Look for `[deflatten] Deflattening complete` in the log, and compare with the original pseudocode |
 | A call through a function pointer in a global variable | The [comment](../specifications/hikari/indirect-control.md#known-wrong-result) names the variable as the target | Do not use the comment |
-| AArch64 `CBNZ` or `TBNZ` on the zero register | The [function is cut off](../specifications/x86/control-flow-repair.md#zero-register-branches) in the same way | `CHERNOBOG_IDA_ZERO_REGISTER=0` before the file is loaded |
+| AArch64 `CBNZ` or `TBNZ` on the zero register | The [function is cut off](../specifications/x86/control-flow-repair.md#zero-register-branches) behind the branch, and callers end after the call | `CHERNOBOG_IDA_ZERO_REGISTER=0` before the file is loaded |
 | `CHERNOBOG_WRITABLE_CONST=2` and a read through a pointer in a global variable | The value is a [part of the pointer](../specifications/hikari/data.md#writable-constants) | `CHERNOBOG_WRITABLE_CONST=1` |
 | A dispatcher of the [state constants](../specifications/hikari/flattening.md#proof-and-assumptions) that also counts or stores something | The effect is lost for the edges that were replaced | None with an option |
 | Several jumps through one table, where the first index is a constant from read-only memory, for example an interpreter with its bytecode in `.rodata` | The pseudocode ends at the first jump with `__asm { jmp … }`, and the handlers are missing. The same code with writable bytecode is complete | `CHERNOBOG_DISABLE=1` |
