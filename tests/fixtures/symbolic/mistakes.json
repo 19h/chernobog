@@ -943,5 +943,12 @@
     "old": "                for (const Place &place : list_argument_registers(code, call))",
     "new": "                for (const Place &place : std::vector<Place>())",
     "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a joined value gets its highest bit above it instead of zeros",
+    "file": "src/symbolic/terms/rules.cpp",
+    "old": "        parts[0] = parts[0]->of[0];\n        return t.resize(t.make(Op::join, n->bits - zeros, parts), n->bits);",
+    "new": "        parts[0] = parts[0]->of[0];\n        return t.resize_signed(t.make(Op::join, n->bits - zeros, parts), n->bits);",
+    "tests": ["chernobog_symbolic_term_tests"]
   }
 ]
