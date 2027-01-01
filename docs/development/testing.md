@@ -37,6 +37,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.symbolic_code`, `chernobog.symbolic_helpers`, `chernobog.symbolic_rules`, `chernobog.symbolic_translation` | [Steps of functions](../specifications/symbolic/steps.md): numbers and text, helper functions, every micro operation, stored functions against recordings, also with mistakes |
 | `chernobog.symbolic_terms`, `chernobog.symbolic_memory` | [Terms](../specifications/symbolic/terms.md): Z3 proves the rules, random programs, places that can be the same, questions with too little memory, solutions that are none, and those that are found without Z3 |
 | `chernobog.symbolic_explore` | [Models of functions](../specifications/symbolic/models.md): random functions with loops, a frame, calls and tables are executed next to their models, also without the ways that Z3 excludes, and after all blocks were put into one loop |
+| `chernobog.symbolic_functions` | [Models against recordings](../specifications/symbolic/models.md#comparison-with-recorded-calls): recorded calls, also when a part was left out, and models with mistakes |
 | `chernobog.trace_boundary` | No code that proves something uses a recording, and none that changes the program uses formulas. The headers of the reader can be used with those of IDA |
 | `chernobog.trace_cli` | `chernobog-trace` |
 | `chernobog.trace_timeline`, `chernobog.trace_cursor`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows`, `chernobog.trace_evidence_window` | Python part of the windows, without IDA |
@@ -163,6 +164,24 @@ A recording contains the environment of its program; `env -i` leaves it out.
 | `--corpus` | Limits the functions to those in the `corpus.json` of `tests/symbolic_corpus.py` |
 | `--options '{"part_size": 300}'` | Reads every function in parts, as chernobog does it for [functions that Hex-Rays refuses](../specifications/symbolic/steps.md#functions-that-hex-rays-refuses) |
 | `--options '{"without_microcode": true}'` | Translates every function from its instructions alone |
+| `--calls 0` | Leaves out the models below |
+
+### Models of functions against recordings
+
+The script then makes a [model](../specifications/symbolic/models.md) of every function that
+was called, and follows
+[recorded calls](../specifications/symbolic/models.md#comparison-with-recorded-calls) through
+it. It fails when one of them contradicts its model. For each function, 16 calls of a
+recording are followed, spread over its length; `--calls` takes another number. The file
+`models.json` in the output directory has the result for each function, with the events where
+something is not known.
+
+`chernobog_symbolic_check --models` does the same with functions that are translated already:
+
+```sh
+build/src/symbolic/chernobog_symbolic_check --program PROGRAM \
+    --functions DIRECTORY/functions --models --recording program.rxt
+```
 
 ### Every kind of instruction
 
@@ -193,7 +212,8 @@ Flags that the processor leaves undefined differ, and so do `shldw` and `shrdw` 
 
 `tests/symbolic_mistakes.py` changes one place of `src/symbolic/` at a time, as
 `tests/fixtures/symbolic/mistakes.json` describes, and runs the test that has to notice it. It
-fails when a test still passes. The sources stay as they are. The build directory needs
+fails when a test still passes, or when one fails without a mistake. The sources stay as they
+are. The build directory needs
 Ninja, `compile_commands.json` and the finished tests:
 
 ```sh

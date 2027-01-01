@@ -181,6 +181,45 @@ Each one has the exact conditions for which it was used. A condition that was us
 has to hold only when this node is executed. All statements of the model hold as long as no
 condition is refuted.
 
+## Comparison with recorded calls
+
+A model says what the function does for every input. A
+[recording](../../guides/recordings/README.md) has what it did for some of them. Each recorded
+call is followed through the model, from its first instruction to its return:
+
+| Compared | With |
+|---|---|
+| After every block, all registers that the code still needs | The recorded ones |
+| Every byte that the function stores, and that it stores nothing else | The recorded writes |
+| The target of a call, and its arguments in registers | Those with which the call was executed |
+| The way to the next block, or out of the function | The next recorded instruction |
+| Facts and assumptions | They have to hold |
+
+The values of the recording are used for what the model cannot know: results of calls, and
+what memory has afterwards. Memory that the function reads first has the value that somebody
+wrote or read there before, as far as the recording tells.
+
+A value can also stay unknown, and then the comparison says where, and why:
+
+| Reason | Meaning |
+|---|---|
+| `cpuid.rax`, `fadd.64` and others | The result of an operation that has only a name |
+| `undefined` | A flag that the processor leaves undefined |
+| `memory that nobody has read or written` | The recording does not have it. The model can also be wrong, and read at another address |
+
+When the way out of a block depends on such a value, the next recorded instruction tells which
+way it was. The values of registers and memory that were unknown are then taken from the
+recording, too, so that the rest of the call can be compared. A call is not followed any
+longer when a called function never comes back, when the function was interrupted, or when an
+assumption does not hold.
+
+A recording can leave out functions. A call of one of them is over when execution is at the
+address behind it with the same stack pointer, and did not call from the same place before.
+A return into code that is left out ends the call.
+
+No part of a model depends on a recording. The comparison can only show that a model is
+wrong. It cannot remove a way that no recorded call took.
+
 ## Proof and assumptions
 
 **Proved:** what a loop does not change, by induction over all of its edges, with the rules of
@@ -199,6 +238,11 @@ The same functions are tested again without what is impossible. Random functions
 were put into one loop get their order back. In all of them where a register has the number,
 no block has to go through the loop anymore. The split function and the one in a loop execute
 the same blocks, with the same registers after each one.
+
+The models of eight functions were compared with three recordings of their program. Then one
+step of the code was changed at a time, and a model made from it. 430 of 585 such models
+contradict a recorded call. The others have the same result for the recorded inputs, such as
+an overflow that never happens.
 
 **Assumed:** what the list of assumptions says.
 
@@ -223,5 +267,8 @@ the same blocks, with the same registers after each one.
 | All of it, until nothing changes | `src/symbolic/explore/describe.cpp` |
 | Execution of a model with numbers | `src/symbolic/explore/model_machine.cpp` |
 | Memory after calls and loops | `src/symbolic/memory/changes.cpp` |
+| Recorded calls | `src/symbolic/recordings/recorded_calls.cpp` |
+| Their comparison with a model | `src/symbolic/recordings/function_check.cpp` |
+| Test with recordings | `chernobog.symbolic_functions`. The option `--missed` lists changed steps whose model does not contradict a recording. `chernobog_symbolic_check --models` compares [other programs](../../development/testing.md#models-of-functions-against-recordings) |
 | Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible. `--questions` after that tells how long each question took, and how it was answered |
 | Mistakes | [`tests/symbolic_mistakes.py`](../../development/testing.md#mistakes-on-purpose) |

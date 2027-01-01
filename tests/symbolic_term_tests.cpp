@@ -1098,6 +1098,99 @@ class Conditions
     RandomInputs inputs_;
 };
 
+// Random numbers, of which some are not known. Several of them have the same known ones.
+class PartlyKnown : public PartialEnvironment
+{
+  public:
+    // With `others`, everything is known.
+    PartlyKnown(uint64_t seed, std::optional<uint64_t> others)
+        : seed_(seed), known_(seed), others_(others.value_or(0)), is_complete_(others.has_value())
+    {
+    }
+
+    MaybeNumber find_input(const std::string &name, uint32_t bits) override
+    {
+        if (!is_hidden(name, 3))
+            return known_.input(name, bits);
+        return is_complete_ ? MaybeNumber(others_.input(name, bits)) : std::nullopt;
+    }
+    std::optional<uint8_t> find_byte(const std::string &memory, uint64_t address) override
+    {
+        if (!is_hidden(memory + std::to_string(address), 8))
+            return known_.byte(memory, address);
+        return is_complete_ ? std::optional(others_.byte(memory, address)) : std::nullopt;
+    }
+    MaybeNumber find_named(const std::string &name, uint32_t bits,
+                           const std::vector<Number> &of) override
+    {
+        if (!is_hidden(name, 2))
+            return known_.named(name, bits, of);
+        return is_complete_ ? MaybeNumber(others_.named(name, bits, of)) : std::nullopt;
+    }
+    uint64_t locate(uint64_t address) override { return known_.locate(address); }
+
+    // One of `often` is.
+    bool is_hidden(const std::string &name, uint32_t often) const
+    {
+        uint64_t state = seed_;
+        for (const char each : name)
+            state = mix(state ^ uint64_t(uint8_t(each)));
+        return state % often == 0;
+    }
+
+  private:
+    uint64_t seed_;
+    RandomInputs known_, others_;
+    bool is_complete_;
+};
+
+// A term has a value when those that are not known make no difference. Otherwise something tells
+// what is missing, and with that it has a value.
+void test_unknown_values(size_t count)
+{
+    std::map<std::string, size_t> causes;
+    size_t known = 0;
+    for (size_t number = 1; number <= count; ++number)
+    {
+        const uint64_t seed = mix(number);
+        const std::string name = "unknown values " + std::to_string(number);
+        Terms t;
+        Conditions conditions(t, seed);
+        const Term term = conditions.write(number % 3 == 0 ? 1 : 32, 3);
+        PartlyKnown some(seed, std::nullopt);
+        Evaluation partial(t, some);
+        const MaybeNumber found = partial.find(term);
+        known += found.has_value();
+        for (uint64_t other = 1; other <= 4 && found; ++other)
+        {
+            PartlyKnown all(seed, mix(seed + other));
+            check(Evaluation(t, all).value_of(term) == *found,
+                  name + ": the value depends on what is not known: " + to_text(t, term));
+        }
+        PartlyKnown all(seed, mix(seed + 1));
+        Evaluation complete(t, all);
+        for (size_t round = 0; !partial.find(term); ++round)
+        {
+            const Term cause = partial.find_cause(term);
+            const bool is_missing = cause->op == Op::input   ? some.is_hidden(t.name_of(cause), 3)
+                                    : cause->op == Op::named ? some.is_hidden("f", 2)
+                                                             : cause->op == Op::load;
+            if (!check(is_missing && !partial.find(cause) && round < 100,
+                       name + ": another cause: " + to_text(t, cause)))
+                break;
+            ++causes[name_of(cause->op)];
+            partial.give(cause, complete.value_of(cause));
+        }
+        check(partial.find(term) == complete.value_of(term),
+              name + ": what was missing gives another value");
+    }
+    std::printf("unknown values: %zu of %zu terms have one", known, count);
+    for (const auto &[what, times] : causes)
+        std::printf(", %s %zu", what.c_str(), times);
+    std::puts("");
+    check(known * 10 >= count && causes.size() == 3, "too few values are not known");
+}
+
 // Solutions that are found without Z3.
 void test_search(size_t count)
 {
@@ -1233,6 +1326,7 @@ int main(int count, char **arguments)
     test_limits();
     test_other_questions();
     test_many_stores();
+    test_unknown_values(is_long ? 200000 : 10000);
     test_search(is_long ? 10000 : 500);
     test_wrong_solutions();
     test_programs(1, is_long ? 4000 : 400);

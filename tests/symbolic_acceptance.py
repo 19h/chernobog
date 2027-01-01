@@ -3,11 +3,15 @@
 
     python3 tests/symbolic_acceptance.py --idat IDAT --plugin PLUGIN
         --check chernobog_symbolic_check --output DIRECTORY [--corpus corpus.json]
-        [--options JSON] [--timeout SECONDS] PROGRAM RECORDING...
+        [--options JSON] [--timeout SECONDS] [--calls COUNT] PROGRAM RECORDING...
 
 IDA translates each function into steps, and the check executes them with the recorded values,
-one instruction after the other. It fails when a function cannot be translated, when a result
+one instruction after the other. Then it makes a model of each function that was called, and
+follows recorded calls through it. It fails when a function cannot be translated, when a result
 differs from the recorded one, or when the database or the pseudocode has changed.
+
+--calls is the number of calls of each function in a recording, which is 16 when nobody tells
+it. They are spread over the recording. With 0, there are no models.
 
 --corpus is the file of symbolic_corpus.py. Then only the functions in it are used.
 
@@ -66,6 +70,7 @@ def main():
     parser.add_argument("--corpus", type=Path)
     parser.add_argument("--options")
     parser.add_argument("--timeout", type=int, default=600)
+    parser.add_argument("--calls", type=int, default=16)
     parser.add_argument("program", type=Path)
     parser.add_argument("recordings", type=Path, nargs="+")
     arguments = parser.parse_args()
@@ -116,6 +121,38 @@ def main():
     # LOOP and JRCXZ have no rule of their own.
     if not json.loads(arguments.options or "{}").get("without_microcode"):
         require(not lost, "nobody knows where these instructions lead: %s" % sorted(lost)[:20])
+    if arguments.calls:
+        compare_models(arguments, command)
+
+
+def compare_models(arguments, command):
+    """Compares what whole functions do with their recorded calls."""
+    command = [*command, "--models", "--calls", arguments.calls]
+    result = subprocess.run([str(part) for part in command], capture_output=True, text=True)
+    require(result.returncode in (0, 1), result.stderr)
+    (arguments.output / "models.json").write_text(result.stdout)
+    functions = json.loads(result.stdout)["functions"]
+    total, ends, unknown = (collections.Counter() for _ in range(3))
+    problems, wrong = [], 0
+    for function in functions:
+        wrong += any(found["wrong"] for found in function["recordings"].values())
+        for recording, found in function["recordings"].items():
+            total.update({name: found[name] for name in ("followed", "equal")})
+            ends.update(found["ends"])
+            unknown.update(row["reason"] for row in found["unknown"])
+            problems += [
+                "%s %s, %s: %s" % (function["name"], function["address"], recording, problem)
+                for problem in found["problems"]
+            ]
+    print(
+        "%d functions, %d calls followed, %d values equal, %d functions with a contradiction"
+        % (len(functions), total["followed"], total["equal"], wrong)
+    )
+    print("how the calls ended: %s" % dict(ends.most_common()))
+    print("what is not known: %s" % (dict(unknown.most_common(8)) or "nothing"))
+    for problem in problems[:20]:
+        print("  " + problem)
+    require(result.returncode == 0, "a model contradicts a recorded call")
 
 
 if __name__ == "__main__":

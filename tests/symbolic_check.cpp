@@ -1,16 +1,19 @@
-// Compares translated functions with recordings, one executed instruction after the other.
+// Compares translated functions with recordings, one executed instruction after the other, or the
+// models of whole functions with their recorded calls.
 //
 //   chernobog_symbolic_check --program FILE --functions DIRECTORY [--runs COUNT]
-//       --recording FILE...
+//       [--models [--calls COUNT]] --recording FILE...
 //
 // tests/ida_symbolic_code.py writes the directory. It has the steps of one function in each
 // file, and the place of the program in functions.json. The result is JSON, and the program
-// fails when an instruction did something else than recorded.
+// fails when an instruction or a model did something else than recorded.
 #include "symbolic/code/text.hpp"
+#include "symbolic/recordings/function_check.hpp"
 #include "symbolic/recordings/translation_check.hpp"
 #include "trace/file.hpp"
 #include "trace/json.hpp"
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -77,6 +80,113 @@ Value describe(const symbolic::InstructionCheck &check)
     return entry;
 }
 
+Value describe(const symbolic::FunctionCheck &check)
+{
+    Value entry = Value::object();
+    entry.set("calls", Value::number(check.calls));
+    entry.set("followed", Value::number(check.followed));
+    entry.set("complete", Value::number(check.complete));
+    entry.set("instructions", Value::number(check.instructions));
+    entry.set("equal", Value::number(check.equal));
+    Value unknown = Value::list();
+    for (const auto &[what, seen] : check.unknown)
+    {
+        Value row = Value::object();
+        row.set("place", Value::text(what.first));
+        row.set("reason", Value::text(what.second));
+        row.set("count", Value::number(seen.count));
+        row.set("first", Value::number(seen.first));
+        unknown.push(std::move(row));
+    }
+    entry.set("unknown", std::move(unknown));
+    entry.set("wrong", Value::number(check.wrong));
+    entry.set("ways", Value::number(check.ways.size()));
+    const auto list = [](const std::map<std::string, uint64_t> &numbers)
+    {
+        Value object = Value::object();
+        for (const auto &[name, number] : numbers)
+            object.set(name, Value::number(number));
+        return object;
+    };
+    entry.set("ends", list(check.ends));
+    entry.set("refuted", list(check.refuted));
+    Value problems = Value::list();
+    for (const symbolic::FunctionProblem &problem : check.problems)
+    {
+        Value row = Value::object();
+        row.set("event", Value::number(problem.event));
+        row.set("block", Value::number(problem.block));
+        row.set("place", Value::text(problem.place));
+        row.set("recorded", Value::text(problem.recorded));
+        row.set("calculated", Value::text(problem.calculated));
+        problems.push(std::move(row));
+    }
+    entry.set("problems", std::move(problems));
+    return entry;
+}
+
+// Compares whole functions, each one with all recordings.
+int compare_models(const std::vector<symbolic::Code> &functions, const trace::DatabaseImage &image,
+                   const std::vector<std::string> &paths, size_t most_calls)
+{
+    struct Recording
+    {
+        explicit Recording(const std::string &path, const trace::DatabaseImage &image,
+                           const std::vector<const symbolic::Code *> &functions)
+            : name(std::filesystem::path(path).filename().string()),
+              store(trace::MappedFile::open(path)), mapping(store, image),
+              calls(store, mapping, functions)
+        {
+        }
+        std::string name;
+        trace::Store store;
+        trace::Mapping mapping;
+        symbolic::RecordedCalls calls;
+    };
+    std::vector<const symbolic::Code *> all;
+    for (const symbolic::Code &function : functions)
+        all.push_back(&function);
+    std::vector<std::unique_ptr<Recording>> recordings;
+    for (const std::string &path : paths)
+        recordings.push_back(std::make_unique<Recording>(path, image, all));
+    symbolic::FunctionCheckOptions options;
+    options.most_calls = most_calls;
+    std::vector<Value> rows(functions.size());
+    std::atomic<uint64_t> wrong{0};
+    trace::for_each_parallel(functions.size(),
+                             [&](size_t number)
+                             {
+                                 const auto is_called = [&](const auto &each)
+                                 { return !each->calls.list(number).empty(); };
+                                 if (std::none_of(recordings.begin(), recordings.end(), is_called))
+                                     return;
+                                 const symbolic::Description description =
+                                     symbolic::describe(functions[number]);
+                                 Value row = Value::object();
+                                 row.set("address", Value::address(functions[number].start));
+                                 row.set("name", Value::text(functions[number].name));
+                                 row.set("conditions", Value::number(description.answers.size()));
+                                 Value checks = Value::object();
+                                 for (const auto &each : recordings)
+                                 {
+                                     const symbolic::FunctionCheck check = symbolic::check_function(
+                                         description, each->calls, number, options);
+                                     wrong += check.wrong != 0;
+                                     checks.set(each->name, describe(check));
+                                 }
+                                 row.set("recordings", std::move(checks));
+                                 rows[number] = std::move(row);
+                             });
+    Value list = Value::list();
+    for (Value &row : rows)
+        if (!row.is_missing())
+            list.push(std::move(row));
+    Value answer = Value::object();
+    answer.set("functions", std::move(list));
+    std::cout << answer.json() << '\n';
+    return wrong ? 1 : 0;
+}
+
 int run(const std::map<std::string, std::vector<std::string>> &options)
 {
     const auto get = [&](const char *name) -> const std::vector<std::string> &
@@ -119,6 +229,10 @@ int run(const std::map<std::string, std::vector<std::string>> &options)
     if (functions.empty())
         throw std::runtime_error("there are no functions in the directory");
     image.isas = {find_isa(functions.front().architecture)};
+    if (options.count("--models"))
+        return compare_models(functions, image, get("--recording"),
+                              options.count("--calls") ? size_t(std::stoull(get("--calls").front()))
+                                                       : 16);
 
     uint64_t wrong = 0;
     Value recordings = Value::list();

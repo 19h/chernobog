@@ -247,8 +247,9 @@ at 201373 5
 %34 read 64 24
 %35 read 64 72
 %36 read 64 80
-%37 call function report %30 argument %31 % argument %32 % argument %33 % argument %34 % argument %35 % argument %36 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32 no-return
-stop
+%37 call function report %30 argument %31 % argument %32 % argument %33 % argument %34 % argument %35 % argument %36 % result 8 8 spoiled 0 5 spoiled 16 16 spoiled 56 48 spoiled 480 32 spoiled 544 32 spoiled 608 32 spoiled 672 32 spoiled 736 32 spoiled 800 32 spoiled 864 32 spoiled 928 32 spoiled 992 32 spoiled 1056 32 spoiled 1120 32 spoiled 1184 32 spoiled 1248 32 spoiled 1312 32 spoiled 1376 32 spoiled 1440 32
+go
+to 5
 block 5
 at 201378 2
 %0 read 32 48

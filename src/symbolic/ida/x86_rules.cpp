@@ -56,6 +56,23 @@ class Rule
             write_register(R_sp, read_register(R_bp));
             write_register(R_bp, pop(size_));
             return;
+        case NN_syscall:
+        {
+            const bool is_windows = inf_get_filetype() == f_PE;
+            const uint32_t number = read_register(R_ax);
+            Call call;
+            call.name = "syscall";
+            call.arguments.push_back({number, "number"});
+            for (const int argument : is_windows
+                                          ? std::vector<int>{R_r10, R_dx, R_r8, R_r9}
+                                          : std::vector<int>{R_di, R_si, R_dx, R_r10, R_r8, R_r9})
+                call.arguments.push_back({read_register(argument), ""});
+            // Linux keeps all others.
+            if (is_windows)
+                call.spoiled = t_.registers().list_free();
+            write_register(R_ax, t_.call_system(std::move(call), size_ * 8, number));
+            return;
+        }
         case NN_enter:
         case NN_enterw:
         case NN_enterd:
@@ -962,6 +979,8 @@ X86Rule find_x86_rule(const insn_t &instruction)
         replace(true);
         rule.changes_frame = true;
         return rule;
+    case NN_syscall:
+        return accept(mode64(instruction));
     case NN_cwd:
     case NN_cdq:
     case NN_cqo:

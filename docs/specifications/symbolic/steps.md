@@ -65,6 +65,8 @@ A place counts as read-only in two cases:
 - Its segment can be read, and not written.
 - It belongs to a section `.data.rel.ro` of an ELF program, in the part that the program
   header `PT_GNU_RELRO` protects. Only the loader writes there, before the program starts.
+  This needs a loader: the program names one, or other libraries that it needs. A static
+  program fills this part itself, for example with the number that protects its pointers.
 
 The memory goes from the address in the step to the next place with a name, a reference or
 code, and has at most 64 KB. For a `switch` that IDA has found, it is the whole table.
@@ -91,6 +93,10 @@ chernobog do not run for it.
   microcode has one of the two.
 - What a call uses and changes comes from the type of the function in the database. Without a
   type, it can use every register for arguments, and its result is unknown.
+- A system call can change all memory that it can reach, and on x86-64 also RCX and R11. When
+  its number is not known, the number and all registers for arguments are its arguments. On
+  Linux, `arch_prctl` sets the start of FS or GS: `choose` tells for which number, request and
+  result.
 
 A number of an instruction becomes an `address` when the instruction refers to memory
 relative to itself, when the loader can change it, or when the program has a fixed address
@@ -117,6 +123,8 @@ of IDA 9.3 shows for them at `MMAT_GENERATED`:
 | `scas` | The flags of the comparison the other way round |
 | `pop` to memory, and `popf`, after a `push` | One move that leaves out the stack pointer |
 | A jump to the next instruction | No jump |
+| `syscall` with a number that the code does not set | An operation without operands, as if nothing changed |
+| `syscall` for `arch_prctl` on Linux | A call that does not tell that FS or GS gets another start, with the arguments in other registers than the kernel reads |
 | `cmpxchg`, `rcl`, `rcr`, `adcx`, `adox`, `pdep`, `pext`, `xlat`, `blsi`, `blsr`, `blsmsk`, `bzhi` | An operation that only says that something changes |
 
 The result of `crc32`, `pdep` and `pext` is `named`. So are the results and flags of
@@ -159,6 +167,7 @@ changes them is not described.
   compared with recordings.
 - Mask registers, and the control words of x87 and SSE, have no place in the steps. An
   instruction that uses one gets a `named` result.
+- On Windows, a `syscall` lacks the arguments that are on the stack.
 - MMX and x87 registers are apart, as in Hex-Rays, although they share their bytes in the
   processor.
 - When IDA ends a function too early, the steps end there with a jump.

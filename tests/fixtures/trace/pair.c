@@ -6,6 +6,8 @@
  *         -static -fuse-ld=lld -Wl,--build-id=sha1 -o pair pair.c
  *   env -i rax-user --record pair-a.rxt pair "first text" abc ""
  *   env -i rax-user --record pair-b.rxt pair "another text" abc de fgh
+ *   env -i rax-user --record pair-part.rxt --record-range 0x2011d8:0x2011e0
+ *       --record-range 0x201200:0x201340 pair "another text" abc de fgh
  *
  * A recording has the environment of its program, which must not get into this
  * repository.

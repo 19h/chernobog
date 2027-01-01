@@ -18,6 +18,9 @@ constexpr uint64_t most_bytes = 64 * 1024;
 
 // The part of an ELF program that is read-only after the start. Its own header tells where that
 // is. Only the loader writes there, and IDA has done the same.
+//
+// A static program has no loader. It fills this part itself, with numbers that the file does not
+// have, and so does the loader in its own. Nothing is found for them.
 std::optional<std::pair<ea_t, ea_t>> find_protected()
 {
     if (inf_get_filetype() != f_ELF)
@@ -46,21 +49,44 @@ std::optional<std::pair<ea_t, ea_t>> find_protected()
     if (get_bytes(entries.data(), ssize_t(entries.size()), base + ea_t(first)) !=
         ssize_t(entries.size()))
         return std::nullopt;
-    constexpr uint64_t load = 1, protects = 0x6474e552;
+    constexpr uint64_t load = 1, dynamic = 2, interpreter = 3, protects = 0x6474e552;
     std::optional<uint64_t> start_of_file;
-    std::optional<std::pair<uint64_t, uint64_t>> found;
+    std::optional<std::pair<uint64_t, uint64_t>> found, links;
+    bool has_loader = false;
     for (size_t at = 0; at < entries.size(); at += entry)
     {
         const uint8_t *const here = entries.data() + at;
         const uint64_t type = read(here, 4), address = read(here + (is_long ? 16 : 8), word);
+        const std::pair range(address, address + read(here + (is_long ? 40 : 20), word));
         if (type == load && read(here + (is_long ? 8 : 4), word) == 0)
             start_of_file = address;
         else if (type == protects)
-            found = {address, address + read(here + (is_long ? 40 : 20), word)};
+            found = range;
+        else if (type == dynamic)
+            links = range;
+        // The path of the loader.
+        has_loader |= type == interpreter;
     }
     if (!start_of_file || !found)
         return std::nullopt;
     const uint64_t moved = uint64_t(base) - *start_of_file;
+    // A library does not name the loader, but the libraries that it needs.
+    if (!has_loader && links && links->second - links->first <= most_bytes)
+    {
+        std::vector<uint8_t> list(size_t(links->second - links->first));
+        const ssize_t size = ssize_t(list.size());
+        if (get_bytes(list.data(), size, ea_t(links->first + moved)) == size)
+            for (size_t at = 0; at + 2 * word <= list.size(); at += 2 * word)
+            {
+                constexpr uint64_t end = 0, needed = 1;
+                const uint64_t tag = read(list.data() + at, word);
+                if (tag == end)
+                    break;
+                has_loader |= tag == needed;
+            }
+    }
+    if (!has_loader)
+        return std::nullopt;
     return std::pair(ea_t(found->first + moved), ea_t(found->second + moved));
 }
 

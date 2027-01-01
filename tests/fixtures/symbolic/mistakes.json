@@ -523,5 +523,145 @@
     "old": "data_->stores.size() * data_->places.size() > data_->limits.pairs",
     "new": "data_->stores.size() > data_->limits.pairs",
     "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a call that was left out never comes back",
+    "file": "src/symbolic/recordings/recorded_calls.cpp",
+    "old": "else if (called.end == trace::Invocation::End::left_out)",
+    "new": "else if (false)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a return to code that was left out is an interruption",
+    "file": "src/symbolic/recordings/recorded_calls.cpp",
+    "old": "if (!next && (flow == trace::rxt::Flow::ret ||",
+    "new": "if (false && (flow == trace::rxt::Flow::ret ||",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "registers are not compared with a recording",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            compare(\"register \" + link.name, recorded, value, reason);",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "stored bytes are not compared with a recording",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "else if (*byte != *found->second.byte)",
+    "new": "else if (false)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a store that was not recorded goes unnoticed",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            fail(\"memory\", \"nothing\", \"write at \" + to_text(address));",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the arguments of a call are not compared with a recording",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            compare_arguments(block, effect, evaluation);",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "nobody notices that a call changes a register",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            check_kept(effect);",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the next instruction does not tell which way it was",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "        if (count != 1)",
+    "new": "        if (true)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the results of a call are those from before it",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "read_registers(subject_.links, cells_, bytes);",
+    "new": "read_registers(subject_.links, before_, bytes);",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the model stops where a condition is not known",
+    "file": "src/symbolic/explore/model_machine.cpp",
+    "old": "if (!way && !is_known)",
+    "new": "if (false)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "what the kernel changes is not compared",
+    "file": "src/symbolic/recordings/translation_check.cpp",
+    "old": "is_complete = is_system;",
+    "new": "is_complete = false;",
+    "tests": ["chernobog_symbolic_translation_tests"]
+  },
+  {
+    "name": "a choice takes a side although nobody knows the condition",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "        return values_.at(term->of[1]) == values_.at(term->of[2]) ? values_.at(term->of[1])\n                                                                  : std::nullopt;",
+    "new": "        return values_.at(term->of[1]);",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a store at an unknown address is somewhere else",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "            if (!place)\n                return {std::nullopt, memory->of[1]};",
+    "new": "            if (!place)\n            {\n                memory = memory->of[0];\n                continue;\n            }",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "the cause is the wrong side of a choice",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "cause = term->of[!condition ? 0 : condition->is_zero() ? 2 : 1];",
+    "new": "cause = term->of[!condition ? 0 : condition->is_zero() ? 1 : 2];",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "what somebody has found out changes nothing else",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "    has_news_ = true;",
+    "new": "",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "the kernel sets the start of a segment also when it refuses",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "both(b.calculate(Op::equal, number, b.number(64, sets_segment)), b.is_zero(result));",
+    "new": "b.calculate(Op::equal, number, b.number(64, sets_segment));",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "every system call can set the start of a segment",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "both(b.calculate(Op::equal, number, b.number(64, sets_segment)), b.is_zero(result));",
+    "new": "b.is_zero(result);",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FS and GS are the wrong way round",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "move(*fs, 0x1002, old_fs);",
+    "new": "move(*fs, 0x1001, old_fs);",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a system call leaves R11 alone",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "{\"rcx\", \"r11\"}",
+    "new": "{\"rcx\"}",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a system call gets its arguments in another order",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "std::vector<int>{R_di, R_si, R_dx, R_r10, R_r8, R_r9}",
+    "new": "std::vector<int>{R_si, R_di, R_dx, R_r10, R_r8, R_r9}",
+    "tests": ["chernobog_symbolic_rule_tests"]
   }
 ]

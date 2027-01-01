@@ -4,8 +4,6 @@
 // Executes code with numbers. Whatever is not known stays unknown, also in calculations.
 namespace chernobog::symbolic
 {
-using MaybeNumber = std::optional<Number>;
-
 class RegisterFile
 {
   public:

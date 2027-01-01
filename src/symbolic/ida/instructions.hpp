@@ -97,6 +97,9 @@ class Translator
     void forget(const std::string &name, const Effects &effects);
     // A call for which there is no micro instruction. A step has the address of the function.
     void call(uint32_t target, const CallFacts &facts);
+    // A call of the kernel with a name and arguments. Returns the result. The number is a step
+    // of 64 bits, or `Step::none` when this request is known to leave FS and GS alone.
+    uint32_t call_system(Call call, uint32_t bits, uint32_t number);
 
     Builder &builder() { return *builder_; }
     const RegisterMap &registers() const { return registers_; }

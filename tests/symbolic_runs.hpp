@@ -159,7 +159,7 @@ class FirstMemory : public Snapshot
 {
   public:
     explicit FirstMemory(Inputs &inputs) : Snapshot(nullptr), inputs_(inputs) {}
-    uint8_t read(uint64_t address) const override { return inputs_.byte("memory", address); }
+    Byte read(uint64_t address) const override { return inputs_.byte("memory", address); }
 
   private:
     Inputs &inputs_;
@@ -206,7 +206,7 @@ class Direct : public World
             return std::nullopt;
         uint8_t bytes[Number::most_bits / 8];
         for (uint32_t at = 0; at < bits / 8; ++at)
-            bytes[at] = memory->read(shorten(address->low() + at));
+            bytes[at] = memory->read(shorten(address->low() + at)).value();
         return Number::from_bytes(bytes, bits / 8);
     }
     void store(const MaybeNumber &address, const MaybeNumber &value, uint32_t bits) override
@@ -400,19 +400,21 @@ class Follower : public Outside
     {
     }
 
-    Number named(const std::string &name, uint32_t bits, const std::vector<Number> &of) override
+    MaybeNumber named(const std::string &name, uint32_t bits,
+                      const std::vector<Number> &of) override
     {
         return inputs_.named(name, bits, of);
     }
     uint64_t locate(uint64_t address) override { return inputs_.locate(address); }
-    Number invent(uint32_t, const std::string &name, uint32_t bits) override
+    MaybeNumber invent(uint32_t, const std::string &name, uint32_t bits) override
     {
         return inputs_.invent(name, real_visit_, bits);
     }
-    Snapshot::Pointer call(uint32_t, const Effect &effect, uint64_t,
-                           const std::vector<Number> &arguments, const Snapshot::Pointer &memory,
-                           std::vector<Number> &results) override
+    Snapshot::Pointer call(uint32_t, const Effect &effect, Evaluation &evaluation,
+                           const Snapshot::Pointer &memory,
+                           std::vector<MaybeNumber> &results) override
     {
+        const std::vector<Term> &arguments = effect.arguments;
         for (const auto &[place, result] : effect.results)
             results.push_back(Number(place.size * 8));
         // When numbers are not known anymore, or on a wrong way.
@@ -425,7 +427,8 @@ class Follower : public Outside
         const Trace::Called &called = trace_.calls[call_++];
         ++numbers_.calls;
         for (size_t at = 0; at < arguments.size(); ++at)
-            is_wrong = is_wrong || (called.arguments[at] && arguments[at] != *called.arguments[at]);
+            is_wrong = is_wrong || (called.arguments[at] &&
+                                    evaluation.find(arguments[at]) != *called.arguments[at]);
         for (size_t at = 0; at < results.size(); ++at)
             if (const MaybeNumber result = called.registers.read(effect.results[at].first))
                 results[at] = *result;
@@ -641,7 +644,7 @@ inline void check_run(const Subject &subject, Model &model, const std::string &n
     for (size_t at = 0; at < subject.registers.size(); ++at)
     {
         const Term input = model.start.read(subject.registers[at]->place);
-        machine.set_input(model.terms.name_of(input), inputs.registers[at]);
+        machine.set_input(model.terms.name_of(input), input->bits, inputs.registers[at]);
     }
     const ModelMachine::Outcome outcome = machine.run(trace.visits.size());
     ++numbers.runs;
@@ -652,7 +655,7 @@ inline void check_run(const Subject &subject, Model &model, const std::string &n
     const bool is_end = trace.next || trace.has_stopped;
     numbers.ends += is_end;
     const bool leaves = outcome.kind == Kind::returns || outcome.kind == Kind::jumps;
-    check(trace.next          ? leaves && outcome.target == *trace.next
+    check(trace.next          ? leaves && outcome.target.value().low() == *trace.next
           : trace.has_stopped ? outcome.kind == Kind::stops
                               : outcome.kind == Kind::goes_on,
           name + ": another end, " + std::to_string(int(outcome.kind)));

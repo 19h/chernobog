@@ -31,8 +31,11 @@ COMPILED = {
     "heap": (0, "heap"),
     "pair-a": (1, "pair", "first text", "abc", ""),
     "pair-b": (4, "pair", "another text", "abc", "de", "fgh"),
+    "pair-part": (4, "pair", "another text", "abc", "de", "fgh"),
     "unpack": (28, "unpack"),
 }
+# What is recorded when it is not everything.
+RANGES = {"pair-part": ("0x2011d8:0x2011e0", "0x201200:0x201340")}
 WRITTEN = {
     "chernobog_trace_call_report_tests": ("calls.rxt",),
     "chernobog_trace_text_report_tests": ("strings.rxt", "strings-other.rxt"),
@@ -61,7 +64,8 @@ def check_compiled(arguments, tool, place):
         run(arguments.clang, *options)
     for name, (status, *command) in COMPILED.items():
         file = name + ".rxt"
-        command = [arguments.rax / "rax-user", "--record", file, *command]
+        options = [part for each in RANGES.get(name, ()) for part in ("--record-range", each)]
+        command = [arguments.rax / "rax-user", "--record", file, *options, *command]
         run(*command, status=status, cwd=place, env={})
         old, new = FIXTURES / file, place / file
         same = digest(tool, old) == digest(tool, new)

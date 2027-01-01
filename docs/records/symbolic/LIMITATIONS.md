@@ -64,6 +64,9 @@ The models of whole functions brought these:
 | L38 | Nothing in the code limits the index of some tables, because the compiler left the check out. The jump can then go anywhere | The targets that IDA lists become an assumption. It is shown, and a recording can refute it | The jumps through tables in real programs, without one that can go anywhere | open |
 | L39 | A store with an index, or a call that gets an address of the frame, can change every variable of the frame behind it | Where a variable ends in the database becomes an assumption, also shown | Functions in one loop that keep its number in the frame get their order back | open |
 | L40 | Windows writes some pointers into read-only memory when a program starts, such as the one that checks the targets of calls. The database has another value | The places that the header of the program names are no constants | A program with such a pointer | open |
+| L41 | A static program, and the loader itself, write into `.data.rel.ro` before it becomes read-only. Its bytes in the database were taken as constants | They are constants only when another program, the loader, fills them before the first instruction runs | `__libc_start_main` of a static program, whose model contradicted its recording | solved: comparison of the corpus |
+| L42 | A system call with a number that depends on an input seemed to change nothing, and one that sets the start of FS or GS had no effect | `syscall` is translated from the instruction. It changes memory, RAX, RCX and R11, and sets FS and GS exactly as `arch_prctl` does | Programs that call the system in each way | solved for x86-64: `chernobog.symbolic_rules` |
+| L43 | The comparison of single instructions left out system calls, so that L42 stayed hidden | They are compared like other instructions | The mistake "what the kernel changes is not compared" | solved: `chernobog.symbolic_translation` |
 
 ## Measures
 

@@ -21,5 +21,10 @@ included. Their number depends on the version of the library.
 
 `pair/` has the [steps](../../../docs/specifications/symbolic/steps.md) of the functions of
 [`pair.c`](../trace/pair.c), as `tests/ida_symbolic_code.py` writes them. The program has the
-SHA-256 of the recordings `pair-a.rxt` and `pair-b.rxt`, against which
-`chernobog.symbolic_translation` compares the steps.
+SHA-256 of the recordings `pair-a.rxt`, `pair-b.rxt` and `pair-part.rxt`.
+`chernobog.symbolic_translation` compares the steps of each instruction with the first two.
+`chernobog.symbolic_functions` follows every recorded call from its start to its end, also
+in `pair-part.rxt`, which lacks some of the functions.
+
+`mistakes.json` has small changes of `src/symbolic`, and the tests that have to fail with
+them. [`tests/symbolic_mistakes.py`](../../symbolic_mistakes.py) tries each one.

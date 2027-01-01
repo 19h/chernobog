@@ -9,6 +9,9 @@ namespace
 // Deeper operands would need too much of the stack of the thread.
 constexpr uint32_t most_depth = 200;
 
+// The number of `arch_prctl` for Linux on x86-64.
+constexpr uint64_t sets_segment = 158;
+
 // The bytes of `places` that `removed` does not have, in as few places as possible.
 std::vector<Place> remove_places(std::vector<Place> places, const std::vector<Place> &removed)
 {
@@ -831,24 +834,66 @@ uint32_t Translator::call_helper(const minsn_t &instruction, uint32_t bits, uint
         return result;
     }
     Call call;
-    call.kind = is_system ? Call::Kind::system : Call::Kind::instruction;
     call.name = use.name;
     for (size_t number = 0; number < use.arguments.size(); ++number)
         if (use.arguments[number].value != Step::none)
             call.arguments.push_back(
                 {use.arguments[number].value, instruction.d.f->args[number].name.c_str()});
     call.spoiled = find_places(outputs);
-    call.reads_memory = call.writes_memory = is_system || has_pointer || !has_facts;
-    if (is_system && registers_.fs_base())
+    if (is_system)
     {
-        // The processor keeps the next address and the flags there while the kernel runs.
-        for (const char *name : {"rcx", "r11"})
-            if (const std::optional<Place> place = registers_.find(std::string(name)))
-                call.spoiled.push_back(*place);
+        const uint32_t result = call_system(
+            std::move(call), bits ? bits : code_.address_bits,
+            use.name == "sys_arch_prctl" ? b.number(64, sets_segment) : uint32_t(Step::none));
+        return bits ? result : Step::none;
     }
+    call.kind = Call::Kind::instruction;
+    call.reads_memory = call.writes_memory = has_pointer || !has_facts;
     b.call(std::move(call));
     known_.clear();
     return bits ? outside(bits, use.name + ".result") : Step::none;
+}
+
+uint32_t Translator::call_system(Call call, uint32_t bits, uint32_t number)
+{
+    Builder &b = *builder_;
+    const std::optional<Place> &fs = registers_.fs_base(), &gs = registers_.gs_base();
+    const std::optional<Place> first = registers_.find("rdi"), second = registers_.find("rsi");
+    // Linux sets the start of a segment for a program that asks for it. Windows never does.
+    const bool can_move =
+        number != Step::none && fs && gs && first && second && inf_get_filetype() != f_PE;
+    const uint32_t request = can_move ? read_place({first->offset, 4}) : uint32_t(Step::none),
+                   start = can_move ? read_place(*second) : uint32_t(Step::none),
+                   old_fs = can_move ? read_place(*fs) : uint32_t(Step::none),
+                   old_gs = can_move ? read_place(*gs) : uint32_t(Step::none);
+
+    call.kind = Call::Kind::system;
+    call.reads_memory = call.writes_memory = true;
+    // The processor keeps the next address and the flags there while the kernel runs.
+    for (const char *name : {"rcx", "r11"})
+        if (const std::optional<Place> place = registers_.find(std::string(name));
+            place &&
+            std::find(call.spoiled.begin(), call.spoiled.end(), *place) == call.spoiled.end())
+            call.spoiled.push_back(*place);
+    const std::string name = call.name + ".result";
+    b.call(std::move(call));
+    known_.clear();
+    const uint32_t result = outside(bits, name);
+    if (!can_move)
+        return result;
+
+    const auto both = [&](uint32_t one, uint32_t other)
+    { return b.calculate(Op::bit_and, one, other); };
+    const uint32_t is_done =
+        both(b.calculate(Op::equal, number, b.number(64, sets_segment)), b.is_zero(result));
+    const auto move = [&](const Place &place, uint64_t wanted, uint32_t old)
+    {
+        const uint32_t is_wanted = b.calculate(Op::equal, request, b.number(32, wanted));
+        write_place(place.offset, b.choose(both(is_done, is_wanted), start, old));
+    };
+    move(*fs, 0x1002, old_fs);
+    move(*gs, 0x1001, old_gs);
+    return result;
 }
 
 uint32_t Translator::read_location(const argloc_t &location, uint32_t size)

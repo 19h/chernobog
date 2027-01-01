@@ -33,9 +33,12 @@ target_link_libraries(
 target_include_directories(chernobog_symbolic_terms SYSTEM PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
 
 # The comparison with execution recordings.
-add_library(chernobog_symbolic_recordings STATIC recordings/recorded_registers.cpp
-                                                 recordings/translation_check.cpp)
-target_link_libraries(chernobog_symbolic_recordings PUBLIC chernobog_symbolic_core chernobog::trace)
+add_library(
+    chernobog_symbolic_recordings STATIC
+    recordings/function_check.cpp recordings/recorded_calls.cpp recordings/recorded_registers.cpp
+    recordings/translation_check.cpp)
+target_link_libraries(chernobog_symbolic_recordings PUBLIC chernobog_symbolic_terms
+                                                           chernobog::trace)
 
 foreach(_library IN ITEMS chernobog_symbolic_core chernobog_symbolic_terms
                           chernobog_symbolic_recordings)
@@ -66,6 +69,12 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_symbolic_explore_tests PRIVATE chernobog_symbolic_terms
                                                                    Threads::Threads)
     add_test(NAME chernobog.symbolic_explore COMMAND chernobog_symbolic_explore_tests)
+    add_executable(chernobog_symbolic_function_tests
+                   "${_symbolic_tests}/symbolic_function_tests.cpp")
+    target_link_libraries(chernobog_symbolic_function_tests PRIVATE chernobog_symbolic_recordings)
+    add_test(NAME chernobog.symbolic_functions
+             COMMAND chernobog_symbolic_function_tests "${_symbolic_tests}/fixtures/symbolic/pair"
+                     "${_symbolic_tests}/fixtures/trace")
     add_executable(chernobog_symbolic_memory_tests "${_symbolic_tests}/symbolic_memory_tests.cpp")
     target_link_libraries(chernobog_symbolic_memory_tests PRIVATE chernobog_symbolic_terms
                                                                   Threads::Threads)

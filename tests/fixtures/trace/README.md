@@ -26,6 +26,7 @@ otherwise the same. The file is therefore not equal, but
 | Recording | Source | Has |
 |---|---|---|
 | `pair-a.rxt`, `pair-b.rxt` | `pair.c` | One program with different arguments: other loops, branches, results, texts |
+| `pair-part.rxt` | `pair.c` | Like `pair-b.rxt`, but without the functions `_start`, `add`, `measure` and `run` |
 | `heap.rxt` | `heap.c` | Allocations of every kind, also in a forked process |
 | `unpack.rxt` | `unpack.c` | Code that the program made, changed and ran again |
 

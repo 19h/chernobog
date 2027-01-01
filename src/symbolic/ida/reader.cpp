@@ -879,6 +879,17 @@ class Reader
                            [](const minsn_t *operation) { return operation->opcode == m_nop; });
     }
 
+    static bool calls_system(const std::vector<const minsn_t *> &operations)
+    {
+        return std::any_of(operations.begin(), operations.end(),
+                           [](const minsn_t *operation)
+                           {
+                               const minsn_t *const call = operation->find_call(true);
+                               return call && call->l.t == mop_h &&
+                                      std::string(call->l.helper).rfind("sys_", 0) == 0;
+                           });
+    }
+
     static bool has_no_effect(const insn_t &instruction)
     {
         if (PH.id != PLFM_386)
@@ -909,7 +920,12 @@ class Reader
     {
         if (!group.is_decoded)
             return;
-        const X86Rule rule = PH.id == PLFM_386 ? find_x86_rule(group.instruction) : X86Rule();
+        X86Rule rule = PH.id == PLFM_386 ? find_x86_rule(group.instruction) : X86Rule();
+        // The microcode has the name and the arguments of a call of the kernel when its number
+        // is known. Otherwise, it only has a result.
+        if (PH.id == PLFM_386 && group.instruction.itype == NN_syscall)
+            rule.replaces_microcode =
+                rule.kind == X86Rule::Kind::plain && !calls_system(group.operations);
         const bool is_empty = does_nothing(group.operations);
         // A jump to the next instruction can have microcode that does not jump.
         const bool stays = !group.operations.empty() &&

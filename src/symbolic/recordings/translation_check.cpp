@@ -255,9 +255,15 @@ class Comparison
             const Cells before = read_cells();
             while (event < events.size() && events[event].position < position)
                 ++event;
-            bool is_complete = true;
+            // The kernel has done what the program asked for.
+            bool is_complete = true, is_system = false;
             for (size_t at = event; at < events.size() && events[at].position == position; ++at)
-                is_complete &= events[at].code != trace::rxt::EventCode::outcome;
+                if (events[at].code == trace::rxt::EventCode::outcome)
+                {
+                    is_system =
+                        trace::rxt::Outcome(events[at].value) == trace::rxt::Outcome::emulated;
+                    is_complete = is_system;
+                }
             RecordedWorld world;
             const auto add =
                 [&](bool is_write, uint64_t address, uint64_t size, const uint8_t *bytes)
@@ -268,6 +274,9 @@ class Comparison
             replay.step(step);
             if (!is_complete)
                 continue;
+            // Its results are there when the next instruction begins.
+            if (is_system)
+                replay.prepare();
             const trace::rxt::Form &form = forms[section->chunk.forms()[section->path[position]]];
             trace::visit_accesses(form, step.values, add);
             world.relocate = [&, at = position](uint64_t address)

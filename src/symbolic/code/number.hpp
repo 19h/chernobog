@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace chernobog::symbolic
@@ -53,6 +54,9 @@ class Number
     std::array<uint64_t, most_bits / 64> words_{};
     uint32_t bits_ = 1;
 };
+
+// Nothing stands for a number that nobody knows.
+using MaybeNumber = std::optional<Number>;
 
 Number add(const Number &a, const Number &b);
 Number subtract(const Number &a, const Number &b);

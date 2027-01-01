@@ -73,7 +73,8 @@ int64_t to_signed(uint64_t value, unsigned bytes)
 }
 
 // The numbers that Hex-Rays gives to the registers here.
-constexpr mreg_t rax = 8, rdx = 16, rcx = 24, rbx = 32, rsp = 40, rbp = 48, xmm0 = 480;
+constexpr mreg_t rax = 8, rdx = 16, rcx = 24, rbx = 32, rsp = 40, rbp = 48, rdi = 56, rsi = 64;
+constexpr mreg_t r8 = 72, r9 = 80, r10 = 88, r11 = 96, xmm0 = 480;
 constexpr mreg_t selector_ds = 256, selector_fs = 264, selector_other = 280;
 constexpr mreg_t temporary = 192;
 constexpr mreg_t ymm0 = 736, mr_df = 396;
@@ -81,8 +82,9 @@ constexpr mreg_t ymm0 = 736, mr_df = 396;
 // Micro register of a register of the assembler language.
 mreg_t find_micro(int number)
 {
-    static const std::map<int, mreg_t> known = {{R_ax, rax}, {R_dx, rdx}, {R_cx, rcx},
-                                                {R_bx, rbx}, {R_sp, rsp}, {R_bp, rbp}};
+    static const std::map<int, mreg_t> known = {
+        {R_ax, rax}, {R_dx, rdx}, {R_cx, rcx}, {R_bx, rbx}, {R_sp, rsp},  {R_bp, rbp},
+        {R_di, rdi}, {R_si, rsi}, {R_r8, r8},  {R_r9, r9},  {R_r10, r10}, {R_r11, r11}};
     if (const auto found = known.find(number); found != known.end())
         return found->second;
     return number >= R_xmm0 && number < R_xmm0 + 2   ? xmm0 + (number - R_xmm0) * 16
@@ -250,6 +252,9 @@ RegisterMap make_registers()
         {"rax", rax, 8, mr_none, 0},  {"rdx", rdx, 8, mr_none, 0},
         {"rcx", rcx, 8, mr_none, 0},  {"rbx", rbx, 8, mr_none, 0},
         {"rsp", rsp, 8, mr_none, 0},  {"rbp", rbp, 8, mr_none, 0},
+        {"rdi", rdi, 8, mr_none, 0},  {"rsi", rsi, 8, mr_none, 0},
+        {"r8", r8, 8, mr_none, 0},    {"r9", r9, 8, mr_none, 0},
+        {"r10", r10, 8, mr_none, 0},  {"r11", r11, 8, mr_none, 0},
         {"ymm0", ymm0, 32, xmm0, 16}, {"ymm1", ymm0 + 32, 32, xmm0 + 16, 16}};
     return RegisterMap(
         "x86-64", 64, "rsp", entries,
@@ -344,6 +349,8 @@ class Outside : public World
     std::vector<MaybeNumber> targets;
     std::vector<std::vector<MaybeNumber>> arguments;
     bool has_unknown_address = false;
+    // What the kernel gives back, or a number like that of everything else.
+    std::optional<uint64_t> answer;
 
     void put(uint64_t address, uint64_t value, unsigned bytes)
     {
@@ -398,7 +405,7 @@ class Outside : public World
     {
         names.push_back(named.name);
         operands.push_back(values);
-        return Number(step.bits, 0x5b5b5b5b5b5b5b5b);
+        return Number(step.bits, answer.value_or(0x5b5b5b5b5b5b5b5b));
     }
     uint64_t locate(uint64_t address) override { return address + slide; }
 };
@@ -2145,6 +2152,56 @@ void test_x86_moves()
     }
 }
 
+// Linux sets the start of a segment only for the right request, and only when it agrees.
+void test_x86_system_call(bool has_microcode, uint64_t number, uint64_t request, bool succeeds)
+{
+    Run run;
+    run.set(rax, number, 8);
+    // The kernel reads only half of it.
+    run.set(rdi, 0x7700000000 | request, 8);
+    run.set(rsi, 0x9000, 8);
+    const Place fs = *run.map.fs_base(), gs = *run.map.gs_base();
+    run.registers.write(fs.offset, Number(64, 0x100));
+    run.registers.write(gs.offset, Number(64, 0x200));
+    run.outside.answer = succeeds ? 0 : ~uint64_t(0);
+    if (has_microcode)
+        run.execute(make(m_call, text(mop_h, "sys_arch_prctl", NOSIZE), mop_t(),
+                         call_facts({reg(rdi, 4), reg(rsi, 8)}, {reg(rax, 8)})));
+    else
+    {
+        execute(run, x86(NN_syscall, 8));
+        const std::vector<MaybeNumber> &arguments = run.outside.arguments.at(0);
+        check(arguments.size() == 7 && arguments[0] == Number(64, number) &&
+                  arguments[2] == Number(64, 0x9000),
+              "the arguments of a system call");
+        check(run.is(rax, 8, *run.outside.answer), "the result of a system call");
+    }
+
+    const bool is_done = number == 158 && succeeds;
+    const std::string name = std::string(has_microcode ? "arch_prctl" : "syscall") + " " +
+                             std::to_string(number) + " with " + std::to_string(request);
+    const std::vector<Call> &calls = run.outside.calls;
+    check(calls.size() == 1 && calls[0].kind == Call::Kind::system && calls[0].reads_memory &&
+              calls[0].writes_memory,
+          name + " can change memory");
+    check(!run.get(rcx, 8) && !run.get(r11, 8), name + " changes RCX and R11");
+    check(run.registers.read(fs) == Number(64, is_done && request == 0x1002 ? 0x9000 : 0x100),
+          name + " and FS");
+    check(run.registers.read(gs) == Number(64, is_done && request == 0x1001 ? 0x9000 : 0x200),
+          name + " and GS");
+}
+
+void test_x86_system_calls()
+{
+    for (const uint64_t request : {0x1001, 0x1002, 0x1003})
+        for (const bool succeeds : {true, false})
+        {
+            test_x86_system_call(true, 158, request, succeeds);
+            test_x86_system_call(false, 158, request, succeeds);
+            test_x86_system_call(false, 39, request, succeeds);
+        }
+}
+
 void test_x86_jumps()
 {
     // By all names that IDA has for them.
@@ -2266,6 +2323,7 @@ int main()
     test_x86_vectors();
     test_x86_strings();
     test_x86_moves();
+    test_x86_system_calls();
     test_x86_jumps();
     constexpr int operations = m_fdiv + 1;
     static_assert(operations == 73, "Hex-Rays has other operations");
