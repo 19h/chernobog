@@ -874,6 +874,12 @@ Term join_parts(Terms &t, Term n)
         parts.erase(parts.begin());
         return t.resize(parts.size() == 1 ? parts[0] : t.make(Op::join, bits, parts), n->bits);
     }
+    if (parts[0]->op == Op::zero_extend)
+    {
+        const uint32_t zeros = parts[0]->bits - parts[0]->of[0]->bits;
+        parts[0] = parts[0]->of[0];
+        return t.resize(t.make(Op::join, n->bits - zeros, parts), n->bits);
+    }
     // Zeros at the end.
     if (is_number(parts.back()) && t.number_of(parts.back()).is_zero())
     {
