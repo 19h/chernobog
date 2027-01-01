@@ -4,6 +4,7 @@
 #include "symbolic/code/text.hpp"
 #include "symbolic/explore/describe.hpp"
 #include "symbolic/explore/insert.hpp"
+#include "symbolic/explore/witness.hpp"
 #include "symbolic_runs.hpp"
 
 #include <chrono>
@@ -1495,6 +1496,315 @@ Code read(const std::filesystem::path &path)
     return parse_code(text.str());
 }
 
+// Executes the code with an input that was found for a way. What nobody can choose, such as a flag
+// that the processor leaves undefined, gets random numbers.
+class Promised : public World
+{
+  public:
+    Promised(const Subject &subject, const Witness &witness, uint64_t stack, uint64_t seed)
+        : subject_(subject), witness_(witness), inputs_(subject, seed),
+          registers_(subject.code.register_bytes)
+    {
+        for (const Register *each : subject.registers)
+        {
+            const uint32_t bits = each->place.size * 8;
+            const auto found = witness.registers.find(each->name);
+            registers_.write(each->place.offset, each->place == subject.stack()
+                                                     ? Number(bits, stack)
+                                                 : found != witness.registers.end() ? found->second
+                                                                                    : Number(bits));
+        }
+    }
+
+    // What is different from the input, or nothing.
+    std::string run()
+    {
+        for (time_ = 0; time_ < witness_.ways.size(); ++time_)
+        {
+            const Ways::Way &way = witness_.ways[time_];
+            const Block &block = subject_.code.blocks[way.node];
+            const Outcome outcome =
+                Machine(subject_.single, *this, registers_).execute({way.node, 1});
+            if (!problem_.empty())
+                return problem_;
+            const std::string place =
+                "visit " + std::to_string(time_) + ", block " + std::to_string(way.node) + ": ";
+            std::optional<uint32_t> next;
+            if (outcome.kind == Outcome::Kind::instruction)
+                next = uint32_t(outcome.next / 2);
+            else if (outcome.kind == Outcome::Kind::computed)
+            {
+                for (const Block::Target &each : block.targets)
+                    if (locate(subject_.code.blocks[each.block].marks.at(0).address) ==
+                        outcome.next)
+                        next = each.block;
+            }
+            else
+                return place + "execution does not go on";
+            if (way.way == Ways::Way::leaves)
+                return next ? place + "it does not leave the function"
+                       : time_ + 1 != witness_.ways.size() ? place + "there are ways after the end"
+                                                           : "";
+            if (next != block.targets.at(way.way).block)
+                return place + "it takes another way";
+            if (time_ + 1 != witness_.ways.size() && witness_.ways[time_ + 1].node != *next)
+                return place + "the next way begins elsewhere";
+        }
+        return "";
+    }
+
+    MaybeNumber load(const MaybeNumber &address, uint32_t bits) override
+    {
+        uint8_t bytes[Number::most_bits / 8];
+        for (uint32_t at = 0; at < bits / 8; ++at)
+        {
+            const uint64_t place = shorten(address.value().low() + at);
+            const auto found = written_.find(place);
+            const auto given = witness_.memory.find(place);
+            const std::optional<uint8_t> constant = inputs_.find_constant(place);
+            bytes[at] = found != written_.end()          ? found->second
+                        : constant                       ? *constant
+                        : given != witness_.memory.end() ? given->second
+                                                         : 0;
+        }
+        return Number::from_bytes(bytes, bits / 8);
+    }
+    void store(const MaybeNumber &address, const MaybeNumber &value, uint32_t bits) override
+    {
+        for (uint32_t at = 0; at < bits / 8; ++at)
+        {
+            const uint64_t place = shorten(address.value().low() + at);
+            if (inputs_.find_constant(place))
+                problem_ = "visit " + std::to_string(time_) + ": it writes to constant memory";
+            written_[place] = uint8_t(extract(value.value(), at * 8, 8).low());
+        }
+    }
+    void call(const Call &call, const MaybeNumber &, const std::vector<MaybeNumber> &,
+              RegisterFile &registers) override
+    {
+        const std::vector<Step> &steps = block().steps;
+        const auto step = std::find_if(
+            steps.begin(), steps.end(), [&](const Step &each)
+            { return each.op == Op::call && &subject_.single.calls[size_t(each.value)] == &call; });
+        const std::string place = place_of(size_t(step - steps.begin()));
+        const auto give = [&](const std::vector<Place> &places, const std::string &what)
+        {
+            for (const Place &each : places)
+                for (uint32_t at = 0; at < each.size; at += Number::most_bits / 8)
+                    registers.write(each.offset + at,
+                                    find(what + std::to_string(each.offset + at) + place,
+                                         std::min(each.size - at, Number::most_bits / 8) * 8));
+        };
+        give(call.results, "result");
+        give(call.spoiled, "spoiled");
+        if (const auto found = witness_.changes.find({time_, "memory" + place});
+            found != witness_.changes.end())
+            for (const auto &[address, byte] : found->second)
+                written_[address] = byte;
+    }
+    MaybeNumber name(const Step &step, const Named &named,
+                     const std::vector<MaybeNumber> &operands) override
+    {
+        if (step.op == Op::outside && named.name == "undefined")
+            return inputs_.invent(named.name + "@", time_, step.bits);
+        if (step.op == Op::outside)
+            return find(named.name + place_of(size_t(&step - block().steps.data())), step.bits);
+        std::vector<Number> of;
+        for (const MaybeNumber &operand : operands)
+            of.push_back(operand.value());
+        return inputs_.named(named.name, step.bits, of);
+    }
+    uint64_t locate(uint64_t address) override { return address + witness_.distance; }
+
+  private:
+    const Block &block() const { return subject_.single.blocks[witness_.ways[time_].node]; }
+    std::string place_of(size_t step) const
+    {
+        return "@" + std::to_string(witness_.ways[time_].node) + "." + std::to_string(step);
+    }
+    Number find(const std::string &name, uint32_t bits)
+    {
+        const auto found = witness_.given.find({time_, name});
+        if (found != witness_.given.end() && found->second.bits() == bits)
+            return found->second;
+        problem_ = "visit " + std::to_string(time_) + ": the input has no " + name;
+        return Number(bits);
+    }
+    uint64_t shorten(uint64_t address) const
+    {
+        return address & mask_of(subject_.code.address_bits);
+    }
+
+    const Subject &subject_;
+    const Witness &witness_;
+    Inputs inputs_;
+    RegisterFile registers_;
+    std::unordered_map<uint64_t, uint8_t> written_;
+    size_t time_ = 0;
+    std::string problem_;
+};
+
+struct WitnessNumbers
+{
+    // All ways, those with an input, and those of them that need no results of calls.
+    std::atomic<size_t> ways{0}, found{0}, alone{0};
+    // Ways that random inputs take, and those of them without an input that was found: because
+    // something decides that nobody can choose, and all others.
+    std::atomic<size_t> taken{0}, undecided{0}, missed{0};
+    std::atomic<size_t> questions{0}, milliseconds{0};
+    // Writes what is missing.
+    bool is_explained = false;
+};
+
+std::set<Ways::Way> list_ways(const Model &model)
+{
+    std::set<Ways::Way> ways;
+    for (uint32_t node = 0; node < model.nodes.size(); ++node)
+        if (model.nodes[node].is_reached)
+        {
+            for (const ModelEdge &edge : model.nodes[node].edges)
+                ways.insert({node, edge.way});
+            if (model.nodes[node].leave != ModelNode::Leave::no)
+                ways.insert({node, Ways::Way::leaves});
+        }
+    return ways;
+}
+
+// Searches inputs for all ways of a model, and executes the code with them.
+Witnesses check_witnesses(const Description &description, const std::string &name,
+                          WitnessNumbers &numbers)
+{
+    WitnessOptions options;
+    options.distance = moved;
+    // The steps are limited, so that every run finds the same.
+    options.most = std::chrono::minutes(10);
+    options.most_questions = 10;
+    options.most_steps = 300;
+    const auto start = std::chrono::steady_clock::now();
+    Witnesses result = find_witnesses(description, options);
+    const size_t milliseconds = size_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                           std::chrono::steady_clock::now() - start)
+                                           .count());
+    numbers.milliseconds += milliseconds;
+    numbers.questions += result.questions;
+    if (numbers.is_explained && milliseconds > 500)
+        std::printf("%s: %zu ms and %zu questions\n", name.c_str(), milliseconds, result.questions);
+    const Subject subject(*description.code, description.origins);
+    const std::set<Ways::Way> ways = list_ways(*description.model);
+    numbers.ways += ways.size();
+    for (const Ways::Way &way : ways)
+        check(result.found.count(way) + result.open.count(way) == 1,
+              name + ": way " + std::to_string(way.way) + " out of block " +
+                  std::to_string(way.node) + " has an input, or a reason why not");
+    std::set<const Witness *> checked;
+    for (const auto &each_found : result.found)
+    {
+        const Ways::Way &way = each_found.first;
+        const std::shared_ptr<const Witness> &witness = each_found.second;
+        const std::string title = name + ", the input for way " + std::to_string(way.way) +
+                                  " out of block " + std::to_string(way.node);
+        check(ways.count(way) != 0, title + ": there is no such way");
+        check(std::any_of(witness->ways.begin(), witness->ways.end(), [&](const Ways::Way &each)
+                          { return each.node == way.node && each.way == way.way; }),
+              title + " does not take it");
+        ++numbers.found;
+        numbers.alone += witness->given.empty();
+        if (!checked.insert(witness.get()).second)
+            continue;
+        for (uint64_t seed : {1, 2})
+        {
+            const std::string problem = Promised(subject, *witness, options.stack, seed).run();
+            check(problem.empty(), title + ", " + problem);
+        }
+    }
+    // Everything that a random input does can be found, too.
+    std::set<Ways::Way> taken;
+    for (uint64_t seed = 1; seed <= 20; ++seed)
+    {
+        Inputs inputs(subject, mix(seed));
+        const Trace trace = execute(subject, inputs, seed, 60);
+        for (size_t at = 0; at + 1 < trace.visits.size(); ++at)
+            for (const Ways::Way &way : ways)
+                if (way.node == trace.visits[at].block && way.way != Ways::Way::leaves &&
+                    description.code->blocks[way.node].targets[way.way].block ==
+                        trace.visits[at + 1].block)
+                    taken.insert(way);
+        if (trace.next)
+            taken.insert({trace.visits.back().block, Ways::Way::leaves});
+    }
+    numbers.taken += taken.size();
+    for (const auto &[way, reason] : result.open)
+    {
+        const bool is_taken = taken.count(way) != 0;
+        numbers.undecided += is_taken && reason == Witnesses::Reason::undecided;
+        numbers.missed += is_taken && reason != Witnesses::Reason::undecided;
+        if (numbers.is_explained && reason != Witnesses::Reason::undecided)
+            std::printf("%s, way %d out of block %u has no input%s: %s\n", name.c_str(),
+                        int(way.way), way.node, is_taken ? ", but execution takes it" : "",
+                        name_of(reason));
+    }
+    return result;
+}
+
+// A random function with operations that only have a name. Some are flattened.
+Code write_with_names(uint64_t seed)
+{
+    Random random{mix(seed + 11)};
+    Code code = Writer(seed).write();
+    add_names(code, random);
+    return random.happens(4) ? Flattener(code, seed).run() : code;
+}
+
+void show_witnesses(uint64_t seed)
+{
+    const Subject subject(write_with_names(seed));
+    const Description description = describe(subject.code);
+    std::puts(to_text(*description.model).c_str());
+    WitnessNumbers numbers;
+    numbers.is_explained = true;
+    check_witnesses(description, "function " + std::to_string(seed), numbers);
+}
+
+void test_witnesses(size_t count, bool is_explained = false)
+{
+    WitnessNumbers numbers;
+    numbers.is_explained = is_explained;
+    const auto test = [&](Code code, const std::string &name)
+    {
+        const Subject subject(std::move(code));
+        const Description description = describe(subject.code);
+        check_witnesses(description, name + ", described", numbers);
+        // No input takes a way that was removed.
+        Description plain;
+        plain.code = std::make_unique<const Code>(subject.code);
+        plain.model = explore(*plain.code);
+        const Witnesses result = check_witnesses(plain, name, numbers);
+        const std::set<Ways::Way> ways = list_ways(*description.model);
+        for (const auto &[way, witness] : result.found)
+            check(description.splits != 0 || ways.count(way) != 0,
+                  name + ": an input takes way " + std::to_string(way.way) + " out of block " +
+                      std::to_string(way.node) + ", which is called impossible");
+    };
+    for (Code &code : Shapes::list())
+    {
+        const std::string name = code.name;
+        test(std::move(code), name);
+    }
+    for_each(count,
+             [&](size_t at)
+             {
+                 const uint64_t seed = at + 1;
+                 test(write_with_names(seed), "function " + std::to_string(seed));
+             });
+    std::printf("%zu of %zu ways have an input, %zu of them without calls; random inputs take %zu "
+                "ways: for %zu of them nobody can choose an input, and for %zu none was found; "
+                "%zu questions, %.1f s\n",
+                numbers.found.load(), numbers.ways.load(), numbers.alone.load(),
+                numbers.taken.load(), numbers.undecided.load(), numbers.missed.load(),
+                numbers.questions.load(), double(numbers.milliseconds.load()) / 1000);
+    check(numbers.missed * 50 < numbers.taken, "most ways that can be taken have an input");
+}
+
 // Files with code, or directories with them.
 struct FileOptions
 {
@@ -1653,6 +1963,10 @@ int main(int count, char **arguments)
                 if (code.name == all[1])
                     show(Subject(std::move(code)), all[1], 1);
     }
+    else if (all.size() == 2 && all[0] == "--show-witnesses")
+        show_witnesses(std::strtoull(all[1].c_str(), nullptr, 10));
+    else if (all.size() == 2 && all[0] == "--witnesses")
+        test_witnesses(size_t(std::strtoull(all[1].c_str(), nullptr, 10)), true);
     else if (!all.empty() && all[0] != "--long")
         test_files(all, options);
     else
@@ -1662,6 +1976,7 @@ int main(int count, char **arguments)
         test_flattened(all.empty() ? 1000 : 20000);
         test_not_inserted();
         test_inserted(all.empty() ? 2000 : 40000);
+        test_witnesses(all.empty() ? 200 : 5000);
     }
     if (failures)
     {

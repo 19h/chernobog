@@ -18,6 +18,10 @@ class Search
     // begins with the numbers of the last one, also when it had other terms, and gives up after
     // it has calculated about `most_terms` terms. What it finds is calculated again.
     bool find(const Terms &terms, const std::vector<Term> &conditions, size_t most_terms);
+    // The next search begins with these numbers, and with any for all others.
+    void forget();
+    void begin_with(const std::string &input, const Number &value);
+    void begin_with(const std::string &memory, uint64_t address, uint8_t value);
     // The numbers, until the next search.
     Environment &solution();
     // For tests: how many solutions were none when they were calculated again. Any of them is a

@@ -158,6 +158,40 @@ contradict its proof. Z3 has 2 seconds for all questions about a function. What 
 answered by then stays, and counts as unknown. So do conditions that have more than 20,000
 terms together with their facts.
 
+A program that always runs at the same addresses can compare them with numbers, or with each
+other. For such a program, the questions say so. The steps of a function tell which kind it
+is.
+
+## Inputs that take a way
+
+Z3 could not exclude the ways that are left. That does not say that execution ever takes them.
+An input shows that it can:
+
+1. Paths from the start to the way are followed in the order of their length. Each condition
+   on a path is written with what the function had at its start, and with what calls and the
+   processor gave it on the way.
+2. A search, and then Z3, looks for numbers for which all of these conditions hold.
+3. The model is executed with them. The input counts only when it takes the way, when no
+   assumption is refuted before it, and when nothing is written to memory that never changes.
+   Otherwise, what was missing becomes a condition, and the search goes on.
+
+An input that was found for one way often takes others, and it is where the paths to the next
+ones begin. All ways have their turn with a small part of the limits first.
+
+Registers and memory of an input can be unusual ones, such as a pointer to the address 0. What
+a call returns is chosen, too. Whether the called function can return it is not known, so the
+input tells for which calls it was chosen.
+
+Some ways have no input:
+
+| Reason | Meaning |
+|---|---|
+| `undecided` | On every path, something decides that nobody can choose: a flag that the processor leaves undefined, or an operation that has only a name |
+| `no path` | Every path was excluded, for the stack pointer and the place of the program that the search uses |
+| `limit` | The time was over, a question was too hard, or there were too many paths |
+
+None of them removes a way.
+
 ## Loops that choose what comes next
 
 Some protectors put all blocks of a function into one loop, where a number chooses the next
@@ -286,10 +320,11 @@ an overflow that never happens.
 | A function in the place of its calls | `src/symbolic/explore/insert.cpp` |
 | All of it, until nothing changes | `src/symbolic/explore/describe.cpp` |
 | Execution of a model with numbers | `src/symbolic/explore/model_machine.cpp` |
+| Inputs that take a way | `src/symbolic/explore/witness.cpp` |
 | Memory after calls and loops | `src/symbolic/memory/changes.cpp` |
 | Recorded calls | `src/symbolic/recordings/recorded_calls.cpp` |
 | Their comparison with a model | `src/symbolic/recordings/function_check.cpp` |
 | Test with recordings | `chernobog.symbolic_functions`. The option `--missed` lists changed steps whose model does not contradict a recording. `chernobog_symbolic_check --models` compares [other programs](../../development/testing.md#models-of-functions-against-recordings) |
-| Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible. `--questions` after that tells how long each question took, and how it was answered |
+| Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible. `--questions` after that tells how long each question took, and how it was answered. `--witnesses COUNT` searches inputs for the ways of so many random functions, and `--show-witnesses SEED` tells for one of them which way has none |
 | Test with sources | `chernobog.symbolic_samples`, for [`samples.c`](../../../tests/fixtures/symbolic/README.md) |
 | Mistakes | [`tests/symbolic_mistakes.py`](../../development/testing.md#mistakes-on-purpose) |

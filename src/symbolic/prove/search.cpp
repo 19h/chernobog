@@ -779,6 +779,22 @@ bool Search::find(const Terms &terms, const std::vector<Term> &conditions, size_
     return data_->find(terms, conditions, most_terms);
 }
 
+void Search::forget()
+{
+    data_->values.clear();
+    data_->bytes.clear();
+}
+
+void Search::begin_with(const std::string &input, const Number &value)
+{
+    data_->values.insert_or_assign(Data::find_key(input, value.bits()), value);
+}
+
+void Search::begin_with(const std::string &memory, uint64_t address, uint8_t value)
+{
+    data_->bytes[Data::find_key(memory, 0) + address] = value;
+}
+
 Environment &Search::solution() { return *data_; }
 
 size_t Search::count_wrong() const { return data_->wrong; }

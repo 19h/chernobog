@@ -16,6 +16,7 @@ add_library(
     explore/model_machine.cpp
     explore/split.cpp
     explore/ways.cpp
+    explore/witness.cpp
     memory/changes.cpp
     memory/regions.cpp
     memory/resolve.cpp
