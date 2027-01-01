@@ -49,7 +49,8 @@ A store that a later one covers disappears, and so does one that stores what is 
 
 Where ways meet, memory is a choice between the states that they have left. A load from it is a
 choice between two values, unless both are still loads from the same address. Then it stays one
-load from the memory of that place: the function has loaded it at once.
+load from the memory of that place: the function has loaded it at once. When everything that the
+ways have stored is somewhere else, the load goes back to the last state before them.
 
 ### Places that are apart
 

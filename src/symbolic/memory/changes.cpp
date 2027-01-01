@@ -52,6 +52,81 @@ Term Changes::find_older(Term memory, Term address, uint32_t size, Ranges *range
     return change.before;
 }
 
+Changes::End Changes::follow(Term memory, Term address, uint32_t size)
+{
+    const auto find_end = [&](Term at) { return ends_.find({at, address, size}); };
+    if (const auto found = find_end(memory); found != ends_.end())
+        return found->second;
+    // Both sides of a choice come before it.
+    std::vector<Term> open{memory};
+    while (!open.empty())
+    {
+        const Term start = open.back();
+        if (find_end(start) != ends_.end())
+        {
+            open.pop_back();
+            continue;
+        }
+        End end{start, false};
+        for (;;)
+        {
+            const Term at = end.memory;
+            if (const auto found = find_end(at); found != ends_.end())
+            {
+                end = found->second;
+                break;
+            }
+            const auto compare = [&](Term place, uint32_t other)
+            { return regions_.compare(address, size, place, other); };
+            if (at->op == Op::store)
+            {
+                const Regions::Distance distance = compare(at->of[1], at->of[2]->bits / 8u);
+                end.is_final = distance == Regions::Distance::together;
+                if (distance != Regions::Distance::apart)
+                    break;
+                end.memory = at->of[0];
+            }
+            else if (at->op == Op::memory)
+            {
+                const Change *const change = this->find(at);
+                end.is_final = !change;
+                if (!change || change->has_everything_else ||
+                    !std::all_of(
+                        change->places.begin(), change->places.end(), [&](const Change::Place &each)
+                        { return compare(each.address, each.size) == Regions::Distance::apart; }))
+                    break;
+                end.memory = change->before;
+            }
+            else
+                break;
+        }
+        if (end.memory->op == Op::choose && end.memory != start &&
+            find_end(end.memory) == ends_.end())
+        {
+            open.push_back(end.memory);
+            continue;
+        }
+        if (end.memory == start && start->op == Op::choose)
+        {
+            const auto yes = find_end(start->of[1]), no = find_end(start->of[2]);
+            if (yes == ends_.end() || no == ends_.end())
+            {
+                open.push_back(start->of[1]);
+                open.push_back(start->of[2]);
+                continue;
+            }
+            // What the ways have stored is somewhere else.
+            if (yes->second.memory == no->second.memory)
+                end = yes->second;
+            else
+                end.is_final = yes->second.is_final && no->second.is_final;
+        }
+        ends_[{start, address, size}] = end;
+        open.pop_back();
+    }
+    return find_end(memory)->second;
+}
+
 Term Changes::load(Term memory, Term address, uint32_t bits, Ranges &ranges)
 {
     const uint32_t size = bits / 8;
@@ -60,20 +135,22 @@ Term Changes::load(Term memory, Term address, uint32_t bits, Ranges &ranges)
     {
         if (const auto found = known.find(start); found != known.end())
             return found->second;
-        Term at = start;
-        for (;;)
+        End end;
+        for (Term older = start; older;)
         {
-            Term older = nullptr;
+            end = follow(older, address, size);
+            const Term at = end.memory;
+            older = nullptr;
+            if (end.is_final)
+                break;
             if (at->op == Op::store &&
                 regions_.are_apart(address, size, at->of[1], at->of[2]->bits / 8u, &ranges))
                 older = at->of[0];
             else if (at->op == Op::memory)
                 older = find_older(at, address, size, &ranges);
-            if (!older)
-                break;
-            at = older;
         }
-        const Term value = at->op == Op::choose && depth < most_depth
+        const Term at = end.memory;
+        const Term value = at->op == Op::choose && depth < most_depth && !end.is_final
                                ? choose_loaded(terms_, at, address, find(at->of[1], depth + 1),
                                                find(at->of[2], depth + 1))
                                : terms_.load(at, address, bits);
@@ -81,5 +158,51 @@ Term Changes::load(Term memory, Term address, uint32_t bits, Ranges &ranges)
         return value;
     };
     return find(memory, 0);
+}
+
+bool Changes::has(Term memory, Term address, Term value, Ranges &ranges)
+{
+    if (value->op != Op::load || value->of[1] != address)
+        return load(memory, address, value->bits, ranges) == value;
+    // The value is what a state of memory has at this address. It is still there when every way
+    // back leads to that state.
+    const Term wanted = value->of[0];
+    const uint32_t size = value->bits / 8u;
+    std::vector<Term> open{memory};
+    std::unordered_set<Term> seen;
+    while (!open.empty())
+    {
+        Term at = open.back();
+        open.pop_back();
+        while (at && at != wanted)
+        {
+            const End end = follow(at, address, size);
+            at = end.memory;
+            if (at == wanted)
+                break;
+            if (end.is_final)
+            {
+                if (terms_.load(at, address, value->bits) != value)
+                    return false;
+                break;
+            }
+            // A state is newer than those that it was made of.
+            if (at->number < wanted->number)
+                return false;
+            if (at->op == Op::choose)
+            {
+                if (seen.insert(at).second)
+                    open.insert(open.end(), {at->of[1], at->of[2]});
+                break;
+            }
+            at = at->op == Op::memory ? find_older(at, address, size, &ranges)
+                 : regions_.are_apart(address, size, at->of[1], at->of[2]->bits / 8u, &ranges)
+                     ? at->of[0]
+                     : nullptr;
+            if (!at)
+                return false;
+        }
+    }
+    return true;
 }
 } // namespace chernobog::symbolic

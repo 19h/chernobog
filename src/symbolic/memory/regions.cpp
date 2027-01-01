@@ -9,6 +9,8 @@ namespace
 constexpr uint32_t most_objects = 63;
 // How many stores `origins_of` looks at for a load. It takes the values of all others.
 constexpr size_t most_stores = 64;
+// Answers for the conditions of one place in the function.
+constexpr size_t most_kept = 20000;
 
 // How many of the lowest bits a mask such as 0xfffffff0 clears, or 0 for others.
 uint32_t count_cleared(uint64_t mask, uint32_t bits)
@@ -159,7 +161,14 @@ Regions::Origins Regions::find(Term term)
 }
 
 // Masks that round an address down become differences, so that its origin is a summand.
-Sum Regions::split(Term address) const
+const Sum &Regions::split(Term address)
+{
+    const auto found = parts_.find(address);
+    return found != parts_.end() ? found->second
+                                 : parts_.emplace(address, find_parts(address)).first->second;
+}
+
+Sum Regions::find_parts(Term address) const
 {
     const uint32_t bits = address->bits;
     Sum sum(bits);
@@ -192,14 +201,15 @@ std::optional<Location> Regions::locate(Term address, uint32_t size, Ranges *ran
     const uint32_t bits = address->bits;
     if (bits > 64)
         return std::nullopt;
-    Sum sum = split(address);
+    const Sum &parts = split(address);
     const uint64_t mask = mask_of(bits);
     for (const Object &object : objects_)
     {
-        const auto found = sum.factors.find(object.address);
-        if (found == sum.factors.end() || found->second != Number(bits, 1))
+        const auto found = parts.factors.find(object.address);
+        if (found == parts.factors.end() || found->second != Number(bits, 1))
             continue;
-        sum.factors.erase(found);
+        Sum sum = parts;
+        sum.factors.erase(object.address);
         Location location;
         location.object = object.address;
         location.distance = (ranges ? *ranges : ranges_).range_of(sum);
@@ -213,23 +223,53 @@ std::optional<Location> Regions::locate(Term address, uint32_t size, Ranges *ran
     return std::nullopt;
 }
 
+PlacePair Regions::sort(Term a, uint32_t size_a, Term b, uint32_t size_b)
+{
+    return IsOlder()(b, a) ? PlacePair{b, a, size_b, size_a} : PlacePair{a, b, size_a, size_b};
+}
+
+Sum Regions::subtract_places(Term a, Term b)
+{
+    Sum distance = split(a);
+    const Sum &other = split(b);
+    for (const auto &[term, factor] : other.factors)
+        distance.add(terms_, term, negate(factor));
+    distance.constant = subtract(distance.constant, other.constant);
+    return distance;
+}
+
+Regions::Distance Regions::compare(Term a, uint32_t size_a, Term b, uint32_t size_b)
+{
+    const uint32_t bits = a->bits;
+    if (bits > 64 || bits != b->bits || size_a == 0 || size_b == 0)
+        return Distance::open;
+    const PlacePair places = sort(a, size_a, b, size_b);
+    if (const auto found = distances_.find(places); found != distances_.end())
+        return found->second;
+    const Range range = ranges_.range_of(subtract_places(places.a, places.b));
+    // It leaves room for both.
+    const bool are_apart =
+        range.is_within(places.size_b, (0 - uint64_t(places.size_a)) & mask_of(bits));
+    return distances_[places] = are_apart           ? Distance::apart
+                                : range.length == 0 ? Distance::together
+                                                    : Distance::open;
+}
+
 bool Regions::are_apart(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges *ranges)
 {
-    if (IsOlder()(b, a))
-    {
-        std::swap(a, b);
-        std::swap(size_a, size_b);
-    }
-    // Answers for one place in the function are not kept.
-    if (ranges)
-        return decide(a, size_a, b, size_b, *ranges);
-    const Places places{{a, size_a}, {b, size_b}};
-    if (const auto found = answers_.find(places); found != answers_.end())
-        return found->second;
+    const Distance distance = compare(a, size_a, b, size_b);
+    if (distance != Distance::open)
+        return distance == Distance::apart;
+    const PlacePair places = sort(a, size_a, b, size_b);
+    Ranges &used = ranges ? *ranges : ranges_;
+    if (ranges && used.are_apart.size() >= most_kept)
+        used.are_apart.clear();
     // While this one is open, the answer is the careful one.
-    answers_[places] = false;
-    const bool answer = decide(a, size_a, b, size_b, ranges_);
-    answers_[places] = answer;
+    const auto [found, is_new] = used.are_apart.try_emplace(places, false);
+    if (!is_new)
+        return found->second;
+    const bool answer = decide(places.a, places.size_a, places.b, places.size_b, used);
+    used.are_apart[places] = answer;
     return answer;
 }
 
@@ -239,12 +279,8 @@ bool Regions::decide(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges &r
     if (bits > 64 || bits != b->bits || size_a == 0 || size_b == 0)
         return false;
     // The distance is in a range that leaves room for both.
-    Sum distance = split(a);
-    const Sum other = split(b);
-    for (const auto &[term, factor] : other.factors)
-        distance.add(terms_, term, negate(factor));
-    distance.constant = subtract(distance.constant, other.constant);
-    if (ranges.range_of(distance).is_within(size_b, (0 - uint64_t(size_a)) & mask_of(bits)))
+    if (&ranges != &ranges_ && ranges.range_of(subtract_places(a, b))
+                                   .is_within(size_b, (0 - uint64_t(size_a)) & mask_of(bits)))
         return true;
 
     const std::optional<Location> first = locate(a, size_a, &ranges);

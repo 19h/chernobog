@@ -226,9 +226,79 @@
   {
     "name": "answers under conditions are kept for other places",
     "file": "src/symbolic/memory/regions.cpp",
-    "old": "    if (ranges)\n        return decide(a, size_a, b, size_b, *ranges);",
-    "new": "    if (ranges)\n        return decide(a, size_a, b, size_b, *ranges) && (answers_[{{a, size_a}, {b, size_b}}] = true);",
+    "old": "    used.are_apart[places] = answer;",
+    "new": "    used.are_apart[places] = answer;\n    if (answer)\n        ranges_.are_apart[places] = true;",
     "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "places that share one byte are apart",
+    "file": "src/symbolic/memory/regions.cpp",
+    "old": "        range.is_within(places.size_b, (0 - uint64_t(places.size_a)) & mask_of(bits));",
+    "new": "        range.is_within(places.size_b - 1, (0 - uint64_t(places.size_a)) & mask_of(bits));",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "places change their order without their sizes",
+    "file": "src/symbolic/memory/regions.cpp",
+    "old": "PlacePair{b, a, size_b, size_a}",
+    "new": "PlacePair{b, a, size_a, size_b}",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "both sides of a choice count as equal when one has the bytes",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "            if (yes->second.memory == no->second.memory)",
+    "new": "            if (yes->second.memory == no->second.memory || yes->second.is_final)",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a search passes a change of everything else",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "                if (!change || change->has_everything_else ||",
+    "new": "                if (!change ||",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a search passes a loop when one of its places is somewhere else",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "                    !std::all_of(\n                        change->places.begin()",
+    "new": "                    !std::any_of(\n                        change->places.begin()",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a search is kept for twice as many bytes",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "        ends_[{start, address, size}] = end;",
+    "new": "        ends_[{start, address, size}] = ends_[{start, address, size * 2}] = end;",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value is still there when one way has it",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "                    open.insert(open.end(), {at->of[1], at->of[2]});",
+    "new": "                    open.push_back(at->of[1]);",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value is still there in a state from before it",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "            if (at->number < wanted->number)\n                return false;",
+    "new": "            if (at->number < wanted->number)\n                break;",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value is still there after a store to the same place",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "                if (terms_.load(at, address, value->bits) != value)\n                    return false;\n                break;",
+    "new": "                break;",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value is still there when a store can have changed it",
+    "file": "src/symbolic/memory/changes.cpp",
+    "old": "                     ? at->of[0]\n                     : nullptr;",
+    "new": "                     ? at->of[0]\n                     : at->of[0];",
+    "tests": ["chernobog_symbolic_memory_tests", "chernobog_symbolic_explore_tests"]
   },
   {
     "name": "what is read later counts as unused",

@@ -71,6 +71,17 @@ class Regions
     // about the number at the place where the address is used.
     std::optional<Location> locate(Term address, uint32_t size, Ranges *ranges = nullptr);
 
+    enum class Distance : uint8_t
+    {
+        // No byte is in both, for every input.
+        apart,
+        // At least one byte is in both, for every input.
+        together,
+        // That depends on the input, or is not known.
+        open
+    };
+    // What the addresses of two places tell, without an assumption.
+    Distance compare(Term a, uint32_t size_a, Term b, uint32_t size_b);
     // Whether two places have no byte in common. It can add an assumption.
     bool are_apart(Term a, uint32_t size_a, Term b, uint32_t size_b, Ranges *ranges = nullptr);
     // Whether a place belongs to the function alone. It can add an assumption.
@@ -88,10 +99,12 @@ class Regions
     };
     // One bit for each object. The last one stands for all others.
     using Origins = uint64_t;
-    // Two addresses with the numbers of their bytes.
-    using Places = std::pair<std::pair<Term, uint32_t>, std::pair<Term, uint32_t>>;
 
-    Sum split(Term address) const;
+    // The one with the older address comes first.
+    static PlacePair sort(Term a, uint32_t size_a, Term b, uint32_t size_b);
+    const Sum &split(Term address);
+    Sum find_parts(Term address) const;
+    Sum subtract_places(Term a, Term b);
     const Object &object_at(Term address) const;
     Origins origins_of(Term term);
     Origins find(Term term);
@@ -103,7 +116,8 @@ class Regions
     Ranges ranges_;
     std::deque<Object> objects_;
     std::unordered_map<Term, Origins> origins_;
-    std::map<Places, bool> answers_;
+    std::unordered_map<Term, Sum> parts_;
+    std::unordered_map<PlacePair, Distance, HashPlaces> distances_;
     std::vector<Assumption> assumptions_;
 };
 

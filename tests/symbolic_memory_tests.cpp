@@ -1,11 +1,12 @@
 // Loads and stores at places that can be the same. Random ones are executed with terms, with
 // and without rules. Whenever all assumptions hold, both have the same values, and when one
 // does not hold, the comparison notices it.
-#include "symbolic/memory/regions.hpp"
+#include "symbolic/memory/changes.hpp"
 #include "symbolic/memory/resolve.hpp"
 #include "symbolic/prove/question.hpp"
 #include "symbolic_random.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <thread>
 
@@ -280,6 +281,203 @@ void test_random(size_t count)
           "the programs do not show enough");
 }
 
+// States of memory that were made of each other by stores, joined ways, and changes of places that
+// nobody knows one by one. Values are searched in all of them.
+class SearchTest
+{
+  public:
+    explicit SearchTest(uint64_t seed)
+        : name_("search " + std::to_string(seed)), random_{mix(seed)}, regions_(terms_),
+          changes_(terms_, regions_), condition_(terms_.below(index(), terms_.number(64, 4))),
+          ranges_({condition_}, nullptr, 1)
+    {
+        regions_.add_object(terms_.input("rsp", 64), frame_before, frame_after);
+    }
+
+    void run(size_t &found, size_t &missing)
+    {
+        states_.push_back(terms_.memory("memory"));
+        const uint32_t count = 2 + random_.below(9);
+        for (uint32_t at = 0; at < count; ++at)
+        {
+            add_state(at);
+            // A search can use what an earlier one has found out.
+            if (random_.happens(2))
+                search(found, missing);
+        }
+        for (uint32_t at = 0; at < 6; ++at)
+            search(found, missing);
+        for (uint64_t seed = 1; seed <= 24; ++seed)
+            compare(mix(random_.next() + seed));
+    }
+
+  private:
+    // A value that a search has found, and the same load without rules.
+    struct Found
+    {
+        Term value = nullptr, plain = nullptr;
+    };
+
+    class Inputs : public Pointers
+    {
+      public:
+        Inputs(SearchTest &test, uint64_t seed)
+            : Pointers(seed), test_(test), values_(test.terms_, *this)
+        {
+        }
+
+        // All addresses and stored values in the test are made of inputs alone.
+        uint8_t byte(const std::string &name, uint64_t address) override
+        {
+            for (Term memory = test_.terms_.memory(name);;)
+                if (memory->op == Op::store)
+                {
+                    const uint64_t distance = address - values_.value_of(memory->of[1]).low();
+                    if (distance < memory->of[2]->bits / 8u)
+                        return uint8_t(
+                            extract(values_.value_of(memory->of[2]), uint32_t(distance) * 8, 8)
+                                .low());
+                    memory = memory->of[0];
+                }
+                else if (memory->op == Op::choose)
+                    memory = memory->of[values_.value_of(memory->of[0]).is_zero() ? 2 : 1];
+                else if (const Change *const change = test_.changes_.find(memory);
+                         change && !has_changed(*change, address))
+                    memory = change->before;
+                else
+                    return Pointers::byte(test_.terms_.name_of(memory), address);
+        }
+
+      private:
+        bool has_changed(const Change &change, uint64_t address)
+        {
+            const uint64_t stack = input("rsp", 64).low();
+            return (change.has_everything_else &&
+                    address - (stack - frame_before) >= uint64_t(frame_before) + frame_after) ||
+                   std::any_of(
+                       change.places.begin(), change.places.end(), [&](const Change::Place &place)
+                       { return address - values_.value_of(place.address).low() < place.size; });
+        }
+
+        SearchTest &test_;
+        Evaluation values_;
+    };
+
+    Term index() { return terms_.resize(terms_.input("j", 8), 64); }
+
+    // There are only a few, so that many of them are the same or share some bytes.
+    Term address()
+    {
+        const Term base = terms_.input(random_.happens(3) ? "p" : "rsp", 64);
+        const Term place = terms_.subtract(base, terms_.number(64, 4 * random_.below(6)));
+        return random_.happens(4)
+                   ? terms_.add(place, terms_.multiply(index(), terms_.number(64, 4)))
+                   : place;
+    }
+    uint32_t bits() { return 32u << random_.below(2); }
+    Term state() { return states_[random_.below(uint32_t(states_.size()))]; }
+
+    void add_state(uint32_t number)
+    {
+        const std::string name = std::to_string(number);
+        // Most of them go on with the last one.
+        const Term last = random_.happens(4) ? state() : states_.back();
+        const uint32_t kind = random_.below(8);
+        if (kind < 5)
+            states_.push_back(terms_.store(last, address(), terms_.input("v" + name, bits())));
+        else if (kind < 7)
+            states_.push_back(terms_.choose(terms_.input("c" + name, 1), last, state()));
+        else
+        {
+            Change change;
+            change.before = last;
+            change.has_everything_else = random_.happens(3);
+            for (uint32_t at = random_.below(3); at != 0; --at)
+                change.places.push_back({address(), 4u << random_.below(3)});
+            const Term memory = terms_.memory("memory" + name);
+            changes_.add(memory, std::move(change));
+            states_.push_back(memory);
+        }
+    }
+
+    void search(size_t &count, size_t &missing)
+    {
+        // Often where another search was, with another number of bytes.
+        const Term place = !found_.empty() && random_.happens(2)
+                               ? found_[random_.below(uint32_t(found_.size()))].plain->of[1]
+                               : address();
+        const uint32_t size = bits();
+        const auto plain = [&](Term memory)
+        { return terms_.keep(Op::load, size, {memory, place}); };
+        const Term from = state(), value = changes_.load(from, place, size, ranges_);
+        found_.push_back({value, plain(from)});
+        for (Term each : states_)
+            if (changes_.has(each, place, value, ranges_))
+            {
+                ++count;
+                found_.push_back({value, plain(each)});
+            }
+            else
+            {
+                ++missing;
+                check(changes_.load(each, place, size, ranges_) != value,
+                      name_ + ": a value that is there is not found");
+            }
+    }
+
+    void compare(uint64_t seed)
+    {
+        Inputs inputs(*this, seed);
+        Evaluation evaluation(terms_, inputs);
+        const auto holds = [&](Term term) { return !evaluation.value_of(term).is_zero(); };
+        if (!holds(condition_))
+            return;
+        for (const Assumption &each : regions_.assumptions())
+            for (const Assumption::Condition &condition : each.conditions)
+                if (!holds(condition.term))
+                    return;
+        for (const Found &each : found_)
+            check(evaluation.value_of(each.value) == evaluation.value_of(each.plain),
+                  name_ + ": " + to_text(terms_, each.plain) + " is not " +
+                      to_text(terms_, each.value));
+    }
+
+    std::string name_;
+    Random random_;
+    Terms terms_;
+    Regions regions_;
+    Changes changes_;
+    Term condition_;
+    Ranges ranges_;
+    std::vector<Term> states_;
+    std::vector<Found> found_;
+};
+
+void test_searches(size_t count)
+{
+    constexpr size_t parts = 16;
+    std::vector<std::thread> threads;
+    std::vector<std::pair<size_t, size_t>> all(parts);
+    for (size_t part = 0; part < parts; ++part)
+        threads.emplace_back(
+            [&, part]
+            {
+                for (size_t at = part; at < count; at += parts)
+                    SearchTest(at + 1).run(all[part].first, all[part].second);
+            });
+    for (std::thread &thread : threads)
+        thread.join();
+    size_t found = 0, missing = 0;
+    for (const auto &each : all)
+    {
+        found += each.first;
+        missing += each.second;
+    }
+    std::printf("%zu graphs of memory: %zu times a value was there, %zu times it was not\n", count,
+                found, missing);
+    check(found > count && missing > count, "the searches do not show enough");
+}
+
 // What the rules find out for typical functions.
 void test_places()
 {
@@ -353,8 +551,10 @@ void test_places()
 
 int main(int count, char **arguments)
 {
+    const bool is_long = count > 1 && std::strcmp(arguments[1], "--long") == 0;
     test_places();
-    test_random(count > 1 && std::strcmp(arguments[1], "--long") == 0 ? 40000 : 4000);
+    test_searches(is_long ? 400000 : 20000);
+    test_random(is_long ? 40000 : 4000);
     if (failures)
     {
         std::fprintf(stderr, "%d failures\n", failures.load());

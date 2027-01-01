@@ -31,6 +31,28 @@ Range unite(const Range &a, const Range &b);
 // A range with all numbers that are in both. It can have others, too.
 Range intersect(const Range &a, const Range &b);
 
+// Two places in memory, with the numbers of their bytes.
+struct PlacePair
+{
+    Term a = nullptr, b = nullptr;
+    uint32_t size_a = 0, size_b = 0;
+
+    bool operator==(const PlacePair &other) const
+    {
+        return a == other.a && b == other.b && size_a == other.size_a && size_b == other.size_b;
+    }
+};
+struct HashPlaces
+{
+    size_t operator()(const PlacePair &places) const
+    {
+        uint64_t hash = uint64_t(places.a->number) << 32 | places.b->number;
+        hash = (hash ^ hash >> 32) * 0x9e3779b97f4a7c15u;
+        hash = (hash ^ (uint64_t(places.size_a) << 32 | places.size_b)) * 0xff51afd7ed558ccdu;
+        return size_t(hash ^ hash >> 32);
+    }
+};
+
 class Ranges
 {
   public:
@@ -47,7 +69,14 @@ class Ranges
     Range range_of(Term term);
     Range range_of(const Sum &sum);
     // Only makes room. The conditions stay.
-    void forget() { known_ = {}; }
+    void forget()
+    {
+        known_ = {};
+        are_apart = {};
+    }
+
+    // What `Regions` has found out with these conditions.
+    std::unordered_map<PlacePair, bool, HashPlaces> are_apart;
 
   private:
     // Beyond this many terms, only the bits of a term tell its range. But for each question, a

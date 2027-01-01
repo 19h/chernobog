@@ -548,8 +548,14 @@ class Outliner
             {
                 if (value->op == Op::number || value->op == Op::input ||
                     merged_.count(value) != 0 ||
-                    std::all_of(before.begin(), before.end(), [&](uint32_t from)
-                                { return value_at_end(from, place, slot, bits) == value; }))
+                    std::all_of(before.begin(), before.end(),
+                                [&](uint32_t from)
+                                {
+                                    const State &end = *model_.nodes[from].end;
+                                    return place ? end.read(*place) == value
+                                                 : model_.changes.has(end.memory, slot, value,
+                                                                      ranges_at(from));
+                                }))
                     return;
                 Holder holder;
                 holder.kind = Outline::Variable::Kind::merged;
@@ -606,7 +612,7 @@ class Outliner
         const Term memory = memory_at(point);
         const bool has_it =
             (value->op == Op::load && value->of[0] == memory && value->of[1] == address) ||
-            load(memory, address, value->bits, point.node) == value;
+            model_.changes.has(memory, address, value, ranges_at(point.node));
         return loads_[place] = has_it;
     }
 
