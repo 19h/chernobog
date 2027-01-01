@@ -29,6 +29,8 @@ bool uses_operands(Term term)
     case Op::equal:
     case Op::below:
     case Op::less:
+    case Op::leading_zeros:
+    case Op::trailing_zeros:
         return term->of[0]->bits <= 64;
     case Op::bit_and:
     case Op::bit_or:
@@ -123,26 +125,68 @@ Ranges::Ranges(const std::vector<Term> &conditions, const Ranges *other, uint32_
     for (int round = 0; round < 2; ++round)
     {
         for (Term condition : conditions)
-            learn(condition, true);
+        {
+            size_t budget = most_parts_of_condition;
+            learn(condition, true, budget);
+        }
         known_.clear();
     }
 }
 
-void Ranges::learn(Term condition, bool holds)
+void Ranges::learn_cases(const std::vector<Term> &conditions, bool holds, size_t &budget)
 {
+    std::unordered_map<Term, Range> common;
+    for (size_t at = 0; at < conditions.size(); ++at)
+    {
+        if (budget == 0)
+            return;
+        Ranges one;
+        one.learn(conditions[at], holds, budget);
+        // Some of it is from before the condition was known.
+        one.known_.clear();
+        if (at == 0)
+            common = one.limits_;
+        else
+            for (auto each = common.begin(); each != common.end();)
+            {
+                each->second = unite(each->second, one.range_of(each->first));
+                each = each->second.is_all() ? common.erase(each) : std::next(each);
+            }
+        if (common.empty())
+            return;
+    }
+    for (const auto &[term, range] : common)
+        limit(term, range);
+}
+
+void Ranges::learn(Term condition, bool holds, size_t &budget)
+{
+    if (budget == 0)
+        return;
+    --budget;
     const auto operand = [&](size_t at) { return condition->of[at]; };
     const auto is_short = [&] { return operand(0)->bits <= 64; };
     limit(condition, Range::one(1, holds));
     switch (condition->op)
     {
     case Op::bit_not:
-        learn(operand(0), !holds);
+        learn(operand(0), !holds, budget);
         return;
     case Op::bit_and:
     case Op::bit_or:
-        if (condition->bits == 1 && holds == (condition->op == Op::bit_and))
+        if (condition->bits != 1)
+            return;
+        if (holds == (condition->op == Op::bit_and))
             for (Term each : condition->of)
-                learn(each, holds);
+                learn(each, holds, budget);
+        else
+            // Compilers write one like this for a few numbers that follow each other, and
+            // another one.
+            learn_cases(condition->of, holds, budget);
+        return;
+    case Op::choose:
+        if (condition->bits == 1)
+            learn_cases({operand(1), operand(2)}, holds, budget);
         return;
     case Op::equal:
         if (!is_short())
@@ -230,6 +274,7 @@ Range Ranges::range_of(Term term)
 {
     if (const auto found = known_.find(term); found != known_.end())
         return found->second;
+    const size_t most = std::max(most_known, known_.size() + most_new);
     // Operands first, so that long terms do not need a deep stack.
     std::vector<Term> open{term};
     while (!open.empty())
@@ -237,7 +282,7 @@ Range Ranges::range_of(Term term)
         const Term next = open.back();
         const size_t before = open.size();
         const bool is_used = uses_operands(next);
-        if (is_used && known_.count(next) == 0 && known_.size() < most_known)
+        if (is_used && known_.count(next) == 0 && known_.size() < most)
             for (Term operand : next->of)
                 if (known_.count(operand) == 0)
                     open.push_back(operand);
@@ -361,6 +406,28 @@ Range Ranges::find(Term term)
         if (const Range condition = operand(0); condition.length == 0)
             return operand(condition.start != 0 ? 1 : 2);
         return unite(operand(1), operand(2));
+    case Op::leading_zeros:
+        // A larger number has fewer of them.
+        if (const Range whole = operand(0); term->of[0]->bits <= 64 && !whole.wraps())
+        {
+            const auto count = [&](uint64_t value)
+            { return uint64_t(Number(whole.bits, value).count_leading_zeros()); };
+            return {bits, count(whole.last()), count(whole.start) - count(whole.last())};
+        }
+        break;
+    case Op::trailing_zeros:
+    {
+        if (term->of[0]->bits > 64)
+            break;
+        const uint32_t size = term->of[0]->bits;
+        const Number possible(size, ~term->of[0]->zeros & mask_of(size));
+        const uint64_t least = possible.count_trailing_zeros();
+        // Without a one, all bits count.
+        const uint64_t most = operand(0).contains(0) || possible.is_zero()
+                                  ? size
+                                  : size - 1 - possible.count_leading_zeros();
+        return {bits, least, most - least};
+    }
     case Op::divide:
         if (const Range left = operand(0); term->of[1]->op == Op::number && !left.wraps())
             if (const uint64_t by = term->of[1]->value; by != 0)

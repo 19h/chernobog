@@ -374,7 +374,9 @@ struct Question::Data
         z3::params parameters(context);
         parameters.set("rlimit", limits.steps);
         parameters.set("timeout", limits.milliseconds);
-        parameters.set("max_memory", limits.megabytes);
+        // Z3 counts the memory of all threads together.
+        const uint64_t used = Z3_get_estimated_alloc_size() >> 20;
+        parameters.set("max_memory", unsigned(used) + limits.megabytes);
         solver.set(parameters);
         const z3::check_result result = solver.check();
         if (result == z3::unsat)
@@ -413,9 +415,20 @@ struct Question::Data
             .mk_solver();
     }
 
+    // Nobody else tells Z3 which bits of an input are always the same.
+    void require_known_bits(Term term)
+    {
+        if (term->op != Op::input || term->bits == 1 || (term->zeros | term->ones) == 0 ||
+            !inputs.insert(term).second)
+            return;
+        const auto number = [&](uint64_t value) { return context.bv_val(value, term->bits); };
+        solver.add((writer.write(term) & number(term->zeros | term->ones)) == number(term->ones));
+    }
+
     Terms &terms;
     Limits limits;
     bool is_plain;
+    std::unordered_set<Term> inputs;
     z3::context context;
     z3::solver solver;
     Writer writer;
@@ -440,8 +453,10 @@ void Question::require(Term condition)
     data_->conditions.push_back(condition);
     try
     {
-        data_->solver.add(data_->writer.write(
-            data_->is_plain ? condition : resolve_loads(data_->terms, condition)));
+        const Term plain = data_->is_plain ? condition : resolve_loads(data_->terms, condition);
+        data_->solver.add(data_->writer.write(plain));
+        for (Term term : list_terms({plain}))
+            data_->require_known_bits(term);
     }
     catch (const z3::exception &error)
     {

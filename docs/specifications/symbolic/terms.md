@@ -75,7 +75,8 @@ Z3 answers whether conditions can hold together:
 | unknown | A limit was reached, or the solution was wrong. The reason is kept |
 
 Every question has its own context, and limits for steps, memory and time. The limit for steps
-does not depend on the computer.
+does not depend on the computer. Z3 counts the memory of all questions together, so the limit
+for one begins at what the others have at that time.
 
 Z3 does not get the stores. A byte that several of them can have written is a choice between
 their values, by the distance of the addresses. Z3 answers more questions that way. Above

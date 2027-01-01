@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -586,7 +587,8 @@ Code make_program(Random &random, uint32_t length)
 }
 
 // Executes a program in all ways, and compares the registers and memory.
-void test_program(uint64_t seed, size_t &proved, size_t &unknown)
+// `unknown` counts the questions without an answer for each reason.
+void test_program(uint64_t seed, size_t &proved, std::map<std::string, size_t> &unknown)
 {
     Random random{mix(seed)};
     const Code code = make_program(random, 3 + random.below(12));
@@ -641,11 +643,17 @@ void test_program(uint64_t seed, size_t &proved, size_t &unknown)
     for (const auto &[first, second] : results)
         if (first != second)
         {
-            const Answer answer = ask_different(terms, first, second, limits, true);
+            Question question(terms, limits, true);
+            question.require(
+                terms.keep(Op::bit_not, 1, {terms.keep(Op::equal, 1, {first, second})}));
+            const Answer answer = question.ask();
             check(answer != Answer::possible,
                   name + ": Z3 found a difference: " + to_text(terms, second) + " is not " +
                       to_text(terms, first));
-            ++(answer == Answer::impossible ? proved : unknown);
+            if (answer == Answer::impossible)
+                ++proved;
+            else
+                ++unknown[question.reason()];
         }
 }
 
@@ -653,21 +661,32 @@ void test_programs(uint64_t first, size_t count)
 {
     constexpr size_t parts = 16;
     std::vector<std::thread> threads;
-    std::atomic<size_t> proved{0}, unknown{0};
+    std::mutex mutex;
+    size_t proved = 0, unknown = 0;
+    std::map<std::string, size_t> reasons;
     for (size_t part = 0; part < parts; ++part)
         threads.emplace_back(
             [&, part]
             {
-                size_t own_proved = 0, own_unknown = 0;
+                size_t own_proved = 0;
+                std::map<std::string, size_t> own_unknown;
                 for (size_t at = part; at < count; at += parts)
                     test_program(first + at, own_proved, own_unknown);
+                const std::lock_guard<std::mutex> lock(mutex);
                 proved += own_proved;
-                unknown += own_unknown;
+                for (const auto &[reason, times] : own_unknown)
+                    reasons[reason] += times;
             });
     for (std::thread &thread : threads)
         thread.join();
-    std::printf("%zu programs: %zu proofs, %zu questions without an answer\n", count, proved.load(),
-                unknown.load());
+    std::string text;
+    for (const auto &[reason, times] : reasons)
+    {
+        unknown += times;
+        text += ", " + std::to_string(times) + " for \"" + reason + "\"";
+    }
+    std::printf("%zu programs: %zu proofs, %zu questions without an answer%s\n", count, proved,
+                unknown, text.c_str());
     check(proved > unknown * 4, "Z3 has too few answers for programs");
 }
 
@@ -829,9 +848,13 @@ void test_conditions(size_t count)
         for (uint32_t at = random.below(3); at-- != 0;)
             first.push_back(compare());
         for (uint32_t at = 1 + random.below(3); at-- != 0;)
-            second.push_back(random.happens(4)   ? t.bit_or(compare(), compare())
-                             : random.happens(4) ? t.bit_and(compare(), compare())
-                                                 : compare());
+        {
+            const Term condition = random.happens(4)   ? t.bit_or(compare(), compare())
+                                   : random.happens(4) ? t.bit_and(compare(), compare())
+                                   : random.happens(4) ? t.choose(compare(), compare(), compare())
+                                                       : compare();
+            second.push_back(random.happens(4) ? t.bit_not(condition) : condition);
+        }
         // Those that come later add to those that are known.
         const Ranges before(first);
         Ranges ranges(second, &before), none;
@@ -842,7 +865,9 @@ void test_conditions(size_t count)
                                 compare(),
                                 t.resize(take(), 9),
                                 t.resize_signed(take(), 9),
-                                t.choose(compare(), take(), take())};
+                                t.choose(compare(), take(), take()),
+                                t.make(Op::leading_zeros, bits, {take()}),
+                                t.make(Op::trailing_zeros, bits, {take()})};
         std::vector<Range> found;
         for (Term term : terms)
         {
@@ -878,7 +903,7 @@ void test_conditions(size_t count)
             }
     }
     std::printf("ranges under conditions: %zu of %zu became shorter, for %zu pairs of numbers\n",
-                shorter, count * 8, checked);
+                shorter, count * 10, checked);
     check(shorter > count, "conditions make ranges shorter");
 }
 
@@ -930,6 +955,24 @@ void test_limits()
         }
     std::printf("limits: %zu right answers, %zu missing ones\n", answers, missing);
     check(answers != 0 && missing != 0, "the limits have no effect");
+}
+
+// A large question does not take the memory away from a small one.
+void test_other_questions()
+{
+    Terms t;
+    const Term a = t.input("a", 64), b = t.input("b", 64);
+    Term sum = a;
+    for (uint64_t at = 0; at < 200000; ++at)
+        sum = t.keep(at % 2 == 0 ? Op::add : Op::bit_xor, 64, {sum, t.number(64, 2 * at + 1)});
+    Question large(t, Limits(), true);
+    large.require(t.equal(sum, b));
+    Limits limits;
+    limits.megabytes = 20;
+    Question small(t, limits);
+    small.require(t.below(a, b));
+    small.require(t.below(b, a));
+    check(small.ask() == Answer::impossible, "a small question next to a large one");
 }
 
 // What Z3 calls a solution is none.
@@ -984,6 +1027,7 @@ int main(int count, char **arguments)
     test_ranges();
     test_conditions(is_long ? 30000 : 3000);
     test_limits();
+    test_other_questions();
     test_wrong_solutions();
     test_programs(1, is_long ? 4000 : 400);
     test_rules(has("--verbose"), is_long ? 400 : 60, is_long ? 30 : 2);

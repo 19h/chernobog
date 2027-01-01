@@ -50,9 +50,15 @@ class Ranges
     void forget() { known_ = {}; }
 
   private:
-    // Beyond this many terms, only the bits of a term tell its range.
-    static constexpr size_t most_known = 4000;
-    void learn(Term condition, bool holds);
+    // Beyond this many terms, only the bits of a term tell its range. But for each question, a
+    // few more can be looked at.
+    static constexpr size_t most_known = 4000, most_new = 200;
+    // The same condition can be a part of one in many places.
+    static constexpr size_t most_parts_of_condition = 1000;
+    // `budget` tells how many more parts to look at.
+    void learn(Term condition, bool holds, size_t &budget);
+    // One of the conditions holds, or does not, but nobody knows which one.
+    void learn_cases(const std::vector<Term> &conditions, bool holds, size_t &budget);
     void limit(Term term, const Range &range);
     Range find(Term term);
 

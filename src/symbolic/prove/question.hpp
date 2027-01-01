@@ -22,6 +22,7 @@ struct Limits
     uint32_t steps = 3000000;
     // For the case that a step takes very long.
     uint32_t milliseconds = 10000;
+    // More than all questions have together when this one begins.
     uint32_t megabytes = 1024;
 };
 
