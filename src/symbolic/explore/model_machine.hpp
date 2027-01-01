@@ -137,7 +137,8 @@ class ModelMachine : private PartialEnvironment
     std::unordered_map<uint32_t, std::vector<Term>> invented_;
     // For the start of each loop, what gets its value in the loop.
     std::unordered_map<uint32_t, std::vector<Term>> inside_;
-    // The terms in the conditions of all assumptions, the operands of each one first.
-    std::vector<Term> terms_of_conditions_;
+    // The terms in the conditions of assumptions that have to hold in a node, or everywhere. The
+    // operands of each one come first.
+    std::map<uint32_t, std::vector<Term>> terms_of_conditions_;
 };
 } // namespace chernobog::symbolic

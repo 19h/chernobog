@@ -534,7 +534,8 @@ class Shapes
                 jump_to_one_of_four(),
                 keep_below_the_stack(),
                 store_in_a_loop(),
-                store_at_any_index()};
+                store_at_any_index(),
+                set_a_flag()};
     }
     // The blocks of a function that execution never reaches, although a condition leads there.
     static std::set<uint32_t> list_unreached(const std::string &name)
@@ -561,6 +562,27 @@ class Shapes
         add(code, 4, 2, 4);
         branch(code, 4, below(code, 4, 2, 40), 3, 5);
         leave(code, 5);
+        return code;
+    }
+
+    // At first the register is from 1 to 17. With the bits that it can have then, it is 1 or from
+    // 8 to 255. Both together are all numbers of 8 bits.
+    static Code set_a_flag()
+    {
+        Code code = make_code("flag", 3);
+        write(code, 0, 2, 1);
+        go(code, 0, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t flags = b.read({2 * 8, 8}), input = b.read({0, 8});
+            b.write(2 * 8,
+                    b.choose(is_clear(b, input, 1), b.calculate(Op::bit_or, flags, b.number(64, 8)),
+                             b.calculate(Op::bit_or, flags, b.number(64, 16))));
+            const uint32_t rest = b.calculate(Op::shift_right, input, b.number(64, 1));
+            b.write(0, rest);
+            branch(code, 1, is_clear(b, rest, 1), 2, 1);
+        }
+        leave(code, 2);
         return code;
     }
 

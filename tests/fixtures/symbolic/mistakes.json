@@ -740,5 +740,12 @@
     "old": "round < options.most_splits;",
     "new": "round < 0;",
     "tests": ["chernobog_symbolic_sample_tests"]
+  },
+  {
+    "name": "the range of all numbers counts as a fact",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "if (found && found->is_all())",
+    "new": "if (false)",
+    "tests": ["chernobog_symbolic_explore_tests"]
   }
 ]

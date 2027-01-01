@@ -13,10 +13,26 @@ MaybeNumber Evaluation::find(Term root)
     }
     if (const auto found = values_.find(root); found != values_.end())
         return found->second;
-    // The conditions of memory are operands, too, so everything is there when it is needed.
-    for (Term term : list_terms({root}))
-        if (term->bits != 0 && values_.count(term) == 0)
-            values_.emplace(term, calculate(term));
+    // Operands come first. Memory has no value, but the operands of its stores and choices are
+    // needed by the loads from it.
+    std::vector<Term> open{root};
+    while (!open.empty())
+    {
+        const Term term = open.back();
+        if (values_.count(term) != 0)
+        {
+            open.pop_back();
+            continue;
+        }
+        const size_t count = open.size();
+        for (Term operand : term->of)
+            if (values_.count(operand) == 0)
+                open.push_back(operand);
+        if (open.size() != count)
+            continue;
+        values_.emplace(term, term->bits == 0 ? std::nullopt : calculate(term));
+        open.pop_back();
+    }
     return values_.at(root);
 }
 

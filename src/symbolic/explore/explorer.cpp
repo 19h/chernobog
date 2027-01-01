@@ -1046,6 +1046,9 @@ class Pass : public Effects
         }
         if (found && shape.range)
             found = symbolic::unite(*found, *shape.range);
+        // Both together can be all numbers, which is no fact.
+        if (found && found->is_all())
+            found.reset();
         if (found.has_value() == shape.range.has_value() &&
             (!found ||
              (found->start == shape.range->start && found->length == shape.range->length)))

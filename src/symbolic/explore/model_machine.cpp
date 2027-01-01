@@ -53,11 +53,12 @@ ModelMachine::ModelMachine(const Model &model, Outside &outside, Snapshot::Point
             invented_[node].push_back(term);
     for (auto &[node, terms] : invented_)
         std::sort(terms.begin(), terms.end(), IsOlder());
-    std::vector<Term> conditions;
+    std::map<uint32_t, std::vector<Term>> conditions;
     for (const Assumption &assumption : model.regions.assumptions())
         for (const Assumption::Condition &each : assumption.conditions)
-            conditions.push_back(each.term);
-    terms_of_conditions_ = list_terms(conditions);
+            conditions[each.place].push_back(each.term);
+    for (const auto &[place, terms] : conditions)
+        terms_of_conditions_.emplace(place, list_terms(terms));
     const Graph graph = make_graph(*model.code);
     for (uint32_t node : graph.order())
         if (graph.is_head(node))
@@ -201,9 +202,11 @@ const Assumption *ModelMachine::find_refuted()
         }
         return std::all_of(term->of.begin(), term->of.end(), is_defined);
     };
-    for (Term term : terms_of_conditions_)
-        if (find(term))
-            defined.insert(term);
+    for (uint32_t place : {Ranges::everywhere, node_})
+        if (const auto here = terms_of_conditions_.find(place); here != terms_of_conditions_.end())
+            for (Term term : here->second)
+                if (!is_defined(term) && find(term))
+                    defined.insert(term);
     const Assumption *found = nullptr;
     for (const Assumption &assumption : model_.regions.assumptions())
         for (const Assumption::Condition &each : assumption.conditions)
