@@ -40,8 +40,10 @@ class Question
     Question(const Question &) = delete;
     Question &operator=(const Question &) = delete;
 
-    // The condition has one bit, and must be 1.
-    void require(Term condition);
+    // The conditions have one bit each, and must be 1. All at once take less time than one after
+    // the other.
+    void require(const std::vector<Term> &conditions);
+    void require(Term condition) { require(std::vector<Term>{condition}); }
     // Whether all conditions can hold at once.
     Answer ask();
     // The inputs of the solution, after `possible`.

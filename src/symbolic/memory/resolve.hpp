@@ -8,5 +8,5 @@ namespace chernobog::symbolic
 // are left. This is longer, and easier for Z3.
 //
 // Loads stay as they are when there would be too many choices.
-Term resolve_loads(Terms &terms, Term term);
+std::vector<Term> resolve_loads(Terms &terms, const std::vector<Term> &all);
 } // namespace chernobog::symbolic

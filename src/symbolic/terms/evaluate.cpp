@@ -3,44 +3,119 @@
 
 namespace chernobog::symbolic
 {
+Evaluation::Entry &Evaluation::entry_of(Term term)
+{
+    Entry &entry = values_[term];
+    entry.term = term;
+    return entry;
+}
+
 MaybeNumber Evaluation::find(Term root)
 {
-    if (has_news_)
-    {
-        for (auto each = values_.begin(); each != values_.end();)
-            each = each->second ? std::next(each) : values_.erase(each);
-        has_news_ = false;
-    }
-    if (const auto found = values_.find(root); found != values_.end())
-        return found->second;
+    Entry &wanted = entry_of(root);
+    if (wanted.is_current)
+        return wanted.value;
     // Operands come first. Memory has no value, but the operands of its stores and choices are
     // needed by the loads from it.
-    std::vector<Term> open{root};
+    std::vector<Entry *> open{&wanted};
     while (!open.empty())
     {
-        const Term term = open.back();
-        if (values_.count(term) != 0)
+        Entry &entry = *open.back();
+        if (entry.is_current)
         {
             open.pop_back();
             continue;
         }
         const size_t count = open.size();
-        for (Term operand : term->of)
-            if (values_.count(operand) == 0)
-                open.push_back(operand);
+        for (Term operand : entry.term->of)
+            if (Entry &of = entry_of(operand); !of.is_current)
+                open.push_back(&of);
         if (open.size() != count)
             continue;
-        values_.emplace(term, term->bits == 0 ? std::nullopt : calculate(term));
+        entry.value = entry.term->bits == 0 ? std::nullopt : calculate(entry.term);
+        entry.is_current = true;
+        if (!entry.value && entry.term->bits != 0)
+            unknown_.push_back(&entry);
+        if (!entry.is_linked)
+            link(entry);
         open.pop_back();
     }
-    return values_.at(root);
+    return wanted.value;
+}
+
+void Evaluation::link(Entry &entry)
+{
+    entry.is_linked = true;
+    for (Term operand : entry.term->of)
+    {
+        Entry &of = values_.at(operand);
+        uses_.push_back({&entry, of.first_use});
+        of.first_use = uint32_t(uses_.size() - 1);
+    }
+}
+
+void Evaluation::forget(Entry &entry)
+{
+    if (!entry.is_current)
+        return;
+    entry.is_current = false;
+    std::vector<Entry *> open{&entry};
+    while (!open.empty())
+    {
+        const Entry &each = *open.back();
+        open.pop_back();
+        if (each.is_watched)
+            changed_.push_back(each.term);
+        for (uint32_t use = each.first_use; use != none; use = uses_[use].next)
+            if (Entry &user = *uses_[use].user; user.is_current && !user.is_given)
+            {
+                user.is_current = false;
+                open.push_back(&user);
+            }
+    }
+}
+
+void Evaluation::change(Term term)
+{
+    const auto found = values_.find(term);
+    if (found == values_.end())
+        return;
+    found->second.is_given = false;
+    forget(found->second);
+}
+
+void Evaluation::forget_unknown()
+{
+    for (Entry *entry : std::exchange(unknown_, {}))
+    {
+        if (!entry->is_current || entry->value)
+            continue;
+        entry->is_current = false;
+        if (entry->is_watched)
+            changed_.push_back(entry->term);
+        // Others that it makes unknown are in the list, too. Memory is not.
+        for (uint32_t use = entry->first_use; use != none; use = uses_[use].next)
+            if (Entry &user = *uses_[use].user; user.term->bits == 0)
+                forget(user);
+    }
 }
 
 void Evaluation::give(Term term, const Number &value)
 {
-    values_.insert_or_assign(term, value);
+    Entry &entry = entry_of(term);
+    forget_unknown();
+    forget(entry);
+    entry.value = value;
+    entry.is_current = entry.is_given = true;
     given_.emplace_back(term, value);
-    has_news_ = true;
+}
+
+void Evaluation::watch(Term term)
+{
+    Entry &entry = entry_of(term);
+    if (!entry.is_watched)
+        changed_.push_back(term);
+    entry.is_watched = true;
 }
 
 MaybeNumber Evaluation::calculate(Term term)
@@ -51,7 +126,7 @@ MaybeNumber Evaluation::calculate(Term term)
         if (operand->bits != 0)
         {
             ++count;
-            if (const MaybeNumber &value = values_.at(operand))
+            if (const MaybeNumber &value = current(operand))
                 of.push_back(*value);
         }
     const bool is_known = of.size() == count;
@@ -68,7 +143,7 @@ MaybeNumber Evaluation::calculate(Term term)
                         : std::nullopt;
     case Op::load:
     {
-        const MaybeNumber &address = values_.at(term->of[1]);
+        const MaybeNumber &address = current(term->of[1]);
         std::vector<uint8_t> bytes(term->bits / 8u);
         for (size_t at = 0; at < bytes.size(); ++at)
         {
@@ -82,11 +157,10 @@ MaybeNumber Evaluation::calculate(Term term)
         return Number::from_bytes(bytes.data(), bytes.size());
     }
     case Op::choose:
-        if (const MaybeNumber &condition = values_.at(term->of[0]))
-            return values_.at(term->of[condition->is_zero() ? 2 : 1]);
+        if (const MaybeNumber &condition = current(term->of[0]))
+            return current(term->of[condition->is_zero() ? 2 : 1]);
         // It makes no difference.
-        return values_.at(term->of[1]) == values_.at(term->of[2]) ? values_.at(term->of[1])
-                                                                  : std::nullopt;
+        return current(term->of[1]) == current(term->of[2]) ? current(term->of[1]) : std::nullopt;
     case Op::bit_and:
     case Op::multiply:
         if (!is_known &&
@@ -110,8 +184,7 @@ Evaluation::Byte Evaluation::load(Term memory, uint64_t address)
     for (;;)
         if (memory->op == Op::store)
         {
-            const MaybeNumber &place = values_.at(memory->of[1]),
-                              &value = values_.at(memory->of[2]);
+            const MaybeNumber &place = current(memory->of[1]), &value = current(memory->of[2]);
             // It can be the same place.
             if (!place)
                 return {std::nullopt, memory->of[1]};
@@ -126,7 +199,7 @@ Evaluation::Byte Evaluation::load(Term memory, uint64_t address)
         }
         else if (memory->op == Op::choose)
         {
-            const MaybeNumber &condition = values_.at(memory->of[0]);
+            const MaybeNumber &condition = current(memory->of[0]);
             if (!condition)
                 return {std::nullopt, memory->of[0]};
             memory = memory->of[condition->is_zero() ? 2 : 1];

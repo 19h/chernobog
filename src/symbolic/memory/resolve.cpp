@@ -4,6 +4,7 @@ namespace chernobog::symbolic
 {
 namespace
 {
+// For each term, on average.
 constexpr size_t most_choices = 20000;
 // Choices between states of memory in each other.
 constexpr uint32_t most_depth = 100;
@@ -13,17 +14,21 @@ class Resolver
   public:
     explicit Resolver(Terms &terms) : t_(terms) {}
 
-    Term resolve(Term root)
+    std::vector<Term> resolve(const std::vector<Term> &all)
     {
+        most_ = most_choices * all.size();
         // Operands come first.
-        for (Term term : list_terms({root}))
+        for (Term term : list_terms(all))
             if (term->bits != 0 && !term->of.empty())
             {
                 const Term found = term->op == Op::load ? resolve_load(term) : resolve_one(term);
                 if (found != term)
                     resolved_[term] = found;
             }
-        return find(root);
+        std::vector<Term> result;
+        for (Term each : all)
+            result.push_back(find(each));
+        return result;
     }
 
   private:
@@ -67,7 +72,7 @@ class Resolver
         for (; at->op == Op::store; at = at->of[0])
             stores.push_back(at);
         choices_ += stores.size() + 1;
-        if (choices_ > most_choices || depth > most_depth)
+        if (choices_ > most_ || depth > most_depth)
             return nullptr;
         Term byte;
         if (at->op == Op::choose)
@@ -99,9 +104,12 @@ class Resolver
     Terms &t_;
     std::unordered_map<Term, Term> resolved_;
     std::map<std::pair<Term, Term>, Term> bytes_;
-    size_t choices_ = 0;
+    size_t choices_ = 0, most_ = 0;
 };
 } // namespace
 
-Term resolve_loads(Terms &terms, Term term) { return Resolver(terms).resolve(term); }
+std::vector<Term> resolve_loads(Terms &terms, const std::vector<Term> &all)
+{
+    return Resolver(terms).resolve(all);
+}
 } // namespace chernobog::symbolic

@@ -18,9 +18,22 @@ class Writer
 
     z3::expr write(Term root)
     {
-        for (Term term : list_terms({root}))
+        // Operands come first, and what was written before is not looked at again.
+        std::vector<Term> open{root};
+        while (!open.empty())
+        {
+            const Term term = open.back();
+            const size_t count = open.size();
+            if (written_.count(term) == 0)
+                for (Term operand : term->of)
+                    if (written_.count(operand) == 0)
+                        open.push_back(operand);
+            if (open.size() != count)
+                continue;
             if (written_.count(term) == 0)
                 written_.emplace(term, write_one(term));
+            open.pop_back();
+        }
         return written_.at(root);
     }
 
@@ -446,16 +459,19 @@ Question::Question(Terms &terms, const Limits &limits, bool is_plain)
 
 Question::~Question() = default;
 
-void Question::require(Term condition)
+void Question::require(const std::vector<Term> &conditions)
 {
-    if (condition->bits != 1)
-        throw std::invalid_argument("a condition has one bit");
-    data_->conditions.push_back(condition);
+    for (Term condition : conditions)
+        if (condition->bits != 1)
+            throw std::invalid_argument("a condition has one bit");
+    data_->conditions.insert(data_->conditions.end(), conditions.begin(), conditions.end());
     try
     {
-        const Term plain = data_->is_plain ? condition : resolve_loads(data_->terms, condition);
-        data_->solver.add(data_->writer.write(plain));
-        for (Term term : list_terms({plain}))
+        const std::vector<Term> plain =
+            data_->is_plain ? conditions : resolve_loads(data_->terms, conditions);
+        for (Term each : plain)
+            data_->solver.add(data_->writer.write(each));
+        for (Term term : list_terms(plain))
         {
             data_->require_known_bits(term);
             if (term->op == Op::store)

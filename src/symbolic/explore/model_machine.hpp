@@ -45,10 +45,11 @@ class Outside
     virtual MaybeNumber named(const std::string &name, uint32_t bits,
                               const std::vector<Number> &of) = 0;
     virtual uint64_t locate(uint64_t address) = 0;
-    // A value for `undefined` and `outside`, which the block has at a step. Terms can also have
-    // values of blocks that were not executed, where these make no difference, as in "or". Any
-    // number will do, or none.
+    // A value for `undefined` and `outside`, which the block has at a step. Any number will do,
+    // or none.
     virtual MaybeNumber invent(uint32_t block, const std::string &name, uint32_t bits) = 0;
+    // Whether `named` can know more after a while.
+    virtual bool learns() const { return true; }
     // Gives numbers to the results of a call, and returns memory after it. The target and the
     // arguments have values.
     virtual Snapshot::Pointer call(uint32_t block, const Effect &effect, Evaluation &evaluation,
@@ -95,11 +96,38 @@ class ModelMachine : private PartialEnvironment
         const Assumption *refuted = nullptr;
     };
 
-    // `memory` is that at the start. The registers are inputs of the model.
-    ModelMachine(const Model &model, Outside &outside, Snapshot::Pointer memory);
+    // What all runs of a model have in common. It is valid while the model has the same nodes
+    // and assumptions.
+    struct Preparation
+    {
+        // An assumption by its position, and one of its conditions.
+        struct Check
+        {
+            size_t assumption = 0;
+            Term term = nullptr;
+        };
 
+        explicit Preparation(const Model &model);
+
+        // For each node, the values that it needs from outside.
+        std::unordered_map<uint32_t, std::vector<Term>> invented;
+        // For the start of each loop, what gets its value in the loop.
+        std::unordered_map<uint32_t, std::vector<Term>> inside;
+        // What has to hold in a node.
+        std::unordered_map<uint32_t, std::vector<Check>> here;
+        // What has to hold everywhere, and the assumptions that say so. For each input or
+        // memory, which of them cannot have a value earlier. Nothing stands for the start.
+        std::unordered_map<Term, std::vector<size_t>> everywhere;
+        std::unordered_map<Term, std::vector<Term>> starts_with;
+    };
+
+    // `memory` is that at the start. The registers are inputs of the model.
+    ModelMachine(const Model &model, Outside &outside, Snapshot::Pointer memory,
+                 std::shared_ptr<const Preparation> preparation = nullptr);
+
+    // Before `run`. What has no value is unknown.
     void set_input(const std::string &name, uint32_t bits, const MaybeNumber &value);
-    // Assumptions are checked in every node.
+    // Assumptions are checked in every node. Conditions with unknown values are not refuted.
     Outcome run(size_t most_nodes);
     // At the end.
     MaybeNumber read(Place place);
@@ -115,8 +143,10 @@ class ModelMachine : private PartialEnvironment
     }
     uint64_t locate(uint64_t address) override { return outside_.locate(address); }
 
-    // Evaluates terms anew, because inputs have changed.
-    void begin();
+    void set(Term input, const MaybeNumber &value);
+    void set(Term memory, Snapshot::Pointer value);
+    // An input or a memory has a value, perhaps for the first time.
+    void begin(Term term);
     // What somebody has found out.
     void remember();
     bool holds(Term condition);
@@ -126,19 +156,14 @@ class ModelMachine : private PartialEnvironment
 
     const Model &model_;
     Outside &outside_;
+    std::shared_ptr<const Preparation> preparation_;
     uint32_t node_ = 0;
     std::map<std::pair<std::string, uint32_t>, MaybeNumber> inputs_;
     std::unordered_map<std::string, Snapshot::Pointer> memories_;
-    std::unique_ptr<Evaluation> evaluation_;
-    std::unordered_map<Term, Number> learned_;
+    Evaluation evaluation_;
+    // Terms that are no inputs.
+    std::vector<Term> learned_;
     // At the end.
     Snapshot::Pointer last_;
-    // For each node, the values that it needs from outside.
-    std::unordered_map<uint32_t, std::vector<Term>> invented_;
-    // For the start of each loop, what gets its value in the loop.
-    std::unordered_map<uint32_t, std::vector<Term>> inside_;
-    // The terms in the conditions of assumptions that have to hold in a node, or everywhere. The
-    // operands of each one come first.
-    std::map<uint32_t, std::vector<Term>> terms_of_conditions_;
 };
 } // namespace chernobog::symbolic

@@ -1191,6 +1191,150 @@ void test_unknown_values(size_t count)
     check(known * 10 >= count && causes.size() == 3, "too few values are not known");
 }
 
+// Random numbers that become others, and that are known only at times.
+class Changing : public PartialEnvironment
+{
+  public:
+    explicit Changing(uint64_t seed) : seed_(seed) {}
+
+    // Inputs with the same name and other bits are different ones.
+    static std::string key_of(const std::string &name, uint32_t bits)
+    {
+        return name + ':' + std::to_string(bits);
+    }
+    MaybeNumber find_input(const std::string &name, uint32_t bits) override
+    {
+        const std::string key = key_of(name, bits);
+        return hidden.count(key) != 0 ? std::nullopt
+                                      : MaybeNumber(numbers_of(key).input(name, bits));
+    }
+    // Some bytes of a hidden memory are known.
+    std::optional<uint8_t> find_byte(const std::string &memory, uint64_t address) override
+    {
+        const std::string key = key_of(memory, 0);
+        return hidden.count(key) != 0 && mix(address) % 3 != 0
+                   ? std::nullopt
+                   : std::optional(numbers_of(key).byte(memory, address));
+    }
+    MaybeNumber find_named(const std::string &name, uint32_t bits,
+                           const std::vector<Number> &of) override
+    {
+        return RandomInputs(seed_).named(name, bits, of);
+    }
+    uint64_t locate(uint64_t address) override { return RandomInputs(seed_).locate(address); }
+
+    std::set<std::string> hidden;
+    std::map<std::string, uint64_t> changes;
+
+  private:
+    RandomInputs numbers_of(const std::string &name)
+    {
+        return RandomInputs(mix(seed_ + changes[name]));
+    }
+
+    uint64_t seed_;
+};
+
+// An evaluation that goes on after changes knows the same as one that begins anew, and tells
+// which values can be others.
+void test_changing_values(size_t count)
+{
+    size_t compared = 0, known = 0, changed = 0, announced = 0;
+    for (size_t number = 1; number <= count; ++number)
+    {
+        const uint64_t seed = mix(number);
+        const std::string name = "changing values " + std::to_string(number);
+        Random random{seed};
+        Terms t;
+        Conditions conditions(t, seed);
+        std::vector<Term> roots;
+        for (size_t at = 0; at < 6; ++at)
+            roots.push_back(conditions.write(at % 3 == 0 ? 1 : 32, 3));
+        const std::vector<Term> all = list_terms(roots);
+        std::vector<Term> sources;
+        std::copy_if(all.begin(), all.end(), std::back_inserter(sources),
+                     [](Term each) { return each->op == Op::input || each->op == Op::memory; });
+        if (sources.empty())
+            continue;
+        Changing environment(seed);
+        Evaluation kept(t, environment);
+        std::map<Term, Number, IsOlder> given;
+        // What somebody got the last time.
+        std::map<Term, MaybeNumber, IsOlder> last;
+        std::set<Term, IsOlder> possible;
+        for (Term root : roots)
+            kept.watch(root);
+        for (size_t round = 0; round < 40; ++round)
+        {
+            const Term source = sources[random.below(uint32_t(sources.size()))];
+            const std::string key = Changing::key_of(t.name_of(source), source->bits);
+            switch (random.below(5))
+            {
+            case 0:
+            case 1:
+                environment.hidden.erase(key);
+                ++environment.changes[key];
+                given.erase(source);
+                kept.change(source);
+                break;
+            case 2:
+                environment.hidden.insert(key);
+                given.erase(source);
+                kept.change(source);
+                break;
+            case 3:
+                // Nothing becomes another number.
+                environment.hidden.clear();
+                kept.forget_unknown();
+                break;
+            default:
+                if (!given.empty() && random.happens(2))
+                {
+                    kept.change(given.begin()->first);
+                    given.erase(given.begin());
+                }
+                else if (const Term term = all[random.below(uint32_t(all.size()))];
+                         term->bits != 0 && !kept.find(term))
+                {
+                    const Number value = random.number(term->bits);
+                    given.insert_or_assign(term, value);
+                    kept.give(term, value);
+                }
+            }
+            Evaluation fresh(t, environment);
+            for (const auto &[term, value] : given)
+                fresh.give(term, value);
+            for (Term each : kept.take_changed())
+                possible.insert(each);
+            for (Term root : roots)
+            {
+                const MaybeNumber value = fresh.find(root);
+                if (const auto before = last.find(root);
+                    before == last.end() || before->second != value)
+                {
+                    ++changed;
+                    check(possible.count(root) != 0,
+                          name + ": nobody tells that a value is another one: " + to_text(t, root));
+                }
+                // Several changes can come together.
+                if (random.happens(2))
+                    continue;
+                ++compared;
+                known += value.has_value();
+                announced += possible.erase(root);
+                last[root] = value;
+                check(kept.find(root) == value,
+                      name + ": another value after a change: " + to_text(t, root));
+            }
+        }
+    }
+    std::printf("changing values: %zu compared, %zu of them known, %zu changed, %zu announced\n",
+                compared, known, changed, announced);
+    check(known * 2 >= compared && known < compared && changed * 20 >= compared &&
+              announced < compared,
+          "too few values change");
+}
+
 // Solutions that are found without Z3.
 void test_search(size_t count)
 {
@@ -1327,6 +1471,7 @@ int main(int count, char **arguments)
     test_other_questions();
     test_many_stores();
     test_unknown_values(is_long ? 200000 : 10000);
+    test_changing_values(is_long ? 20000 : 1000);
     test_search(is_long ? 10000 : 500);
     test_wrong_solutions();
     test_programs(1, is_long ? 4000 : 400);

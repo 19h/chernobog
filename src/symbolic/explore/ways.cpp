@@ -160,8 +160,7 @@ void Ways::ask(Model &model)
                 return answer;
             }
             Question question(model.terms, options_.limits);
-            for (Term each : conditions)
-                question.require(each);
+            question.require(conditions);
             answer = question.ask();
             ++asked_;
             explain(question.reason().empty() ? "asked Z3" : question.reason());

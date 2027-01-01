@@ -92,7 +92,7 @@ class MemoryTest
         if (!values_.empty())
         {
             const Term last = values_.back().plain;
-            values_.push_back({resolve_loads(terms_, last), last});
+            values_.push_back({resolve_loads(terms_, {last}).at(0), last});
         }
         const std::vector<Assumption> assumptions = regions_.assumptions();
         numbers.assumptions += assumptions.size();

@@ -604,8 +604,8 @@
   {
     "name": "a choice takes a side although nobody knows the condition",
     "file": "src/symbolic/terms/evaluate.cpp",
-    "old": "        return values_.at(term->of[1]) == values_.at(term->of[2]) ? values_.at(term->of[1])\n                                                                  : std::nullopt;",
-    "new": "        return values_.at(term->of[1]);",
+    "old": "        return current(term->of[1]) == current(term->of[2]) ? current(term->of[1]) : std::nullopt;",
+    "new": "        return current(term->of[1]);",
     "tests": ["chernobog_symbolic_term_tests"]
   },
   {
@@ -625,8 +625,43 @@
   {
     "name": "what somebody has found out changes nothing else",
     "file": "src/symbolic/terms/evaluate.cpp",
-    "old": "    has_news_ = true;",
+    "old": "    forget_unknown();\n    forget(entry);",
     "new": "",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "memory with a store that becomes known stays unknown",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "user.term->bits == 0)",
+    "new": "false)",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a value that somebody found out stays after a change",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "    found->second.is_given = false;\n    forget(found->second);",
+    "new": "    if (!found->second.is_given)\n        forget(found->second);",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "a value that somebody found out changes with its operands",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "user.is_current && !user.is_given)",
+    "new": "user.is_current)",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "nobody tells that a value has changed",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "        if (each.is_watched)",
+    "new": "        if (false)",
+    "tests": ["chernobog_symbolic_term_tests"]
+  },
+  {
+    "name": "nobody tells that a value has become known",
+    "file": "src/symbolic/terms/evaluate.cpp",
+    "old": "        if (entry->is_watched)",
+    "new": "        if (false)",
     "tests": ["chernobog_symbolic_term_tests"]
   },
   {

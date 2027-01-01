@@ -1,5 +1,6 @@
 #pragma once
 #include "terms.hpp"
+#include <utility>
 
 // The value of a term for given inputs.
 namespace chernobog::symbolic
@@ -42,7 +43,7 @@ class Environment : public PartialEnvironment
     }
 };
 
-// Terms without bits have no value.
+// Terms without bits have no value. The values stay until something that they depend on changes.
 class Evaluation
 {
   public:
@@ -50,6 +51,8 @@ class Evaluation
         : terms_(terms), environment_(environment)
     {
     }
+    Evaluation(const Evaluation &) = delete;
+    Evaluation &operator=(const Evaluation &) = delete;
 
     // Nothing when the value depends on something that nobody knows.
     MaybeNumber find(Term term);
@@ -60,9 +63,22 @@ class Evaluation
     // from memory with unknown contents.
     Term find_cause(Term term);
 
-    // Somebody has found out what a term is that was not known.
+    // Somebody has found out what a term is that was not known. It stays like this until
+    // `change`, also when its operands change.
     void give(Term term, const Number &value);
-    const std::vector<std::pair<Term, Number>> &given() const { return given_; }
+    // Those since the last time.
+    std::vector<std::pair<Term, Number>> take_given() { return std::exchange(given_, {}); }
+
+    // The environment has something else for an input or a memory, or `give` does not hold
+    // anymore.
+    void change(Term term);
+    // The environment can know more than before.
+    void forget_unknown();
+
+    // From now on, `take_changed` has the term when its value can be another one than the last
+    // time that somebody asked for it. The first time, it is there in any case.
+    void watch(Term term);
+    std::vector<Term> take_changed() { return std::exchange(changed_, {}); }
 
   private:
     struct Byte
@@ -71,15 +87,39 @@ class Evaluation
         // Otherwise the term that is not known, or nothing when it is the memory itself.
         Term cause = nullptr;
     };
+    static constexpr uint32_t none = ~uint32_t(0);
+    // When one is current, all operands are, unless it was given. When one is not, those that
+    // it is an operand of are not either, unless its value made no difference to them.
+    struct Entry
+    {
+        Term term = nullptr;
+        MaybeNumber value;
+        bool is_current = false, is_given = false, is_watched = false;
+        // Whether the operands know that it uses them.
+        bool is_linked = false;
+        // In `uses_`.
+        uint32_t first_use = none;
+    };
+    struct Use
+    {
+        Entry *user = nullptr;
+        uint32_t next = none;
+    };
 
+    Entry &entry_of(Term term);
+    const MaybeNumber &current(Term term) const { return values_.at(term).value; }
     MaybeNumber calculate(Term term);
     Byte load(Term memory, uint64_t address);
+    void link(Entry &entry);
+    void forget(Entry &entry);
 
     const Terms &terms_;
     PartialEnvironment &environment_;
-    std::unordered_map<Term, MaybeNumber> values_;
+    // Entries stay where they are.
+    std::unordered_map<Term, Entry> values_;
+    std::vector<Use> uses_;
+    std::vector<Entry *> unknown_;
     std::vector<std::pair<Term, Number>> given_;
-    // Other terms can be known since then.
-    bool has_news_ = false;
+    std::vector<Term> changed_;
 };
 } // namespace chernobog::symbolic

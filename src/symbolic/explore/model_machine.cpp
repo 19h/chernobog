@@ -35,10 +35,8 @@ Snapshot::Byte Snapshot::read(uint64_t address) const
     return uint8_t(0);
 }
 
-ModelMachine::ModelMachine(const Model &model, Outside &outside, Snapshot::Pointer memory)
-    : model_(model), outside_(outside)
+ModelMachine::Preparation::Preparation(const Model &model)
 {
-    memories_["memory"] = std::move(memory);
     std::unordered_set<Term> known;
     for (const ModelNode &node : model.nodes)
     {
@@ -50,15 +48,9 @@ ModelMachine::ModelMachine(const Model &model, Outside &outside, Snapshot::Point
     }
     for (const auto &[term, node] : model.defined_in)
         if (term->op == Op::input && known.count(term) == 0)
-            invented_[node].push_back(term);
-    for (auto &[node, terms] : invented_)
+            invented[node].push_back(term);
+    for (auto &[node, terms] : invented)
         std::sort(terms.begin(), terms.end(), IsOlder());
-    std::map<uint32_t, std::vector<Term>> conditions;
-    for (const Assumption &assumption : model.regions.assumptions())
-        for (const Assumption::Condition &each : assumption.conditions)
-            conditions[each.place].push_back(each.term);
-    for (const auto &[place, terms] : conditions)
-        terms_of_conditions_.emplace(place, list_terms(terms));
     const Graph graph = make_graph(*model.code);
     for (uint32_t node : graph.order())
         if (graph.is_head(node))
@@ -71,8 +63,77 @@ ModelMachine::ModelMachine(const Model &model, Outside &outside, Snapshot::Point
                     nodes.insert(each);
             for (const auto &[term, defined] : model.defined_in)
                 if (nodes.count(defined) != 0)
-                    inside_[node].push_back(term);
+                    inside[node].push_back(term);
         }
+    std::vector<Term> always;
+    const std::vector<Assumption> &assumptions = model.regions.assumptions();
+    for (size_t number = 0; number < assumptions.size(); ++number)
+        for (const Assumption::Condition &each : assumptions[number].conditions)
+            if (each.place == Ranges::everywhere)
+            {
+                everywhere[each.term].push_back(number);
+                always.push_back(each.term);
+            }
+            else
+                here[each.place].push_back({number, each.term});
+
+    // Nodes with a larger number are executed later, apart from the next rounds of loops. For
+    // each term, the last one of the inputs without which nobody knows its value.
+    std::vector<uint32_t> places(model.nodes.size());
+    for (uint32_t place = 0; place < graph.order().size(); ++place)
+        places[graph.order()[place]] = place + 1;
+    struct Last
+    {
+        uint32_t place = 0;
+        Term input = nullptr;
+    };
+    const auto earlier = [](const Last &a, const Last &b) { return b.place < a.place ? b : a; };
+    const auto later = [](const Last &a, const Last &b) { return b.place > a.place ? b : a; };
+    std::unordered_map<Term, Last> lasts;
+    for (Term term : list_terms(always))
+    {
+        Last last;
+        const auto of = [&](size_t operand) { return lasts.at(term->of[operand]); };
+        switch (term->op)
+        {
+        case Op::input:
+            if (const auto found = model.defined_in.find(term); found != model.defined_in.end())
+                last = {places[found->second], term};
+            break;
+        case Op::load:
+            last = of(1);
+            break;
+        case Op::choose:
+            last = earlier(of(0), later(of(1), of(2)));
+            break;
+        // One operand can decide.
+        case Op::bit_and:
+        case Op::bit_or:
+        case Op::multiply:
+            last = of(0);
+            for (size_t operand = 1; operand < term->of.size(); ++operand)
+                last = earlier(last, of(operand));
+            break;
+        default:
+            for (size_t operand = 0; operand < term->of.size(); ++operand)
+                last = later(last, of(operand));
+            break;
+        }
+        lasts.emplace(term, last);
+    }
+    for (const auto &[term, numbers] : everywhere)
+        starts_with[lasts.at(term).input].push_back(term);
+}
+
+ModelMachine::ModelMachine(const Model &model, Outside &outside, Snapshot::Pointer memory,
+                           std::shared_ptr<const Preparation> preparation)
+    : model_(model), outside_(outside), preparation_(std::move(preparation)),
+      evaluation_(model.terms, *this)
+{
+    if (!preparation_)
+        preparation_ = std::make_shared<Preparation>(model);
+    memories_["memory"] = std::move(memory);
+    begin(nullptr);
 }
 
 void ModelMachine::set_input(const std::string &name, uint32_t bits, const MaybeNumber &value)
@@ -80,40 +141,56 @@ void ModelMachine::set_input(const std::string &name, uint32_t bits, const Maybe
     inputs_.insert_or_assign({name, bits}, value);
 }
 
+void ModelMachine::set(Term input, const MaybeNumber &value)
+{
+    const auto [found, is_new] =
+        inputs_.try_emplace({model_.terms.name_of(input), input->bits}, value);
+    if (!is_new && found->second == value)
+        return;
+    found->second = value;
+    begin(input);
+}
+
+void ModelMachine::set(Term memory, Snapshot::Pointer value)
+{
+    memories_[model_.terms.name_of(memory)] = std::move(value);
+    begin(memory);
+}
+
+void ModelMachine::begin(Term term)
+{
+    if (term)
+        evaluation_.change(term);
+    const auto found = preparation_->starts_with.find(term);
+    if (found != preparation_->starts_with.end())
+        for (Term condition : found->second)
+            evaluation_.watch(condition);
+}
+
 MaybeNumber ModelMachine::find_input(const std::string &name, uint32_t bits)
 {
     const auto found = inputs_.find({name, bits});
-    return found == inputs_.end() ? outside_.invent(node_, name, bits) : found->second;
+    return found == inputs_.end() ? std::nullopt : found->second;
 }
 
 Snapshot::Byte ModelMachine::find_byte(const std::string &memory, uint64_t address)
 {
-    if (const auto found = memories_.find(memory); found != memories_.end())
-        return found->second->read(address);
-    const MaybeNumber any = outside_.invent(node_, memory + ":" + std::to_string(address), 8);
-    return any ? Snapshot::Byte(uint8_t(any->low())) : std::nullopt;
-}
-
-void ModelMachine::begin()
-{
-    PartialEnvironment &environment = *this;
-    evaluation_ = std::make_unique<Evaluation>(model_.terms, environment);
-    for (const auto &[term, value] : learned_)
-        evaluation_->give(term, value);
+    const auto found = memories_.find(memory);
+    return found == memories_.end() ? std::nullopt : found->second->read(address);
 }
 
 void ModelMachine::remember()
 {
-    for (const auto &[term, value] : evaluation_->given())
+    for (const auto &[term, value] : evaluation_.take_given())
         if (term->op == Op::input)
             set_input(model_.terms.name_of(term), term->bits, value);
         else
-            learned_.insert_or_assign(term, value);
+            learned_.push_back(term);
 }
 
 bool ModelMachine::holds(Term condition)
 {
-    const MaybeNumber value = evaluation_->find(condition);
+    const MaybeNumber value = evaluation_.find(condition);
     return value && !value->is_zero();
 }
 
@@ -124,7 +201,7 @@ Snapshot::Pointer ModelMachine::store(Term memory)
     while (memory->op != Op::memory)
         if (memory->op == Op::choose)
         {
-            const MaybeNumber condition = evaluation_->find(memory->of[0]);
+            const MaybeNumber condition = evaluation_.find(memory->of[0]);
             // Nobody knows which of the two it is.
             if (!condition)
             {
@@ -147,8 +224,8 @@ Snapshot::Pointer ModelMachine::store(Term memory)
         after->forget();
     for (size_t number = stores.size(); number-- != 0;)
     {
-        const MaybeNumber address = evaluation_->find(stores[number]->of[1]);
-        const MaybeNumber value = evaluation_->find(stores[number]->of[2]);
+        const MaybeNumber address = evaluation_.find(stores[number]->of[1]);
+        const MaybeNumber value = evaluation_.find(stores[number]->of[2]);
         if (!address)
         {
             after->forget();
@@ -168,57 +245,30 @@ Snapshot::Pointer ModelMachine::store(Term memory)
 
 const Assumption *ModelMachine::find_refuted()
 {
-    // Those with values that exist, or that make no difference.
-    std::unordered_set<Term> defined;
-    const auto is_defined = [&](Term term) { return defined.count(term) != 0; };
+    const std::vector<Assumption> &assumptions = model_.regions.assumptions();
+    std::optional<size_t> found;
+    const auto add = [&](size_t number)
+    {
+        // An address that left its object explains those that seem to be in it.
+        const auto rank = [&](size_t each)
+        { return std::pair(assumptions[each].kind != Assumption::Kind::inside, each); };
+        if (!found || rank(number) < rank(*found))
+            found = number;
+    };
     const auto is_zero = [&](Term term)
     {
-        const MaybeNumber value = evaluation_->find(term);
+        const MaybeNumber value = evaluation_.find(term);
         return value && value->is_zero();
     };
-    const auto find = [&](Term term)
-    {
-        switch (term->op)
-        {
-        case Op::input:
-            return inputs_.count({model_.terms.name_of(term), term->bits}) != 0;
-        case Op::memory:
-            return memories_.count(model_.terms.name_of(term)) != 0;
-        case Op::choose:
-            return is_defined(term->of[0]) && is_defined(term->of[is_zero(term->of[0]) ? 2 : 1]);
-        case Op::bit_and:
-        case Op::bit_or:
-            if (term->bits == 1 && std::any_of(term->of.begin(), term->of.end(),
-                                               [&](Term each)
-                                               {
-                                                   return is_defined(each) &&
-                                                          (term->op == Op::bit_and ? is_zero(each)
-                                                                                   : holds(each));
-                                               }))
-                return true;
-            break;
-        default:
-            break;
-        }
-        return std::all_of(term->of.begin(), term->of.end(), is_defined);
-    };
-    for (uint32_t place : {Ranges::everywhere, node_})
-        if (const auto here = terms_of_conditions_.find(place); here != terms_of_conditions_.end())
-            for (Term term : here->second)
-                if (!is_defined(term) && find(term))
-                    defined.insert(term);
-    const Assumption *found = nullptr;
-    for (const Assumption &assumption : model_.regions.assumptions())
-        for (const Assumption::Condition &each : assumption.conditions)
-            if ((each.place == node_ || each.place == Ranges::everywhere) &&
-                is_defined(each.term) && is_zero(each.term))
-            {
-                // An address that left its object explains those that seem to be in it.
-                if (assumption.kind == Assumption::Kind::inside)
-                    return &assumption;
-                found = found ? found : &assumption;
-            }
-    return found;
+    for (Term term : evaluation_.take_changed())
+        if (is_zero(term))
+            for (size_t number : preparation_->everywhere.at(term))
+                add(number);
+    if (const auto here = preparation_->here.find(node_); here != preparation_->here.end())
+        for (const Preparation::Check &each : here->second)
+            if (is_zero(each.term))
+                add(each.assumption);
+    return found ? &assumptions[*found] : nullptr;
 }
 
 ModelMachine::Outcome ModelMachine::run(size_t most_nodes)
@@ -233,44 +283,41 @@ ModelMachine::Outcome ModelMachine::run(size_t most_nodes)
             outcome.kind = Outcome::Kind::lost;
             return outcome;
         }
-        if (const auto found = invented_.find(node_); found != invented_.end())
+        if (const auto found = preparation_->invented.find(node_);
+            found != preparation_->invented.end())
             for (Term term : found->second)
-                set_input(model_.terms.name_of(term), term->bits,
-                          outside_.invent(node_, model_.terms.name_of(term), term->bits));
-        begin();
+                set(term, outside_.invent(node_, model_.terms.name_of(term), term->bits));
+        if (outside_.learns())
+            evaluation_.forget_unknown();
         for (const Effect &effect : node.effects)
         {
             if (effect.kind != Effect::Kind::call)
                 continue;
             std::vector<MaybeNumber> results;
             const Snapshot::Pointer after =
-                outside_.call(node_, effect, *evaluation_, store(effect.before), results);
+                outside_.call(node_, effect, evaluation_, store(effect.before), results);
             for (size_t at = 0; at < effect.results.size(); ++at)
-            {
-                const Term result = effect.results[at].second;
-                set_input(model_.terms.name_of(result), result->bits, results.at(at));
-            }
+                set(effect.results[at].second, results.at(at));
             if (effect.after != effect.before)
-                memories_[model_.terms.name_of(effect.after)] = after;
-            begin();
+                set(effect.after, after);
         }
         if (!outcome.refuted)
             outcome.refuted = find_refuted();
-        outside_.visit(node_, node, *evaluation_, outcome.refuted);
+        outside_.visit(node_, node, evaluation_, outcome.refuted);
         std::optional<uint32_t> way;
         bool is_known = true;
         const auto add = [&](uint32_t number, Term condition)
         {
             if (!way && holds(condition))
                 way = number;
-            is_known = is_known && evaluation_->find(condition);
+            is_known = is_known && evaluation_.find(condition);
         };
         if (node.leave != ModelNode::Leave::no)
             add(Outside::leaves, node.leave_condition);
         for (const ModelEdge &edge : node.edges)
             add(edge.way, edge.condition);
         if (!way && !is_known)
-            way = outside_.choose(node_, node, *evaluation_);
+            way = outside_.choose(node_, node, evaluation_);
         remember();
         if (!way)
         {
@@ -284,35 +331,36 @@ ModelMachine::Outcome ModelMachine::run(size_t most_nodes)
         {
             outcome.kind = node.leave == ModelNode::Leave::returns ? Outcome::Kind::returns
                                                                    : Outcome::Kind::jumps;
-            outcome.target = evaluation_->find(node.leave_target);
+            outcome.target = evaluation_.find(node.leave_target);
             return outcome;
         }
         const auto next = std::find_if(node.edges.begin(), node.edges.end(),
                                        [&](const ModelEdge &edge) { return edge.way == *way; });
         // All variables change at once.
         const ModelNode &target = model_.nodes[next->target];
-        outside_.enter(*next, target, *evaluation_);
+        outside_.enter(*next, target, evaluation_);
         std::vector<std::pair<Term, MaybeNumber>> values;
         for (size_t at = 0; at < target.variables.size(); ++at)
-            values.emplace_back(target.variables[at].term, evaluation_->find(next->values.at(at)));
+            values.emplace_back(target.variables[at].term, evaluation_.find(next->values.at(at)));
         const Snapshot::Pointer memory = next->memory ? store(next->memory) : nullptr;
-        if (next->goes_back)
+        const auto inside = preparation_->inside.find(next->target);
+        if (next->goes_back && inside != preparation_->inside.end())
         {
             // What the last round has calculated is gone.
-            learned_.clear();
-            for (Term term : inside_[next->target])
+            for (Term term : std::exchange(learned_, {}))
+                evaluation_.change(term);
+            for (Term term : inside->second)
             {
                 const std::string &name = model_.terms.name_of(term);
-                if (term->op == Op::memory)
-                    memories_.erase(name);
-                else
-                    inputs_.erase({name, term->bits});
+                if ((term->op == Op::memory ? memories_.erase(name)
+                                            : inputs_.erase({name, term->bits})) != 0)
+                    evaluation_.change(term);
             }
         }
         for (const auto &[term, value] : values)
-            set_input(model_.terms.name_of(term), term->bits, value);
+            set(term, value);
         if (memory)
-            memories_[model_.terms.name_of(target.memory)] = memory;
+            set(target.memory, memory);
         node_ = next->target;
     }
     outcome.kind = Outcome::Kind::goes_on;
@@ -321,7 +369,7 @@ ModelMachine::Outcome ModelMachine::run(size_t most_nodes)
 
 MaybeNumber ModelMachine::read(Place place)
 {
-    return evaluation_->find(model_.nodes[node_].end->read(place));
+    return evaluation_.find(model_.nodes[node_].end->read(place));
 }
 
 Snapshot::Byte ModelMachine::read_memory(uint64_t address)
