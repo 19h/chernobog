@@ -2245,5 +2245,68 @@
     "old": "                fail(\"way\", \"another one\", \"impossible\");\n            ++ways;",
     "new": "                (void)way;\n            ++ways;",
     "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a thread has the stack that the system gives it",
+    "file": "src/symbolic/work/thread.cpp",
+    "old": "            pthread_attr_setstacksize(&attributes, stack_bytes) == 0 &&\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "the quick view goes on although the full one is there",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "            if (kind == full)\n                deadlines_[quick].cancel();\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "the quick view waits for a full one that does not come",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "parts_[full].is_over || deadlines_[quick]",
+    "new": "deadlines_[quick]",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "nobody wakes up cancelled work that waits for names",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "    // Somebody can just have looked at the deadline, and begin to wait now.\n    const std::lock_guard<std::mutex> lock(mutex_);\n    changed_.notify_all();",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a quick view that fails is a problem of the full one",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "is_working_ || has_full_ ? std::string()",
+    "new": "is_working_ ? std::string()",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "nobody tells why there is no full view",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "        problem = error.what();",
+    "new": "        static_cast<void>(error);",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a request for names comes twice",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "            std::optional<Request> taken = std::move(part.request);\n            part.request.reset();",
+    "new": "            std::optional<Request> taken = part.request;",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a text does not tell that it is from a quick view",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "    std::vector<Line> comments = write_detail(view.detail);",
+    "new": "    std::vector<Line> comments;",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a finished text has terms that are gone",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "    shown->text.variables.clear();\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
   }
 ]

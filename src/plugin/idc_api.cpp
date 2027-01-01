@@ -44,6 +44,7 @@
 #include "../hybrid/session.hpp"
 #include "../hybrid/z3_bridge.hpp"
 #include "../hybrid/solver_inspection.hpp"
+#include "../symbolic/ida/views.hpp"
 #include "../trace/ida/desk.hpp"
 #include "../vm/ida_regions.hpp"
 #include "../vm/warbird/ida.hpp"
@@ -2466,6 +2467,7 @@ void uninstall(Host *host)
     {
         hybrid::solver_inspection_remove(host->database_context());
         warbird::uninstall(host->database_context());
+        symbolic::close_views(host->database_context());
         trace::ida::close(host->database_context());
         hosts().erase(found);
     }

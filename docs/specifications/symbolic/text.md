@@ -263,6 +263,7 @@ from memory are tested, too.
 The structure is tested alone with random graphs. Execution has to pass the same nodes in the
 same order. Expressions are tested alone with random terms of all operations.
 [The numbers](../../records/symbolic/TEXTS.md) are a record, with the texts of whole programs.
+[Another one](../../records/symbolic/VIEWS.md) has the time for views.
 
 Shorter terms are tested with sums that were hidden by known equations. At least nine of ten
 have to become as short as before. Random conditions about a value of 8 bits are calculated for
@@ -294,4 +295,5 @@ and a variable with another name changes nothing but this name.
 | Names and types, and the fields at an address | `src/symbolic/print/names.cpp`, `src/symbolic/print/paths.cpp` |
 | Assumptions in words | `src/symbolic/print/assumed.cpp` |
 | Views | `src/symbolic/print/view.cpp` |
-| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp` |
+| Views in the background | `src/symbolic/work/view_job.cpp`, and `src/symbolic/ida/views.cpp` in IDA |
+| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp`. `chernobog.symbolic_jobs`, and `tests/ida_symbolic_views.py` in IDA |

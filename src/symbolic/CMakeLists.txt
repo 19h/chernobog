@@ -40,7 +40,9 @@ add_library(
     terms/ranges.cpp
     terms/rules.cpp
     terms/state.cpp
-    terms/terms.cpp)
+    terms/terms.cpp
+    work/thread.cpp
+    work/view_job.cpp)
 target_link_libraries(
     chernobog_symbolic_terms
     PUBLIC chernobog_symbolic_core
@@ -96,6 +98,11 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.symbolic_functions
              COMMAND chernobog_symbolic_function_tests "${_symbolic_tests}/fixtures/symbolic/pair"
                      "${_symbolic_tests}/fixtures/trace")
+    add_executable(chernobog_symbolic_job_tests "${_symbolic_tests}/symbolic_job_tests.cpp")
+    target_link_libraries(chernobog_symbolic_job_tests PRIVATE chernobog_symbolic_terms
+                                                               Threads::Threads)
+    add_test(NAME chernobog.symbolic_jobs COMMAND chernobog_symbolic_job_tests
+                                                  "${_symbolic_tests}/fixtures/symbolic")
     add_executable(chernobog_symbolic_memory_tests "${_symbolic_tests}/symbolic_memory_tests.cpp")
     target_link_libraries(chernobog_symbolic_memory_tests PRIVATE chernobog_symbolic_terms
                                                                   Threads::Threads)

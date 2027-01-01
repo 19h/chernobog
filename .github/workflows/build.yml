@@ -301,7 +301,7 @@ jobs:
       - name: Test analysis (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ctest --test-dir build --build-config Release --output-on-failure -R '^chernobog\.(program_model|evidence|analysis_prefix|mba_smt|mba_smt_context|mba_cobra_candidates|mba_cobra_manifest|mba_cobra_budget|mba_cobra_faults|mba_cobra_provenance|symbolic_code|symbolic_expected|symbolic_explore|symbolic_functions|symbolic_helpers|symbolic_memory|symbolic_print|symbolic_samples|symbolic_simplify|symbolic_terms|symbolic_translation)$'
+        run: ctest --test-dir build --build-config Release --output-on-failure -R '^chernobog\.(program_model|evidence|analysis_prefix|mba_smt|mba_smt_context|mba_cobra_candidates|mba_cobra_manifest|mba_cobra_budget|mba_cobra_faults|mba_cobra_provenance|symbolic_code|symbolic_expected|symbolic_explore|symbolic_functions|symbolic_helpers|symbolic_jobs|symbolic_memory|symbolic_print|symbolic_samples|symbolic_simplify|symbolic_terms|symbolic_translation)$'
 
       # Publish before testing so a failed or flaky test still leaves a warm
       # cache to retry against. always() also covers a failed build: the

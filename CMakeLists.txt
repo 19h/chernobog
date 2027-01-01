@@ -445,6 +445,7 @@ ida_add_plugin(
     src/symbolic/ida/names.cpp
     src/symbolic/ida/reader.cpp
     src/symbolic/ida/registers.cpp
+    src/symbolic/ida/views.cpp
     src/symbolic/ida/x86_rules.cpp
     src/trace/ida/annotator.cpp
     src/trace/ida/conclusions.cpp

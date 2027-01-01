@@ -41,6 +41,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.symbolic_simplify` | [Sums and ranges](../specifications/symbolic/text.md#sums-and-ranges): hidden sums that the search has to find, conditions about 8 bits for every value, and wrong guesses that the proof has to refuse |
 | `chernobog.symbolic_expected` | Texts of functions with a known source, which have to be equal to the [stored ones](../../tests/fixtures/symbolic/README.md), names of variables, and [assumptions in words](../specifications/symbolic/text.md#proof-and-assumptions) |
 | `chernobog.symbolic_functions` | [Models against recordings](../specifications/symbolic/models.md#comparison-with-recorded-calls): recorded calls, also when a part was left out, and models with mistakes |
+| `chernobog.symbolic_jobs` | [Views](../specifications/symbolic/text.md#views) that are made in the background: the same text as without threads, the order of quick and full ones, and work that is cancelled, fails or is closed |
 | `chernobog.symbolic_samples` | [Functions of known meaning](../../tests/fixtures/symbolic/README.md), with and without optimization: Z3 proves that their models are what the source says, and loops are executed next to the source |
 | `chernobog.trace_boundary` | No code that proves something uses a recording, and none that changes the program uses formulas. The headers of the reader can be used with those of IDA |
 | `chernobog.trace_cli` | `chernobog-trace` |
@@ -98,6 +99,7 @@ executes it, and starts the probe.
 | `ida_trace_*` | Recordings. The windows need graphical IDA, for example below `xvfb-run` |
 | `ida_symbolic_code.py` | Steps and texts of functions, [below](#steps-of-functions-against-recordings) |
 | `ida_symbolic_names.py` | Names and types in the text of functions. The input is a program of [`samples.c`](../../tests/fixtures/symbolic/README.md) |
+| `ida_symbolic_views.py` | Views in the background: every function of a program has the same text as without them, and how long each call keeps IDA busy |
 | `ida_idc_smoke.py` | All IDC functions |
 | `ida_decompile_probe.py`, `ida_interr_scan.py` | Decompile one function, or a whole program, and look for internal errors |
 
@@ -170,7 +172,7 @@ A recording contains the environment of its program; `env -i` leaves it out.
 | `--options '{"part_size": 300}'` | Reads every function in parts, as chernobog does it for [functions that Hex-Rays refuses](../specifications/symbolic/steps.md#functions-that-hex-rays-refuses) |
 | `--options '{"without_microcode": true}'` | Translates every function from its instructions alone |
 | `--calls 0` | Leaves out the models below |
-| `--texts 100` | Also writes the [text](../specifications/symbolic/text.md) of the first 100 functions, next to their steps |
+| `--texts 100` | Also writes the [text](../specifications/symbolic/text.md) of the first 100 functions, next to their steps. `functions.json` lists those that are [not complete](../specifications/symbolic/text.md#views) |
 
 ### Models of functions against recordings
 
@@ -225,12 +227,15 @@ Flags that the processor leaves undefined differ, and so do `shldw` and `shrdw` 
 `tests/symbolic_mistakes.py` changes one place of `src/symbolic/` at a time, as
 `tests/fixtures/symbolic/mistakes.json` describes, and runs the test that has to notice it. It
 fails when a test still passes, or when one fails without a mistake. The sources stay as they
-are. The build directory needs
-Ninja, `compile_commands.json` and the finished tests:
+are. The build directory needs Ninja, `compile_commands.json` and the finished tests:
 
 ```sh
 python3 tests/symbolic_mistakes.py build
 ```
+
+It sets the environment variable `SYMBOLIC_TESTS_STOP`, with which a test ends at its first
+failure. A test that is not ready after 15 minutes counts as failed, and the last line tells how
+many there were. `--only TEXT` takes the mistakes with this text in their file or name.
 
 ## Measurements and archives
 

@@ -117,7 +117,12 @@ is not, they fail as described above.
 | `chernobog_solver_state(ea)` | [Emulation](emulation.md) |
 | `chernobog_status()` | [Deobfuscation](deobfuscation.md) |
 | `chernobog_symbolic(ea, options)` | [Formulas](symbolic.md) |
+| `chernobog_symbolic_cancel(view)` | [Formulas](symbolic.md) |
+| `chernobog_symbolic_close(view)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_code(ea, options)` | [Formulas](symbolic.md) |
+| `chernobog_symbolic_lines(view, options)` | [Formulas](symbolic.md) |
+| `chernobog_symbolic_open(ea, options)` | [Formulas](symbolic.md) |
+| `chernobog_symbolic_status(view)` | [Formulas](symbolic.md) |
 | `chernobog_trace_allocations(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_annotations(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_bookmarks(recording, options)` | [Recordings](recordings.md) |

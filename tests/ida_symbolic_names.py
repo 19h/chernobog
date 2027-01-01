@@ -61,6 +61,11 @@ def test_answer():
     check(len(lines) == len(answer["addresses"]), "an address or null for each line")
     check(any(answer["addresses"]), "lines know where they come from")
     check(answer["unknown"] == [] and answer["counts"]["unknown_ways"] == 0, "nothing is unknown")
+    check(answer["detail"] == "complete" and "// Only" not in answer["text"], "enough time")
+    quick = ask('chernobog_symbolic(%#x, "{\\"limit\\": 0}")' % find("check"))
+    check(quick["detail"] == "quick", "a view without time, and not %s" % quick.get("error"))
+    check(quick["text"].startswith("// Only a quick look"), "the text says that it is not complete")
+    check(len(quick["text"].splitlines()) == len(quick["addresses"]), "it has all addresses")
     assumed = write("copy")["assumptions"]
     check(
         bool(assumed) and all(each["kind"] == "outside" for each in assumed),

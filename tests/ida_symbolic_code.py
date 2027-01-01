@@ -112,8 +112,9 @@ def compare_pseudocode(functions):
 
 
 def write_texts(functions):
-    """What is wrong with the texts of functions, and how many milliseconds each one took."""
-    failures, times = {}, {}
+    """What is wrong with the texts of functions, how many milliseconds each one took, and which
+    ones are not complete."""
+    failures, times, details = {}, {}, {}
     for address, name in functions:
         answer = ask("chernobog_symbolic(%#x, %s)" % (address, json.dumps(OPTIONS)))
         if "error" in answer:
@@ -121,14 +122,19 @@ def write_texts(functions):
             continue
         (OUTPUT / ("%x.txt" % address)).write_text(answer["text"])
         # The check reads only whole numbers.
-        times[name] = round(sum(answer["milliseconds"].values()))
+        times[name] = round(answer["milliseconds"]["total"])
+        if answer["detail"] != "complete":
+            details[name] = answer["detail"]
+        if "problem" in answer:
+            failures[name] = answer["problem"]
+            continue
         lines = answer["text"].splitlines()
         places = [int(each, 16) for each in answer["addresses"] if each]
         if len(lines) != len(answer["addresses"]) or lines[-1] != "}":
             failures[name] = "lines are missing"
         elif any(ida_funcs.get_func(each) is None for each in places):
             failures[name] = "a line comes from no function"
-    return failures, times
+    return failures, times, details
 
 
 def main():
@@ -153,7 +159,7 @@ def main():
             parts[name] = {"parts": answer["parts"], "reason": answer.get("reason")}
         if answer["unknown"]:
             unknown[name] = answer["unknown"]
-    wrong_texts, text_times = write_texts(functions[: int(os.environ.get(TEXTS, "0"))])
+    wrong_texts, text_times, details = write_texts(functions[: int(os.environ.get(TEXTS, "0"))])
     # A change can start more analysis.
     ida_auto.auto_wait()
     result = {
@@ -167,6 +173,7 @@ def main():
         "microseconds": times,
         "wrong_texts": wrong_texts,
         "text_milliseconds": text_times,
+        "incomplete_texts": details,
         "database_changes": find_changes(before, describe_database()),
         # Opening the pseudocode changes the database, so this comes last.
         "other_pseudocode": compare_pseudocode(functions[: int(os.environ.get(COUNT, "25"))]),
