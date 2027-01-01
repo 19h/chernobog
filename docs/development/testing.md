@@ -96,7 +96,8 @@ executes it, and starts the probe.
 | `ida_rax_*`, `ida_*string*`, `ida_runtime_utf8_smoke.py`, `ida_numeric_cfstring_smoke.py` | Emulation and strings |
 | `ida_vm_*`, `ida_vmp_*`, `ida_warbird_probe.py` | VM regions |
 | `ida_trace_*` | Recordings. The windows need graphical IDA, for example below `xvfb-run` |
-| `ida_symbolic_code.py` | Steps of functions, [below](#steps-of-functions-against-recordings) |
+| `ida_symbolic_code.py` | Steps and texts of functions, [below](#steps-of-functions-against-recordings) |
+| `ida_symbolic_names.py` | Names and types in the text of functions. The input is a program of [`samples.c`](../../tests/fixtures/symbolic/README.md) |
 | `ida_idc_smoke.py` | All IDC functions |
 | `ida_decompile_probe.py`, `ida_interr_scan.py` | Decompile one function, or a whole program, and look for internal errors |
 
@@ -169,6 +170,7 @@ A recording contains the environment of its program; `env -i` leaves it out.
 | `--options '{"part_size": 300}'` | Reads every function in parts, as chernobog does it for [functions that Hex-Rays refuses](../specifications/symbolic/steps.md#functions-that-hex-rays-refuses) |
 | `--options '{"without_microcode": true}'` | Translates every function from its instructions alone |
 | `--calls 0` | Leaves out the models below |
+| `--texts 100` | Also writes the [text](../specifications/symbolic/text.md) of the first 100 functions, next to their steps |
 
 ### Models of functions against recordings
 

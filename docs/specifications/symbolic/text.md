@@ -220,6 +220,7 @@ have to be the same.
 
 The structure is tested alone with random graphs. Execution has to pass the same nodes in the
 same order. Expressions are tested alone with random terms of all operations.
+[The numbers](../../records/symbolic/TEXTS.md) are a record, with the texts of whole programs.
 
 Shorter terms are tested with sums that were hidden by known equations. At least nine of ten
 have to become as short as before. Random conditions about a value of 8 bits are calculated for

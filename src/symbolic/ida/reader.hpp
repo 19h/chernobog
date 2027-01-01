@@ -3,6 +3,7 @@
 #include "common/warn_off.h"
 #include <pro.h>
 #include "common/warn_on.h"
+#include <optional>
 
 namespace chernobog::symbolic
 {
@@ -26,6 +27,9 @@ struct ReadNotes
     std::vector<Part> parts;
     // Why it was not read as a whole.
     std::string reason;
+    // The offset that the database has for what is at offset 0 of the frame in Hex-Rays. Nothing
+    // for a function that was not read as a whole.
+    std::optional<int64_t> frame_start;
 };
 
 // For tests. They make the reader do what it otherwise does only when it has to.

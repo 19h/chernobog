@@ -442,6 +442,7 @@ ida_add_plugin(
     src/plugin/runtime_settings.cpp
     src/symbolic/ida/constants.cpp
     src/symbolic/ida/instructions.cpp
+    src/symbolic/ida/names.cpp
     src/symbolic/ida/reader.cpp
     src/symbolic/ida/registers.cpp
     src/symbolic/ida/x86_rules.cpp
@@ -615,7 +616,7 @@ target_link_libraries(
             ${_chernobog_thread_libraries}
             chernobog_mba_smt_core
             chernobog::trace
-            chernobog::symbolic)
+            chernobog_symbolic_terms)
 
 # IDA's Python companions provide the workspaces for evidence and for execution recordings.
 file(

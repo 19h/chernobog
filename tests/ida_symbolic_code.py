@@ -6,6 +6,9 @@ every function of the database is. A function that cannot be read makes the prob
 database must not change, and neither must the pseudocode of the first functions, of which
 CHERNOBOG_SYMBOLIC_PSEUDOCODE is the number. CHERNOBOG_SYMBOLIC_OPTIONS are the options of
 chernobog_symbolic_code, as JSON.
+
+CHERNOBOG_SYMBOLIC_TEXTS is the number of functions for which chernobog_symbolic also writes
+what they do for every input.
 """
 
 import json
@@ -30,6 +33,7 @@ import idc
 
 OUTPUT = Path(os.environ["CHERNOBOG_SYMBOLIC_OUT"])
 COUNT = "CHERNOBOG_SYMBOLIC_PSEUDOCODE"
+TEXTS = "CHERNOBOG_SYMBOLIC_TEXTS"
 OPTIONS = os.environ.get("CHERNOBOG_SYMBOLIC_OPTIONS", "")
 
 
@@ -107,6 +111,26 @@ def compare_pseudocode(functions):
     return different
 
 
+def write_texts(functions):
+    """What is wrong with the texts of functions, and how many milliseconds each one took."""
+    failures, times = {}, {}
+    for address, name in functions:
+        answer = ask("chernobog_symbolic(%#x, %s)" % (address, json.dumps(OPTIONS)))
+        if "error" in answer:
+            failures[name] = answer["error"]["message"]
+            continue
+        (OUTPUT / ("%x.txt" % address)).write_text(answer["text"])
+        # The check reads only whole numbers.
+        times[name] = round(sum(answer["milliseconds"].values()))
+        lines = answer["text"].splitlines()
+        places = [int(each, 16) for each in answer["addresses"] if each]
+        if len(lines) != len(answer["addresses"]) or lines[-1] != "}":
+            failures[name] = "lines are missing"
+        elif any(ida_funcs.get_func(each) is None for each in places):
+            failures[name] = "a line comes from no function"
+    return failures, times
+
+
 def main():
     ida_auto.auto_wait()
     if not ida_loader.load_plugin(os.environ["CHERNOBOG_PLUGIN_PATH"]):
@@ -129,6 +153,7 @@ def main():
             parts[name] = {"parts": answer["parts"], "reason": answer.get("reason")}
         if answer["unknown"]:
             unknown[name] = answer["unknown"]
+    wrong_texts, text_times = write_texts(functions[: int(os.environ.get(TEXTS, "0"))])
     # A change can start more analysis.
     ida_auto.auto_wait()
     result = {
@@ -140,13 +165,21 @@ def main():
         "parts": parts,
         "unknown": unknown,
         "microseconds": times,
+        "wrong_texts": wrong_texts,
+        "text_milliseconds": text_times,
         "database_changes": find_changes(before, describe_database()),
         # Opening the pseudocode changes the database, so this comes last.
         "other_pseudocode": compare_pseudocode(functions[: int(os.environ.get(COUNT, "25"))]),
     }
     (OUTPUT / "functions.json").write_text(json.dumps(result, indent=1) + "\n")
-    if failures or result["database_changes"] or result["other_pseudocode"]:
-        print("[chernobog][symbolic] FAIL %d of %d" % (len(failures), len(functions)))
+    wrong = [
+        name for name in ("wrong_texts", "database_changes", "other_pseudocode") if result[name]
+    ]
+    if failures or wrong:
+        print(
+            "[chernobog][symbolic] FAIL %d of %d, %s"
+            % (len(failures), len(functions), " and ".join(wrong) or "nothing else")
+        )
         ida_pro.qexit(1)
     print("[chernobog][symbolic] PASS %d functions" % len(functions))
     ida_pro.qexit(0)

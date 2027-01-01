@@ -336,6 +336,8 @@ For those without loops, Z3 proves that the result is the same for every input, 
 nothing else can happen. It also proves one round of a loop over a buffer. Loops in loops are
 executed next to the source, with random sizes and with buffers that share bytes.
 
+Models of whole programs are [compared with recordings](../../records/symbolic/MODELS.md).
+
 The models of eight functions were compared with three recordings of their program. Then one
 step of the code was changed at a time, and a model made from it. 430 of 585 such models
 contradict a recorded call. The others have the same result for the recorded inputs, such as

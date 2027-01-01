@@ -226,6 +226,7 @@ class Reader
             if (Microcode whole = generate(decomp_ranges_t(start_), notes_.reason))
             {
                 notes_.reason.clear();
+                notes_.frame_start = whole->stkoff_vd2ida(0);
                 add_blocks(std::move(whole));
                 return;
             }

@@ -14,7 +14,7 @@ IDAPython calls them through the IDC interpreter: the
 | [VM regions](vm.md) | Regions, summaries, captures, transitions, WARBIRD |
 | [Rules](rules.md) | The MBA rule catalog and its counters |
 | [Recordings](recordings.md) | `chernobog_trace_*` |
-| [Formulas](symbolic.md) | `chernobog_symbolic_*` |
+| [Formulas](symbolic.md) | `chernobog_symbolic`, `chernobog_symbolic_*` |
 
 `chernobog_help()` returns the list that the loaded build registers.
 
@@ -116,6 +116,7 @@ is not, they fail as described above.
 | `chernobog_solver_evidence(ea)` | [Emulation](emulation.md) |
 | `chernobog_solver_state(ea)` | [Emulation](emulation.md) |
 | `chernobog_status()` | [Deobfuscation](deobfuscation.md) |
+| `chernobog_symbolic(ea, options)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_code(ea, options)` | [Formulas](symbolic.md) |
 | `chernobog_trace_allocations(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_annotations(recording, options)` | [Recordings](recordings.md) |

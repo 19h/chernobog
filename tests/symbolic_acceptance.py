@@ -45,6 +45,7 @@ def translate(arguments, functions):
         command += ["--output-dir", output, "--set", "CHERNOBOG_SYMBOLIC_OUT=%s" % functions]
         if arguments.corpus:
             command += ["--set", "CHERNOBOG_SYMBOLIC_CORPUS=%s" % arguments.corpus.resolve()]
+        command += ["--set", "CHERNOBOG_SYMBOLIC_TEXTS=%d" % arguments.texts]
         if arguments.options:
             command += ["--set", "CHERNOBOG_SYMBOLIC_OPTIONS=%s" % arguments.options]
         command += [arguments.program, TESTS / "ida_symbolic_code.py"]
@@ -71,6 +72,7 @@ def main():
     parser.add_argument("--options")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--calls", type=int, default=16)
+    parser.add_argument("--texts", type=int, default=0)
     parser.add_argument("program", type=Path)
     parser.add_argument("recordings", type=Path, nargs="+")
     arguments = parser.parse_args()
