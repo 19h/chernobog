@@ -15,7 +15,8 @@ struct Token
         type,
         number,
         variable,
-        // Something at an address of the program, or an operation that is known by name.
+        // Something at an address of the program, an operation that is known by name, or a
+        // register.
         name,
         // Of a structure.
         field,
@@ -36,6 +37,8 @@ struct Line
     std::optional<uint64_t> address;
     // The statement: a node of the outline, and the place in its list.
     std::optional<std::pair<uint32_t, uint32_t>> statement;
+    // What it gives to variables. Counters are not among them.
+    std::vector<Outline::Given> given;
     // The ways of the model that lead into the lines below it, or that execution takes when it
     // comes to this line. Each time, it takes exactly one of them.
     std::vector<Ways::Way> ways;

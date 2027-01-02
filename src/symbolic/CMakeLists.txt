@@ -29,6 +29,7 @@ add_library(
     print/paths.cpp
     print/structure.cpp
     print/tidy.cpp
+    print/variables.cpp
     print/view.cpp
     print/writer.cpp
     prove/question.cpp

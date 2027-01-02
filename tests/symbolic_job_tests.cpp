@@ -5,6 +5,7 @@
 //
 // also takes other functions.
 #include "symbolic/code/text.hpp"
+#include "symbolic/print/find.hpp"
 #include "symbolic/work/label_job.hpp"
 #include "symbolic/work/view_job.hpp"
 #include "symbolic_random.hpp"
@@ -104,6 +105,27 @@ template <typename Condition> bool wait_for(const ViewJob &job, const Condition 
     return true;
 }
 
+// The variables of a text, and how many of them get a value from an instruction.
+std::atomic<size_t> variables{0}, with_source{0};
+// The lines of their notes count the comments in front of the text, too.
+bool has_variables(const ViewJob::Shown &shown)
+{
+    for (const auto &[name, note] : shown.variables)
+    {
+        const auto lines = find_variable(shown.text, name);
+        if (!lines)
+            return false;
+        for (const VariableNote::Source &each : note.sources)
+            if (each.lines.empty() != (note.kind == Outline::Variable::Kind::parameter) ||
+                !std::includes(lines->set.begin(), lines->set.end(), each.lines.begin(),
+                               each.lines.end()))
+                return false;
+        ++variables;
+        with_source += !note.sources.empty();
+    }
+    return true;
+}
+
 bool is_same(const ViewJob &job, const Expected &expected, const std::string &name)
 {
     const ViewJob::Shown *shown = job.shown();
@@ -111,7 +133,11 @@ bool is_same(const ViewJob &job, const Expected &expected, const std::string &na
            check(to_text(shown->text) == expected.text, name + ": the text is another one:\n" +
                                                             expected.text + "\n" +
                                                             to_text(shown->text)) &&
-           check(shown->text.variables.empty(), name + ": it has terms that are gone");
+           check(shown->text.variables.empty() &&
+                     std::all_of(shown->text.lines.begin(), shown->text.lines.end(),
+                                 [](const Line &line) { return line.given.empty(); }),
+                 name + ": it has terms that are gone") &&
+           check(has_variables(*shown), name + ": a variable gets its value in other lines");
 }
 
 // Gives all names at once until nothing more comes.
@@ -542,7 +568,9 @@ int main(int argc, char **argv)
     for (std::thread &thread : threads)
         thread.join();
     check(with_quick != 0, "no quick view takes the place of one with a problem");
+    check(with_source >= 400, "only " + std::to_string(with_source) + " variables have a source");
     std::cout << functions.size() << " functions, " << with_quick
-              << " quick views in spite of a problem, " << failures << " failures\n";
+              << " quick views in spite of a problem, " << with_source << " of " << variables
+              << " variables with a source, " << failures << " failures\n";
     return failures == 0 ? 0 : 1;
 }

@@ -126,6 +126,7 @@ is not, they fail as described above.
 | `chernobog_symbolic_lines(view, options)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_open(ea, options)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_status(view)` | [Formulas](symbolic.md) |
+| `chernobog_symbolic_variable(view, options)` | [Formulas](symbolic.md) |
 | `chernobog_trace_allocations(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_annotations(recording, options)` | [Recordings](recordings.md) |
 | `chernobog_trace_bookmarks(recording, options)` | [Recordings](recordings.md) |

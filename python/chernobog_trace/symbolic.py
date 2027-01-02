@@ -39,6 +39,14 @@ REASONS = {
     "no path": "the search found no way to it, but this is not a proof",
     "undecided": "it depends on something that nobody can choose, such as an undefined flag",
 }
+VARIABLES = {
+    "parameter": "comes from the caller",
+    "merged": "gets its value on several ways",
+    "rounds": "counts the rounds of a loop before this one",
+    "held": "has the value of an expression",
+    "result": "has the result of a call or of an instruction",
+    "frame": "is a place in the frame of the function",
+}
 DETAILS = {
     "quick": "only a quick look",
     "partial": "not complete, because the time was over",
@@ -54,6 +62,12 @@ STAGES = {
 
 def line_text(line):
     return INDENT * line["indent"] + "".join(token[1] for token in line["tokens"])
+
+
+def shorten(text, most=80):
+    """A text for a menu, which also must not take `&` for a shortcut."""
+    text = text if len(text) <= most else text[: most - 1].rstrip() + "…"
+    return text.replace("&", "&&")
 
 
 def label_text(label):
@@ -92,6 +106,34 @@ def explain_label(label, name_recording):
         text = "Nobody knows whether the function comes here"
         return "%s: %s." % (text, reason) if reason else text + "."
     return "The function never comes here."
+
+
+def explain_variable(answer):
+    """What a variable of the text is, from the answer about it."""
+    size = answer["type"].strip()
+    name = "%s (%s)" % (answer["variable"], size) if size else answer["variable"]
+    text = "%s %s." % (name, VARIABLES[answer["kind"]])
+    uses = [
+        "%s in %s" % (what, count_text(len(answer[what]), "line"))
+        for what in ("set", "used")
+        if answer[what]
+    ]
+    if uses:
+        rest = " and ".join(uses)
+        text += " %s%s." % (rest[:1].upper(), rest[1:])
+    return text
+
+
+def variable_places(answer, line=None):
+    """Where recordings can have the values of a variable, for the window that shows them.
+
+    With the number of a line, only those of the values that this line sets.
+    """
+    return [
+        {"address": source["address"], "of": source["of"]}
+        for source in answer["sources"]
+        if source["of"] and (line is None or line in source["lines"])
+    ]
 
 
 def progress_text(status):

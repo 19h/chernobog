@@ -432,6 +432,13 @@ class TraceModule(ida_idaapi.plugmod_t):
         """
         self.open_values().show_place(place, what, function)
 
+    def show_values_at(self, title, places, function):
+        """Shows the values of something that gets them at several instructions.
+
+        Each place has the "address" of an instruction, and "of" for what has the value there.
+        """
+        self.open_values().show_places_of(title, places, function)
+
     def show_variable(self, address, name):
         """Shows the values of a variable of the function with this address."""
         self.open_values().show_variable(address, name)

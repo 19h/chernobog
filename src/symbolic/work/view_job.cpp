@@ -246,13 +246,17 @@ std::unique_ptr<ViewJob::Shown> ViewJob::write(View &view, const Names &names) c
     shown->detail = view.detail;
     shown->text = write_text(*view.description.code, view.outline, order_.signature, names);
     shown->assumed = list_assumptions(*view.description.model, view.outline, shown->text);
-    shown->text.variables.clear();
     shown->counts = count_parts(view, shown->text);
     std::vector<Line> comments = write_detail(view.detail);
     for (Line &line : write_assumptions(shown->assumed))
         comments.push_back(std::move(line));
     shown->text.lines.insert(shown->text.lines.begin(), std::make_move_iterator(comments.begin()),
                              std::make_move_iterator(comments.end()));
+    shown->variables = list_variables(*view.description.code, view.outline, shown->text);
+    // The outline is gone when somebody looks at the text.
+    shown->text.variables.clear();
+    for (Line &line : shown->text.lines)
+        line.given.clear();
     shown->time =
         std::chrono::duration_cast<std::chrono::microseconds>(Deadline::Clock::now() - start_);
     return shown;

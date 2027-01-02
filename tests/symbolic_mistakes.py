@@ -160,13 +160,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("build", type=Path)
     parser.add_argument("--jobs", type=int, default=8)
-    parser.add_argument("--only", default="", help="mistakes whose file or name has this text")
+    parser.add_argument(
+        "--only",
+        action="append",
+        help="mistakes whose file or name has this text, or that of another --only",
+    )
     options = parser.parse_args()
     build = options.build.resolve()
     mistakes = [
         each
         for each in json.loads(MISTAKES.read_text())
-        if re.search(re.escape(options.only), each["file"] + " " + each["name"])
+        if any(text in each["file"] + " " + each["name"] for text in options.only or [""])
     ]
     commands = read_commands(build)
     tests = read_tests(build, {test for each in mistakes for test in each["tests"]})

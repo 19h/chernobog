@@ -15,6 +15,52 @@ namespace symbolic_tests
 // Where the program is while it runs.
 constexpr uint64_t moved = 0x400000;
 
+// Random functions have one instruction in each block. Makes as many of it as possible. None of
+// them needs a value that another one has calculated.
+inline void split_instructions(Code &code)
+{
+    for (Block &block : code.blocks)
+    {
+        const uint32_t count = uint32_t(block.steps.size());
+        if (block.marks.size() != 1 || block.marks[0].size < count)
+            continue;
+        // The last step that needs the value of each one.
+        std::vector<uint32_t> last(count, 0);
+        const auto use = [&](uint32_t value, uint32_t at)
+        {
+            if (value != Step::none)
+                last[value] = at;
+        };
+        for (uint32_t at = 0; at < count; ++at)
+        {
+            const Step &step = block.steps[at];
+            for (uint32_t value : step.of)
+                use(value, at);
+            if (step.op == Op::named || step.op == Op::outside)
+                for (uint32_t value : code.names[size_t(step.value)].of)
+                    use(value, at);
+            if (step.op != Op::call)
+                continue;
+            const Call &call = code.calls[size_t(step.value)];
+            use(call.target, at);
+            for (const Call::Argument &argument : call.arguments)
+                use(argument.value, at);
+        }
+        use(block.value, count);
+        const Mark whole = block.marks[0];
+        uint32_t needed = 0;
+        for (uint32_t at = 1; at < count; ++at)
+        {
+            needed = std::max(needed, last[at - 1]);
+            if (needed >= at)
+                continue;
+            Mark &before = block.marks.back();
+            before.size = uint32_t(whole.address + at - before.address);
+            block.marks.push_back({whole.address + at, whole.size - at, at});
+        }
+    }
+}
+
 // The code for both sides. What the processor leaves undefined gets its value by name, so that
 // the machine knows it as well. For the machine, each block is an instruction of its own.
 struct Subject
@@ -22,6 +68,8 @@ struct Subject
     explicit Subject(Code original, std::vector<uint32_t> origins_of_blocks = {})
         : code(std::move(original)), origins(std::move(origins_of_blocks))
     {
+        if (code.architecture == "test")
+            split_instructions(code);
         code.names.push_back({"undefined", {}});
         for (Block &block : code.blocks)
             for (Step &step : block.steps)
@@ -46,6 +94,22 @@ struct Subject
     // Whether it is a block of the function, and does not only choose a copy of one.
     bool is_real(uint32_t block) const { return origins.empty() || origins[block] != Split::none; }
     uint32_t origin(uint32_t block) const { return origins.empty() ? block : origins[block]; }
+
+    // The code for a machine that executes one instruction after the other. The first one of
+    // each block does nothing, and has the same address as in `single`.
+    Code separate() const
+    {
+        Code result = single;
+        uint64_t next = uint64_t(1) << 40;
+        for (uint32_t number = 0; number < result.blocks.size(); ++number)
+        {
+            std::vector<Mark> &marks = result.blocks[number].marks;
+            const std::vector<Mark> &real = code.blocks[number].marks;
+            for (size_t at = 1; at < real.size(); ++at)
+                marks.push_back({++next, 1, real[at].first});
+        }
+        return result;
+    }
 
     Code code, single;
     std::vector<const Register *> registers;
@@ -194,6 +258,19 @@ struct Trace
         std::vector<Place> results;
         std::vector<std::pair<uint64_t, uint8_t>> writes;
     };
+    struct Instruction
+    {
+        // Its address, and that of the next one in the code.
+        uint64_t address = 0, end = 0;
+        // Its first and its last visit, because it can have several blocks.
+        size_t first = 0, last = 0;
+        bool has_call = false;
+        // Afterwards.
+        RegisterFile registers;
+        std::vector<std::pair<uint64_t, Number>> stores;
+    };
+    // Only when somebody wants them.
+    std::vector<Instruction> instructions;
     std::vector<Visit> visits;
     // How many of them are blocks of the function.
     size_t real_visits = 0;
@@ -244,6 +321,8 @@ class Direct : public World
             }
             memory->write(place, uint8_t(extract(*value, at * 8, 8).low()));
         }
+        if (!trace_.instructions.empty())
+            trace_.instructions.back().stores.emplace_back(shorten(address->low()), *value);
         // The function can do that itself, with an address that came back from a call.
         const uint64_t distance = shorten(inputs_.stack - address->low());
         if (distance < bits / 8 || shorten(0 - distance) < subject_.code.address_bits / 8)
@@ -316,6 +395,8 @@ class Direct : public World
         std::for_each(call.spoiled.begin(), call.spoiled.end(), give);
         called.registers = registers;
         trace_.calls.push_back(std::move(called));
+        if (!trace_.instructions.empty())
+            trace_.instructions.back().has_call = true;
         if (after_call)
             after_call(call, registers);
     }
@@ -325,7 +406,8 @@ class Direct : public World
         if (step.op == Op::outside)
         {
             const Number value = inputs_.invent(named.name + "@", trace_.real_visits, step.bits);
-            const std::vector<Step> &steps = subject_.single.blocks[trace_.block].steps;
+            const std::vector<Step> &steps =
+                (separate ? *separate : subject_.single).blocks[trace_.block].steps;
             trace_.outside[{trace_.block, uint32_t(&step - steps.data())}].push_back(value);
             return value;
         }
@@ -341,6 +423,8 @@ class Direct : public World
     uint64_t locate(uint64_t address) override { return inputs_.locate(address); }
 
     std::shared_ptr<Snapshot> memory;
+    // `Subject::separate`, when this is executed and not `Subject::single`.
+    const Code *separate = nullptr;
     // What a called function does that nobody expects.
     std::function<void(const Call &, RegisterFile &)> after_call;
 
@@ -369,19 +453,56 @@ class Direct : public World
     std::optional<RegisterFile> given_;
 };
 
+// Executes the instructions of the block `trace.block` one after the other, and keeps what each of
+// them has done.
+inline Outcome execute_each(const Subject &subject, const Code &separate, World &world,
+                            RegisterFile &registers, Trace &trace)
+{
+    const std::vector<Mark> &marks = subject.code.blocks[trace.block].marks;
+    Outcome outcome;
+    for (uint32_t at = 1; at < separate.blocks[trace.block].marks.size() && !trace.is_unknown; ++at)
+    {
+        const Mark *const mark = marks.empty() ? nullptr : &marks[at - 1];
+        // Another block of the same instruction.
+        const bool goes_on = at == 1 && !trace.instructions.empty() &&
+                             trace.visits.back().block != trace.block &&
+                             (!mark || mark->address == trace.instructions.back().address);
+        if (!goes_on)
+            trace.instructions.push_back({mark ? mark->address : 0,
+                                          0,
+                                          trace.visits.size(),
+                                          0,
+                                          false,
+                                          RegisterFile(subject.code.register_bytes),
+                                          {}});
+        Trace::Instruction &now = trace.instructions.back();
+        if (mark && mark->size != 0)
+            now.end = mark->address + mark->size;
+        now.last = trace.visits.size();
+        outcome = Machine(separate, world, registers).execute({trace.block, at});
+        now.registers = registers;
+    }
+    return outcome;
+}
+
+// With `separate`, which comes from the subject, the trace has the instructions.
 inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size_t most_visits,
-                     std::function<void(const Call &, RegisterFile &)> after_call = {})
+                     std::function<void(const Call &, RegisterFile &)> after_call = {},
+                     const Code *separate = nullptr)
 {
     Trace trace;
     Direct world(subject, inputs, trace, Random{mix(seed + 2)});
     world.after_call = std::move(after_call);
+    world.separate = separate;
     RegisterFile registers(subject.code.register_bytes);
     for (size_t at = 0; at < subject.registers.size(); ++at)
         registers.write(subject.registers[at]->place.offset, inputs.registers[at]);
     for (uint32_t block = 0; trace.visits.size() < most_visits;)
     {
         trace.block = block;
-        const Outcome outcome = Machine(subject.single, world, registers).execute({block, 1});
+        const Outcome outcome = separate
+                                    ? execute_each(subject, *separate, world, registers, trace)
+                                    : Machine(subject.single, world, registers).execute({block, 1});
         if (trace.is_unknown)
             break;
         Trace::Visit visit;
@@ -683,14 +804,15 @@ inline void count_answers(const Description &description, Numbers &numbers)
                                           : numbers.unknown);
 }
 
-// `compare` gets each run in which everything was right.
+// `compare` gets each run in which everything was right, and its instructions with `separate`.
 inline void check_run(const Subject &subject, Model &model, const std::string &name, uint64_t seed,
                       size_t most_visits, Numbers &numbers,
-                      const std::function<void(const Trace &, Inputs &)> &compare = {})
+                      const std::function<void(const Trace &, Inputs &)> &compare = {},
+                      const Code *separate = nullptr)
 {
     using Kind = ModelMachine::Outcome::Kind;
     Inputs inputs(subject, seed);
-    const Trace trace = execute(subject, inputs, seed, most_visits);
+    const Trace trace = execute(subject, inputs, seed, most_visits, {}, separate);
     if (trace.visits.empty())
         return;
     Follower follower(subject, model, trace, inputs, name, numbers);

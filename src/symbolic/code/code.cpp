@@ -334,13 +334,19 @@ std::string Code::name_of(const Place &place) const
     return "register" + std::to_string(place.offset);
 }
 
-std::optional<uint64_t> find_instruction(const Block &block, uint32_t step)
+const Mark *find_mark(const Block &block, uint32_t step)
 {
-    std::optional<uint64_t> found;
+    const Mark *found = nullptr;
     for (const Mark &mark : block.marks)
         if (mark.first <= step || !found)
-            found = mark.address;
+            found = &mark;
     return found;
+}
+
+std::optional<uint64_t> find_instruction(const Block &block, uint32_t step)
+{
+    const Mark *const found = find_mark(block, step);
+    return found ? std::optional<uint64_t>(found->address) : std::nullopt;
 }
 
 std::vector<Place> list_argument_registers(const Code &code, const Call &call)

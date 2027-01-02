@@ -1,5 +1,7 @@
 #pragma once
+#include "symbolic/print/find.hpp"
 #include "symbolic/print/tidy.hpp"
+#include "symbolic/print/variables.hpp"
 #include "symbolic/print/writer.hpp"
 #include "symbolic_runs.hpp"
 
@@ -1002,12 +1004,61 @@ class TextReader
 };
 
 // What the text of a function has to do with the function, besides what it says.
+// Throws when the lines of a text do not have all instructions that give a variable a value, or
+// have another one.
+inline void check_sources(const Outline &outline, const Text &text)
+{
+    const auto has = [](const std::vector<Outline::Source> &all, const Outline::Source &wanted)
+    { return std::find(all.begin(), all.end(), wanted) != all.end(); };
+    std::map<Term, std::vector<Outline::Source>, IsOlder> given;
+    for (const Line &line : text.lines)
+        for (const Outline::Given &each : line.given)
+        {
+            std::vector<Outline::Source> &all = given[each.to];
+            all.insert(all.end(), each.sources.begin(), each.sources.end());
+        }
+    std::map<Term, std::vector<Outline::Source>, IsOlder> expected;
+    const auto expect = [&](Term to, Term value, const std::vector<Outline::Source> &sources)
+    {
+        // It stays as it is, and no line says so.
+        if (to != value)
+            expected[to].insert(expected[to].end(), sources.begin(), sources.end());
+    };
+    for (const Outline::Node &node : outline.nodes)
+    {
+        for (const Outline::Statement &statement : node.statements)
+            for (size_t at = 0; at < statement.to.size(); ++at)
+                expect(statement.to[at], statement.value, statement.sources.at(at));
+        for (const Outline::Way &way : node.ways)
+            for (const Outline::Given &each : way.values)
+                expect(each.to, each.value, each.sources);
+    }
+    for (const auto &[name, term] : text.variables)
+    {
+        // The lines of a counter in `for` do not have its values.
+        const std::optional<VariableLines> lines = find_variable(text, name);
+        if (lines && std::any_of(lines->set.begin(), lines->set.end(), [&](size_t line)
+                                 { return text.lines[line].tokens[0].text == "for"; }))
+            continue;
+        for (const Outline::Source &each : expected[term])
+            if (!has(given[term], each))
+                throw std::runtime_error("no line has the instruction at " +
+                                         to_hexadecimal(each.address) + " for " + name);
+        for (const Outline::Source &each : given[term])
+            if (!has(expected[term], each))
+                throw std::runtime_error("a line has the instruction at " +
+                                         to_hexadecimal(each.address) + ", and " + name +
+                                         " does not");
+    }
+}
+
 struct TextSubject
 {
     TextSubject(const Subject &function, Outline &&made, const Signature &its_signature,
                 const std::string &written_text, const Text &written)
         : subject(function), outline(std::move(made)), signature(its_signature), text(written_text),
-          program(text, function.code.address_bits, written.names)
+          program(text, function.code.address_bits, written.names),
+          notes(list_variables(function.code, outline, written))
     {
         for (const Outline::Variable &each : outline.variables)
             for (const auto &[name, term] : written.variables)
@@ -1028,6 +1079,7 @@ struct TextSubject
                 throw std::runtime_error("nobody knows how often execution comes to line " +
                                          std::to_string(action.line));
         check_parameters();
+        check_sources(outline, written);
     }
 
     // Those that the signature has come first, in its order, and none is missing between them.
@@ -1056,6 +1108,7 @@ struct TextSubject
     Signature signature;
     std::string text;
     TextReader program;
+    std::map<std::string, VariableNote> notes;
     std::map<std::string, const Outline::Variable *> variables;
     // By the number of the line. They tell which registers have the results of a call, and which
     // step gets something from elsewhere.
@@ -1240,6 +1293,11 @@ class Texts
     {
         std::atomic<size_t> texts{0}, lines{0}, jumps{0}, runs{0}, older_memories{0}, gaps{0},
             fields{0};
+        // Values of variables that are where the text says: in a register, returned, stored, and
+        // from the caller, and how many of them come on a way. Others come on a way where the
+        // text knows no place, and for some lines nobody knows when they were executed.
+        std::atomic<size_t> in_register{0}, returned{0}, stored{0}, given{0}, on_way{0},
+            without_place{0}, without_time{0};
     };
 
     // Without `wanted`, some texts have other options than usual.
@@ -1304,7 +1362,7 @@ class Texts
         add(subject, std::move(outline), signature, Names());
     }
 
-    void compare(const Trace &trace, Inputs &inputs, const std::string &run);
+    void compare(const Trace &trace, Inputs &inputs, const std::string &run, const Model &model);
 
     static std::string write(const Code &code, Model &model, const Signature &signature)
     {
@@ -1353,6 +1411,19 @@ inline void print(const Texts::Numbers &numbers)
                 numbers.texts.load(), numbers.lines.load(), numbers.jumps.load(),
                 numbers.fields.load(), numbers.older_memories.load(), numbers.runs.load(),
                 numbers.gaps.load());
+    std::printf("values that are where the text says: %zu in registers, %zu from calls, %zu stored "
+                "and %zu from the caller, %zu of them on a way; %zu on a way without a place, %zu "
+                "in lines without a time\n",
+                numbers.in_register.load(), numbers.returned.load(), numbers.stored.load(),
+                numbers.given.load(), numbers.on_way.load(), numbers.without_place.load(),
+                numbers.without_time.load());
+    for (const auto &[count, least] : {std::pair(numbers.in_register.load(), size_t(1000000)),
+                                       std::pair(numbers.returned.load(), size_t(3000000)),
+                                       std::pair(numbers.stored.load(), size_t(10000)),
+                                       std::pair(numbers.given.load(), size_t(1000000)),
+                                       std::pair(numbers.on_way.load(), size_t(300000))})
+        check(count >= least, "fewer values than before are compared with their places: " +
+                                  std::to_string(count) + " of " + std::to_string(least));
 }
 
 // What the expressions of a text mean.
@@ -1550,6 +1621,9 @@ class TextRun : private TextValues
 
     // Whether an expression had a variable that got no value.
     bool has_gap = false;
+    // For each action that gives variables their values, and each time when it was executed, the
+    // values of `Action::to`.
+    std::map<size_t, std::vector<std::vector<Number>>> given;
 
     // What is wrong, or nothing.
     std::string run()
@@ -1601,12 +1675,22 @@ class TextRun : private TextValues
             const Action &action = actions[at];
             line_ = action.line;
             counts_[line_] += action.is_counted;
+            const auto keep = [&]
+            {
+                std::vector<Number> values;
+                for (const Expression &to : action.to)
+                    values.push_back(to.kind == Expression::Kind::variable
+                                         ? variables_.at(to.name)
+                                         : Number(Number::most_bits));
+                given[at].push_back(std::move(values));
+            };
             switch (action.kind)
             {
             case Action::Kind::nothing:
                 break;
             case Action::Kind::assign:
                 assign(action);
+                keep();
                 break;
             case Action::Kind::remember:
                 memories_[action.to[0].name] = memory_;
@@ -1619,6 +1703,7 @@ class TextRun : private TextValues
                 {
                     if (!obtain(action, statement, has_end))
                         return;
+                    keep();
                     break;
                 }
                 if (calls_ == trace_.calls.size() && !has_end)
@@ -1632,6 +1717,7 @@ class TextRun : private TextValues
                     if (!obtain(action, next, has_end))
                         return;
                 }
+                keep();
                 break;
             }
             case Action::Kind::go:
@@ -2010,7 +2096,344 @@ class TextRun : private TextValues
     std::map<size_t, size_t> counts_;
 };
 
-inline void Texts::compare(const Trace &trace, Inputs &inputs, const std::string &run)
+// Whether variables have their values where the text says so. Compares what the lines of a text
+// have given to them with what the instructions have done.
+class PlacesOfValues
+{
+  public:
+    PlacesOfValues(const TextSubject &text, const Model &model, const Trace &trace,
+                   const Inputs &inputs, const TextRun &run, Texts::Numbers &numbers)
+        : text_(text), model_(model), trace_(trace), inputs_(inputs), numbers_(numbers),
+          ways_to_(model.nodes.size(), 0)
+    {
+        for (const ModelNode &node : model.nodes)
+            if (node.is_reached)
+            {
+                std::set<uint32_t> targets;
+                for (const ModelEdge &edge : node.edges)
+                    targets.insert(edge.target);
+                for (uint32_t target : targets)
+                    ++ways_to_[target];
+            }
+        const std::vector<Action> &actions = text.program.actions;
+        for (size_t at = 0; at < actions.size(); ++at)
+            if (const auto found = run.given.find(at); found != run.given.end())
+                find_times(actions[at], found->second);
+        for (auto &[name, all] : values_)
+            std::stable_sort(all.begin(), all.end(), [](const Value &one, const Value &other)
+                             { return one.visit < other.visit; });
+    }
+
+    // What is wrong, or nothing.
+    std::string run()
+    {
+        for (const auto &[name, note] : text_.notes)
+        {
+            std::string problem;
+            if (note.kind == Outline::Variable::Kind::parameter)
+                problem = check_parameter(name, note);
+            if (problem.empty())
+                problem = check_ways(name, note);
+            if (problem.empty())
+                problem = check_statements(name, note);
+            if (!problem.empty())
+                return "the variable " + name + ": " + problem;
+        }
+        return "";
+    }
+
+  private:
+    // What a variable got from a line.
+    struct Value
+    {
+        // Of `Trace::visits`. On a way, it gets the value behind this visit.
+        size_t visit = 0;
+        bool is_on_way = false;
+        // Of the text, as `VariableNote` counts them.
+        size_t line = 0;
+        Number number;
+    };
+    // A line belongs to ways or to a node. It was executed once for each visit that fits, unless
+    // it is the first line of a loop, or nobody can tell two ways apart.
+    void find_times(const Action &action, const std::vector<std::vector<Number>> &given)
+    {
+        // The first line of a loop is not counted.
+        const TextSubject::LinePlace place =
+            action.is_counted ? text_.lines[action.line - 1] : TextSubject::LinePlace();
+        std::vector<size_t> visits;
+        for (size_t at = 0; at < trace_.visits.size(); ++at)
+        {
+            const Trace::Visit &visit = trace_.visits[at];
+            const bool is_way =
+                visit.way &&
+                std::any_of(place.ways.begin(), place.ways.end(), [&](const Ways::Way &way)
+                            { return way.node == visit.block && way.way == *visit.way; });
+            if (is_way || (place.node && *place.node == visit.block))
+                visits.push_back(at);
+        }
+        const bool is_known = action.is_counted && visits.size() == given.size();
+        for (size_t at = 0; at < action.to.size(); ++at)
+        {
+            if (action.to[at].kind != Expression::Kind::variable)
+                continue;
+            if (!is_known)
+            {
+                ++numbers_.without_time;
+                continue;
+            }
+            // A statement comes behind the way that leads to it.
+            const bool has_ways = !place.ways.empty(),
+                       is_statement = text_.statements.count(action.line) != 0;
+            for (size_t time = 0; time < visits.size(); ++time)
+                values_[action.to[at].name].push_back({visits[time] + (has_ways && is_statement),
+                                                       has_ways && !is_statement, action.line - 1,
+                                                       given[time][at]});
+        }
+    }
+
+    // A part of a register has no more bytes than the variable.
+    static bool is_same(const VariableNote::Source &source, const MaybeNumber &found,
+                        const Number &expected)
+    {
+        return found && found->bits() >= expected.bits() &&
+               (source.of == "write" || found->bits() < expected.bits() + 8) &&
+               extract(*found, 0, expected.bits()) == expected;
+    }
+    std::string explain(const VariableNote::Source &source, const MaybeNumber &found,
+                        const Number &expected, size_t visit) const
+    {
+        return source.of + " at " + std::to_string(source.address) + " is " +
+               (found ? "0x" + found->to_text() : "unknown") + " and not 0x" + expected.to_text() +
+               " in visit " + std::to_string(visit) + ", block " +
+               std::to_string(trace_.visits[visit].block);
+    }
+
+    // `name`, or `name[4,2]` for two bytes after the first four.
+    Place find_place(const std::string &of) const
+    {
+        const size_t part = of.find('[');
+        for (const Register &each : text_.subject.code.registers)
+            if (each.name == of.substr(0, part))
+            {
+                if (part == std::string::npos)
+                    return each.place;
+                const size_t comma = of.find(',', part);
+                return {each.place.offset + uint32_t(std::stoul(of.substr(part + 1))),
+                        uint32_t(std::stoul(of.substr(comma + 1)))};
+            }
+        throw std::runtime_error("there is no register " + of);
+    }
+    static bool is_of(const VariableNote::Source &source, size_t line)
+    {
+        return std::find(source.lines.begin(), source.lines.end(), line) != source.lines.end();
+    }
+    bool is_here(const VariableNote::Source &source, const Trace::Instruction &instruction) const
+    {
+        return ends_with(source.of, ":returned")
+                   ? instruction.has_call && instruction.end == source.address
+                   : instruction.address == source.address;
+    }
+    MaybeNumber read(const VariableNote &note, const VariableNote::Source &source,
+                     const Trace::Instruction &instruction) const
+    {
+        if (source.of != "write")
+            return instruction.registers.read(
+                find_place(source.of.substr(0, source.of.rfind(':'))));
+        // A variable that stands for a register, too, can have no place.
+        const std::optional<uint64_t> address =
+            note.slot ? std::optional((inputs_.stack + uint64_t(*note.slot)) &
+                                      mask_of(text_.subject.code.address_bits))
+                      : std::nullopt;
+        for (auto store = instruction.stores.rbegin(); store != instruction.stores.rend(); ++store)
+            if (!address || store->first == *address)
+                return store->second;
+        return std::nullopt;
+    }
+    static bool ends_with(const std::string &text, const std::string &end)
+    {
+        return text.size() >= end.size() &&
+               text.compare(text.size() - end.size(), end.size(), end) == 0;
+    }
+
+    void count(const VariableNote::Source &source)
+    {
+        ++(source.of == "write"                       ? numbers_.stored
+           : ends_with(source.of, ":returned")        ? numbers_.returned
+           : source.of.find(':') == std::string::npos ? numbers_.given
+                                                      : numbers_.in_register);
+    }
+
+    std::string check_parameter(const std::string &name, const VariableNote &note)
+    {
+        const Outline::Variable &variable = *text_.variables.at(name);
+        if (variable.place.has_value() == note.sources.empty())
+            return "nobody knows whether it is in a register";
+        for (const VariableNote::Source &source : note.sources)
+        {
+            if (source.address != text_.subject.code.start ||
+                source.of.find(':') != std::string::npos)
+                return "the caller does not give it at " + std::to_string(source.address);
+            if (find_place(source.of).offset != variable.place->offset ||
+                find_place(source.of).size != variable.place->size)
+                return source.of + " is another register";
+            count(source);
+        }
+        return "";
+    }
+
+    // On a way, it gets its value from the last place, as long as there is only one way from
+    // there.
+    std::string check_ways(const std::string &name, const VariableNote &note)
+    {
+        for (const Value &value : values_[name])
+        {
+            if (!value.is_on_way)
+                continue;
+            const std::optional<std::string> problem = look_back(note, value, value.visit);
+            if (!problem)
+                ++numbers_.without_place;
+            bool is_right = !problem || problem->empty();
+            // The line can also stand for other ways behind this one, which nothing else leads to.
+            size_t visit = value.visit + 1;
+            for (; !is_right && visit < trace_.visits.size() && ways_to_[block_of(visit)] == 1;
+                 ++visit)
+                is_right = look_back(note, value, visit) == std::string();
+            if (is_right)
+                continue;
+            if (visit < trace_.visits.size())
+                return *problem;
+            // Execution was stopped before.
+            ++numbers_.without_place;
+        }
+        return "";
+    }
+    // Whether it has its value at the last place before the end of a visit. Nothing when there is
+    // none, an empty text when it is so, and otherwise what is wrong.
+    std::optional<std::string> look_back(const VariableNote &note, const Value &value, size_t from)
+    {
+        auto next =
+            std::find_if(trace_.instructions.rbegin(), trace_.instructions.rend(),
+                         [&](const Trace::Instruction &each) { return each.first <= from; });
+        for (size_t visit = from;; --visit)
+        {
+            for (; next != trace_.instructions.rend() && next->last >= visit; ++next)
+            {
+                std::optional<std::string> problem;
+                for (const VariableNote::Source &each : note.sources)
+                {
+                    if (!is_of(each, value.line) || !is_here(each, *next))
+                        continue;
+                    const MaybeNumber found = read(note, each, *next);
+                    if (is_same(each, found, value.number))
+                    {
+                        count(each);
+                        ++numbers_.on_way;
+                        return "";
+                    }
+                    problem = explain(each, found, value.number, value.visit);
+                }
+                if (problem)
+                    return problem;
+            }
+            if (visit == 0 || ways_to_[trace_.visits[visit].block] != 1)
+                return std::nullopt;
+        }
+    }
+
+    // A line that is not on a way gives a value that stays the same until execution comes to
+    // whatever its parts depend on. When the block of the line comes before the instruction on
+    // every way, each execution of the instruction calculates what the line has given the last
+    // time. When it comes behind it on every way, the line gives what the instruction has
+    // calculated the last time. Otherwise, there can be executions of one without the other.
+    std::string check_statements(const std::string &name, const VariableNote &note)
+    {
+        std::map<size_t, std::vector<const Value *>> by_line;
+        for (const Value &each : values_[name])
+            if (!each.is_on_way && each.visit < trace_.visits.size())
+                by_line[each.line].push_back(&each);
+        for (const auto &[line, all] : by_line)
+            for (const VariableNote::Source &source : note.sources)
+                if (is_of(source, line))
+                    if (const std::string problem = check_statement(all, note, source);
+                        !problem.empty())
+                        return "line " + std::to_string(line + 1) + ": " + problem;
+        return "";
+    }
+    // All of one line, in the order of time.
+    std::string check_statement(const std::vector<const Value *> &values, const VariableNote &note,
+                                const VariableNote::Source &source)
+    {
+        std::map<uint32_t, std::string> problems;
+        const auto compare = [&](const Value &value, const Trace::Instruction &instruction)
+        {
+            const MaybeNumber found = read(note, source, instruction);
+            if (is_same(source, found, value.number))
+                count(source);
+            else
+                problems.emplace(block_of(instruction.last),
+                                 explain(source, found, value.number, value.visit));
+        };
+        std::vector<const Trace::Instruction *> executed;
+        for (const Trace::Instruction &each : trace_.instructions)
+            if (is_here(source, each) && each.last < trace_.visits.size())
+                executed.push_back(&each);
+        size_t next = 0;
+        for (const Trace::Instruction *each : executed)
+        {
+            for (; next < values.size() && values[next]->visit <= each->last; ++next)
+                ;
+            if (next != 0 && comes_before(block_of(values[next - 1]->visit), block_of(each->last)))
+                compare(*values[next - 1], *each);
+        }
+        next = 0;
+        for (const Value *each : values)
+        {
+            for (; next < executed.size() && executed[next]->last <= each->visit; ++next)
+                ;
+            if (next != 0 &&
+                comes_before(block_of(executed[next - 1]->last), block_of(each->visit)))
+                compare(*each, *executed[next - 1]);
+        }
+        // A block can have copies in which the instruction does something else, and the text does
+        // not tell in which ones.
+        return problems.empty() || is_elsewhere(source, problems) ? "" : problems.begin()->second;
+    }
+    uint32_t block_of(size_t visit) const { return trace_.visits[visit].block; }
+    // Whether every way to a block goes through another one.
+    bool comes_before(uint32_t one, uint32_t other) const
+    {
+        for (; other != ModelNode::none; other = model_.nodes[other].dominator)
+            if (other == one)
+                return true;
+        return false;
+    }
+    // Whether another block has the instruction, too.
+    bool is_elsewhere(const VariableNote::Source &source,
+                      const std::map<uint32_t, std::string> &but) const
+    {
+        const std::vector<Block> &blocks = text_.subject.code.blocks;
+        for (uint32_t number = 0; number < blocks.size(); ++number)
+            for (const Mark &mark : blocks[number].marks)
+                if (but.count(number) == 0 &&
+                    (ends_with(source.of, ":returned") ? mark.address + mark.size == source.address
+                                                       : mark.address == source.address))
+                    return true;
+        return false;
+    }
+
+    const TextSubject &text_;
+    const Model &model_;
+    const Trace &trace_;
+    const Inputs &inputs_;
+    Texts::Numbers &numbers_;
+    // From how many blocks execution can come to each one.
+    std::vector<size_t> ways_to_;
+    // In the order of time.
+    std::map<std::string, std::vector<Value>> values_;
+};
+
+inline void Texts::compare(const Trace &trace, Inputs &inputs, const std::string &run,
+                           const Model &model)
 {
     for (std::unique_ptr<TextSubject> &each : all_)
     {
@@ -2018,7 +2441,9 @@ inline void Texts::compare(const Trace &trace, Inputs &inputs, const std::string
             continue;
         ++numbers_.runs;
         TextRun text(*each, trace, inputs);
-        const std::string problem = text.run();
+        std::string problem = text.run();
+        if (problem.empty())
+            problem = PlacesOfValues(*each, model, trace, inputs, text, numbers_).run();
         numbers_.gaps += text.has_gap;
         if (!problem.empty())
         {

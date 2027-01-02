@@ -209,6 +209,7 @@ class Outliner
         find_needs();
         share();
         write();
+        collect_sources(result_);
         return std::move(result_);
     }
 
@@ -440,12 +441,15 @@ class Outliner
         }
     }
 
-    // Instructions that give a register a value.
+    // Instructions that give a register, or a place in the frame, a value.
 
     struct Source
     {
         uint32_t node = 0, step = 0;
-        Place place;
+        // Nothing for a place in the frame.
+        std::optional<Place> place;
+        // A call returns it.
+        bool is_result = false;
     };
     void find_sources()
     {
@@ -455,59 +459,134 @@ class Outliner
                 // Numbers are everywhere.
                 if (each.value->op == Op::number)
                     continue;
-                const Source source{node, each.step, each.place};
+                const Source source{node, each.step, each.place, false};
                 sources_[each.value].push_back(source);
                 if (each.value->op == Op::zero_extend)
                     sources_[each.value->of[0]].push_back(source);
             }
     }
-    // The last one for a register before the end of a node, as long as there is only one way.
-    std::optional<Source> find_last_source(uint32_t node, const Place &place) const
+    // The last one in a node for the register of a variable, or else for its place in the frame.
+    std::optional<Source> find_last_source_in(uint32_t node, const Holder &holder) const
+    {
+        std::optional<Source> last;
+        const ModelNode &here = model_.nodes[node];
+        if (!holder.place)
+        {
+            for (const Effect &effect : here.effects)
+                if (effect.kind == Effect::Kind::store && effect.address == holder.slot)
+                    last = {node, effect.step, std::nullopt, false};
+            return last;
+        }
+        for (const Writing &each : here.writings)
+            if (each.place.overlaps(*holder.place))
+                last = {node, each.step, each.place, false};
+        for (const Effect &effect : here.effects)
+            for (const auto &[changed, value] : effect.results)
+                if (changed.overlaps(*holder.place) && (!last || last->step < effect.step))
+                    last = {node, effect.step, changed, true};
+        return last;
+    }
+    // The last one before the end of a node, as long as execution can only come from one.
+    std::optional<Source> find_last_source(uint32_t node, const Holder &holder) const
     {
         for (uint32_t count = 0; count < most_nodes_back; ++count)
         {
-            std::optional<Source> last;
-            const ModelNode &here = model_.nodes[node];
-            for (const Writing &each : here.writings)
-                if (each.place.overlaps(place))
-                    last = {node, each.step, each.place};
-            for (const Effect &effect : here.effects)
-                for (const auto &[changed, value] : effect.results)
-                    if (changed.overlaps(place) && (!last || last->step < effect.step))
-                        last = {node, effect.step, changed};
-            if (last)
+            if (const std::optional<Source> last = find_last_source_in(node, holder))
                 return last;
-            const std::vector<std::pair<uint32_t, uint32_t>> ways = list_ways_to(node);
-            if (ways.size() != 1)
+            const std::vector<std::pair<uint32_t, uint32_t>> &ways = list_ways_to(node);
+            if (ways.empty() || std::any_of(ways.begin(), ways.end(), [&](const auto &each)
+                                            { return each.first != ways[0].first; }))
                 return std::nullopt;
             node = ways[0].first;
         }
         return std::nullopt;
     }
-    std::vector<std::pair<uint64_t, Place>> list_sources(const Holder &holder) const
+    // Whether somebody can see the value when the instruction is over. It can write the register
+    // again in a later step.
+    bool is_visible(const Source &source, const Mark &mark) const
     {
-        std::vector<std::pair<uint64_t, Place>> result;
-        const auto add = [&](const Source &source)
+        if (!source.place)
+            return true;
+        const Block &block = model_.code->blocks[source.node];
+        const bool is_last = &mark == &block.marks.back();
+        const uint32_t end = is_last ? Step::none : (&mark)[1].first;
+        const auto changes = [&](uint32_t step, const Place &place)
+        { return step > source.step && step < end && place.overlaps(*source.place); };
+        const ModelNode &here = model_.nodes[source.node];
+        for (const Writing &each : here.writings)
+            if (changes(each.step, each.place))
+                return false;
+        for (const Effect &effect : here.effects)
+            for (const auto &[place, value] : effect.results)
+                if (changes(effect.step, place))
+                    return false;
+        // It goes on in a block without an instruction of its own.
+        return !is_last ||
+               std::none_of(block.targets.begin(), block.targets.end(),
+                            [&](const Block::Target &target)
+                            {
+                                const std::vector<Mark> &marks =
+                                    model_.code->blocks[target.block].marks;
+                                return target.block != source.node &&
+                                       (marks.empty() || marks[0].address == mark.address);
+                            });
+    }
+    void add_source(const Source &source, std::vector<Outline::Source> &to) const
+    {
+        const Mark *const mark = find_mark(model_.code->blocks[source.node], source.step);
+        if (!mark || !is_visible(source, *mark))
+            return;
+        Outline::Source found{mark->address, source.place};
+        if (source.is_result)
+            found.returned = mark->address + mark->size;
+        if (std::find(to.begin(), to.end(), found) == to.end())
+            to.push_back(found);
+    }
+    // For a value that an expression or a call gives to a variable.
+    std::vector<Outline::Source> list_sources(const Holder &holder) const
+    {
+        std::vector<Outline::Source> result;
+        if (const auto found = sources_.find(holder.term); found != sources_.end())
+            for (const Source &each : found->second)
+                add_source(each, result);
+        if (is_from_call(holder, holder.point))
         {
-            if (const auto address =
-                    find_instruction(model_.code->blocks[source.node], source.step))
-                result.emplace_back(*address, source.place);
-        };
-        if (holder.kind == Outline::Variable::Kind::held ||
-            holder.kind == Outline::Variable::Kind::result)
-        {
-            if (const auto found = sources_.find(holder.term); found != sources_.end())
-                std::for_each(found->second.begin(), found->second.end(), add);
-            // Of a call.
-            if (holder.place && holder.point.at != 0)
-                add({holder.point.node,
-                     model_.nodes[holder.point.node].effects[holder.point.at - 1].step,
-                     *holder.place});
+            const Effect &call = model_.nodes[holder.point.node].effects[holder.point.at - 1];
+            for (const auto &[place, value] : call.results)
+                if (value == holder.term)
+                    add_source({holder.point.node, call.step, place, true}, result);
         }
-        else if (holder.kind == Outline::Variable::Kind::merged && holder.place)
-            for (const auto &[from, at] : list_ways_to(holder.point.node))
-                if (const std::optional<Source> last = find_last_source(from, *holder.place))
-                    add(*last);
+        return result;
+    }
+    // Whether an instruction stores all of a value at the place of a variable. It can also store
+    // one byte of it, and another instruction can change one later.
+    bool stores(const Source &source, const Holder &holder, Term value)
+    {
+        for (const Effect &effect : model_.nodes[source.node].effects)
+            if (effect.kind == Effect::Kind::store && effect.step == source.step &&
+                effect.address == holder.slot && effect.value->bits >= value->bits &&
+                t_.extract(effect.value, 0, value->bits) == value)
+                return true;
+        return false;
+    }
+    // For the value that a variable gets on a way from a node.
+    std::vector<Outline::Source> list_sources_on_way(uint32_t number, uint32_t from, uint32_t at)
+    {
+        const Holder holder = holders_[number];
+        std::vector<Outline::Source> result;
+        // No register has a distance, only the whole address.
+        const bool is_distance = holder.variable != none &&
+                                 model_.nodes[holder.point.node].variables[holder.variable].kind ==
+                                     Variable::Kind::distance;
+        if (holder.kind == Outline::Variable::Kind::merged && !is_distance &&
+            (holder.place || holder.slot))
+            if (std::optional<Source> last = find_last_source(from, holder))
+            {
+                // The instruction can write a part of it, such as `al` of `eax`, or more.
+                last->place = holder.place;
+                if (holder.place || stores(*last, holder, find_value_on_way(holder, from, at)))
+                    add_source(*last, result);
+            }
         return result;
     }
     // The step in a node that calculates a value.
@@ -1490,13 +1569,18 @@ class Outliner
         if (const auto found = values_on_ways_.find(place); found != values_on_ways_.end())
             return found->second;
         const Holder holder = holders_[number];
-        Term value = holder.is_narrowed ? holder.term
-                     : holder.variable != none
-                         ? model_.nodes[from].edges[at].values.at(holder.variable)
-                         : value_at_end(from, holder.place, holder.slot, holder.bits);
+        Term value = find_value_on_way(holder, from, at);
         if (holder.kind != Outline::Variable::Kind::rounds && !keeps_value(holder, from))
             value = settle(narrow(value, from, at), from, holder.point.node);
         return values_on_ways_[place] = value;
+    }
+    // As the instructions have calculated it.
+    Term find_value_on_way(const Holder &holder, uint32_t from, uint32_t at)
+    {
+        return holder.is_narrowed ? holder.term
+               : holder.variable != none
+                   ? model_.nodes[from].edges[at].values.at(holder.variable)
+                   : value_at_end(from, holder.place, holder.slot, holder.bits);
     }
     // Whether a variable that a loop does not change comes to the next round of it.
     bool keeps_value(const Holder &holder, uint32_t from) const
@@ -2031,7 +2115,6 @@ class Outliner
             if (holder.slot)
                 if (const std::optional<Location> found = find_slot(holder.slot, 1))
                     variable.slot = int64_t(found->distance.start);
-            variable.sources = list_sources(holder);
             result_.variables.push_back(variable);
         }
         return holder.variable_term;
@@ -2176,6 +2259,7 @@ class Outliner
                             if (holders_[holder].is_needed)
                             {
                                 statement.to.push_back(variable(holder));
+                                statement.sources.push_back(list_sources(holders_[holder]));
                                 statement.places.push_back(place);
                             }
             }
@@ -2249,6 +2333,7 @@ class Outliner
                 statement.value = write_form(holder.term, form, point, open);
             }
             statement.to = {variable(number)};
+            statement.sources = {list_sources(holder)};
             statements.push_back(std::move(statement));
         };
         for (uint32_t number : numbers)
@@ -2301,7 +2386,8 @@ class Outliner
                 if (const uint32_t number = given[each]; holders_[number].is_needed)
                 {
                     const Term value = write(value_on_way(number, from, at), end_of(from));
-                    way.values.emplace_back(variable(number), value);
+                    way.values.push_back(
+                        {variable(number), value, list_sources_on_way(number, from, at)});
                 }
         };
         const size_t count = here.edges.size() + (here.leave != ModelNode::Leave::no);
@@ -2522,6 +2608,35 @@ bool is_same(const Signature::Parameter &parameter, const Outline::Variable &var
                            : variable.slot && uint64_t(*variable.slot) == parameter.distance;
 }
 
+void collect_sources(Outline &outline)
+{
+    std::unordered_map<Term, Outline::Variable *> by_term;
+    for (Outline::Variable &each : outline.variables)
+    {
+        each.sources.clear();
+        by_term.emplace(each.term, &each);
+    }
+    const auto add = [&](Term to, const std::vector<Outline::Source> &sources)
+    {
+        const auto found = by_term.find(to);
+        if (found == by_term.end())
+            return;
+        std::vector<Outline::Source> &all = found->second->sources;
+        for (const Outline::Source &each : sources)
+            if (std::find(all.begin(), all.end(), each) == all.end())
+                all.push_back(each);
+    };
+    for (const Outline::Node &node : outline.nodes)
+    {
+        for (const Outline::Statement &statement : node.statements)
+            for (size_t at = 0; at < statement.to.size(); ++at)
+                add(statement.to[at], statement.sources.at(at));
+        for (const Outline::Way &way : node.ways)
+            for (const Outline::Given &each : way.values)
+                add(each.to, each.sources);
+    }
+}
+
 std::vector<Place> list_results(const Outline &outline)
 {
     std::vector<Place> places;
@@ -2550,8 +2665,8 @@ std::vector<Term> list_terms(const Outline &outline)
         {
             add(way.condition);
             add(way.jump);
-            for (const auto &[to, value] : way.values)
-                add(value);
+            for (const Outline::Given &each : way.values)
+                add(each.value);
             for (const auto &[place, value] : way.results)
                 add(value);
         }

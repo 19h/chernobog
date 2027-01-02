@@ -151,6 +151,7 @@ the bits above it. When something uses the whole register, that one has a name o
 | Registers that are saved in the frame, and loaded from there at the end | They are the same for the caller |
 | Conditions after which everything is the same | Nothing depends on them. A condition stays when a loop ends with it and nothing limits the number of rounds |
 | Results of calls that nothing uses | The call itself stays |
+| Variables from which a loop only calculates their own next value | Nothing else uses them |
 | Registers of x87 and MMX at the end | No caller expects anything there, except for a number in ST(0). That one is left out, too, when the database has another type for the result |
 
 The numbers of stores and of conditions that are left out are counted.
@@ -268,6 +269,37 @@ followed, and from the search for [inputs](models.md#inputs-that-take-a-way) for
 no recording has. Before the last one, `unknown` only means that nobody has looked. A recording
 that does not fit has a problem, and the others are used.
 
+## Where values come from
+
+A variable of the text is no register. It can take the place of several registers, and
+one register can have several variables, one after the other. Each line that sets a
+variable therefore knows the instructions that have calculated this value, and where it
+is after them:
+
+| Value | Place |
+|---|---|
+| Of an expression, or on a way | The register that the instruction has written, when the instruction is over |
+| The result of a call | The register with the result, when the call has returned |
+| In the frame | What the instruction stores |
+| Of a parameter | Its register, when the function starts |
+
+A variable with fewer bits than the register has the lowest ones. A register is cut to as
+many bytes as the variable has. A store is shown as a whole.
+
+There is no place in these cases:
+
+- The instruction writes the register again before it is over. Nobody can see the value
+  then.
+- Several ways meet between the instruction and the line.
+- The store has only a part of the value, or another one has changed a part of it.
+- The text has the distance to an address in the frame, while the register has the
+  address.
+- No instruction writes the value alone, because it is a part of a longer calculation.
+- The variable counts the rounds of a loop.
+
+A loop that was [split](models.md) has several copies of an instruction, and all of them
+have its address. A recording then has the values of all copies together.
+
 ## Proof and assumptions
 
 **Assumed:** the same as for the [model](models.md#assumptions). The text has no assumptions of
@@ -295,7 +327,10 @@ each way, and another one no copies of memory from before a store. So the other 
 from memory are tested, too.
 
 The same runs count how often each line is executed. That has to be as often as the model
-executes the block of the line, or takes its ways. Labels are tested with two recordings of a
+executes the block of the line, or takes its ways. What a line gives to a variable has to
+be [where the text says](#where-values-come-from): in the register after the instruction,
+in the result of the call, or in what was stored. For this, the random functions have
+several instructions in each block. Labels are tested with two recordings of a
 program whose functions, arguments and counts are known, and in IDA with other programs: the
 functions for [recordings](../../reference/idc/recordings.md) count the same calls and
 instructions, and the first event of every line has to be in the function.
@@ -334,6 +369,8 @@ and a variable with another name changes nothing but this name.
 | Text | `src/symbolic/print/writer.cpp`, `src/symbolic/print/expression.cpp` |
 | Names and types, and the fields at an address | `src/symbolic/print/names.cpp`, `src/symbolic/print/paths.cpp` |
 | Assumptions in words | `src/symbolic/print/assumed.cpp` |
+| Lines for an address, for words and for a variable | `src/symbolic/print/find.cpp` |
+| What variables are in the program | `src/symbolic/print/variables.cpp` |
 | Views | `src/symbolic/print/view.cpp` |
 | Views in the background | `src/symbolic/work/view_job.cpp`, and `src/symbolic/ida/views.cpp` in IDA |
 | Labels of lines | `src/symbolic/work/label_job.cpp`, `src/symbolic/recordings/results.cpp`, `src/symbolic/recordings/view_labels.cpp` |

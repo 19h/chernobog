@@ -1,6 +1,7 @@
 #pragma once
 #include "names.hpp"
 #include "symbolic/explore/ways.hpp"
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <set>
@@ -44,6 +45,39 @@ struct Signature
 // - The stack pointer at the start is an input. Addresses in the frame are sums with it.
 struct Outline
 {
+    // An instruction that calculates a value, or gets it.
+    struct Source
+    {
+        uint64_t address = 0;
+        // The register that has it afterwards, or nothing when the instruction stores it.
+        std::optional<Place> place;
+        // For the result of a call: the instruction behind the call, where it is there.
+        std::optional<uint64_t> returned = std::nullopt;
+
+        bool operator==(const Source &other) const
+        {
+            return address == other.address && place == other.place && returned == other.returned;
+        }
+    };
+
+    // A variable gets a value.
+    struct Given
+    {
+        Term to = nullptr, value = nullptr;
+        // There can be others, and a number can have none.
+        std::vector<Source> sources = {};
+
+        // With any sources.
+        bool operator==(const Given &other) const { return to == other.to && value == other.value; }
+        // It stands for the other one, too.
+        void add_sources(const Given &other)
+        {
+            for (const Source &each : other.sources)
+                if (std::find(sources.begin(), sources.end(), each) == sources.end())
+                    sources.push_back(each);
+        }
+    };
+
     struct Variable
     {
         enum class Kind : uint8_t
@@ -59,6 +93,7 @@ struct Outline
             // From a call, or from elsewhere.
             result
         };
+
         Term term = nullptr;
         Kind kind = Kind::held;
         // Where the function has it: in a register, or at an address in the frame, as the
@@ -67,8 +102,8 @@ struct Outline
         std::optional<int64_t> slot;
         // Of a parameter: how the model calls it.
         std::string name;
-        // Instructions that write its value into a register, with that register.
-        std::vector<std::pair<uint64_t, Place>> sources = {};
+        // Those of everything that it gets. Counters and parameters have none.
+        std::vector<Source> sources = {};
     };
 
     struct Statement
@@ -88,6 +123,8 @@ struct Outline
         // The block of the code, and the step or `Step::none`.
         uint32_t block = 0, step = Step::none;
         std::vector<Term> to;
+        // Of each variable in `to`.
+        std::vector<std::vector<Source>> sources;
         // Of a call: the registers with the results in `to`.
         std::vector<Place> places;
         Term address = nullptr, value = nullptr;
@@ -112,7 +149,7 @@ struct Outline
         // Nothing for the only way.
         Term condition = nullptr;
         // What variables of the target get, all at once.
-        std::vector<std::pair<Term, Term>> values;
+        std::vector<Given> values;
         // The ways of the model that it stands for. Whenever execution takes this one, it takes
         // exactly one of them, and never otherwise.
         std::vector<Ways::Way> of;
@@ -162,6 +199,8 @@ struct Outline
     size_t older_memories = 0;
 };
 
+// Gives every variable the sources of its values. Call it when they have changed.
+void collect_sources(Outline &outline);
 // Whether a variable is this parameter, or a part of it.
 bool is_same(const Signature::Parameter &parameter, const Outline::Variable &variable);
 // All that occur in it, operands first.

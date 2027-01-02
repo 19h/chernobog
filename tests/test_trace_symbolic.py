@@ -133,6 +133,50 @@ class LabelTests(unittest.TestCase):
             )
 
 
+class VariableTests(unittest.TestCase):
+    def answer(self, kind, **members):
+        answer = {"variable": "v1", "type": "u32 ", "kind": kind, "set": [], "used": []}
+        return {**answer, "sources": [], **members}
+
+    def test_texts(self):
+        explain = symbolic.explain_variable
+        self.assertEqual(
+            explain(self.answer("result", set=[4], used=[5, 9])),
+            "v1 (u32) has the result of a call or of an instruction."
+            " Set in 1 line and used in 2 lines.",
+        )
+        self.assertEqual(
+            explain(self.answer("parameter", variable="data", type="u8 *", used=[3])),
+            "data (u8 *) comes from the caller. Used in 1 line.",
+        )
+        self.assertEqual(
+            explain(self.answer("frame", variable="buffer", type="")),
+            "buffer is a place in the frame of the function.",
+        )
+        self.assertEqual(len({explain(self.answer(kind)) for kind in symbolic.VARIABLES}), 6)
+
+    def test_places(self):
+        sources = [
+            {"address": "0x10", "of": "rax[0,4]:after", "lines": [3, 7]},
+            {"address": "0x20", "of": None, "lines": [7]},
+            {"address": "0x30", "of": "write", "lines": [9]},
+        ]
+        answer = self.answer("merged", sources=sources)
+        first, last = (
+            {"address": sources[at]["address"], "of": sources[at]["of"]} for at in (0, 2)
+        )
+        self.assertEqual(symbolic.variable_places(answer), [first, last])
+        self.assertEqual(symbolic.variable_places(answer, 7), [first])
+        self.assertEqual(symbolic.variable_places(answer, 9), [last])
+        self.assertEqual(symbolic.variable_places(answer, 4), [])
+
+    def test_short_texts(self):
+        self.assertEqual(symbolic.shorten("v1 = a & b;"), "v1 = a && b;")
+        text = symbolic.shorten("x" * 50 + " " + "y" * 50, 52)
+        self.assertEqual(text, "x" * 50 + "…")
+        self.assertEqual(symbolic.shorten("x" * 80), "x" * 80)
+
+
 class StatusTests(unittest.TestCase):
     def labels(self, stage, working=True):
         return {"working": working, "version": 1, "stage": stage}

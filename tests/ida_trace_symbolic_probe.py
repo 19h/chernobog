@@ -41,7 +41,15 @@ from trace_view_tools import (
 
 from chernobog_trace import ask, symbolic_view
 from chernobog_trace.question import TraceError, ask_view, call
-from chernobog_trace.symbolic import LABEL_TINT, LABELS, LINE_TINT, TINTS, line_text
+from chernobog_trace.symbolic import (
+    LABEL_TINT,
+    LABELS,
+    LINE_TINT,
+    TINTS,
+    explain_variable,
+    variable_places,
+    line_text,
+)
 from chernobog_trace.symbolic_table import ADDRESS, LABEL, TEXT
 from chernobog_trace.timeline_table import mix
 
@@ -146,9 +154,9 @@ class User:
         )
         QtWidgets.QApplication.sendEvent(viewport, event)
 
-    def choose(self, text):
-        """An entry of the menu for the current line."""
-        menu = self.window.make_menu(None)
+    def choose(self, text, token=None):
+        """An entry of the menu for the current line, and a token in it."""
+        menu = self.window.make_menu(token)
         for action in menu.actions():
             if action.text() == text:
                 require(action.isEnabled(), "the menu has %s" % text)
@@ -365,6 +373,67 @@ def check_marks(user):
     raise AssertionError("no line has a variable")
 
 
+def check_values(user, name, places):
+    """Whether the window "Observed Values" shows those at some places, and knows any."""
+    user.settle()
+    values = user.module.values
+    require(values.source.title.startswith(name + " in "), values.source.title)
+    wait_until(lambda: values.answer or values.message.text(), "the values of %s" % name)
+    require(values.answer, "%s: %s" % (name, values.message.text()))
+    require(values.source.places == places, "%s: %s" % (name, values.source.places))
+    rows = values.places.topLevelItemCount()
+    require(rows == len(places), "%d places for %s" % (rows, name))
+    return values.answer["known"] != 0
+
+
+def check_variables(user):
+    """What a variable is, where the text sets it, and which values it had."""
+    window, table = user.window, user.table
+    names = [
+        token[1] for line in user.lines() for token in line["tokens"] if token[0] == "variable"
+    ]
+    shown = lines = 0
+    for name in list(dict.fromkeys(names))[:20]:
+        token = ["variable", name]
+        row = user.click(name)
+        require(table.current_row() == row, "the line with %s" % name)
+        answer = ask_view("variable", window.view, variable=name)
+        text = window.details.text().split("\n")[-1]
+        require(text.startswith(name + " ") and text == explain_variable(answer), text)
+        if len(answer["set"]) == 1:
+            user.choose("Go to the line that sets %s" % name, token)
+            require(table.current_row() == answer["set"][0], "the line that sets %s" % name)
+        elif answer["set"]:
+            menu = window.make_menu(token)
+            part = next(each.menu() for each in menu.actions() if each.menu())
+            require(part.title() == "Lines that set %s" % name, part.title())
+            count = min(len(answer["set"]), symbolic_view.MOST_LINES)
+            for at in range(count):
+                part.actions()[at].trigger()
+                require(table.current_row() == answer["set"][at], "line %d for %s" % (at, name))
+        places = variable_places(answer)
+        if not places:
+            continue
+        user.choose("Show observed values of %s" % name, token)
+        shown += check_values(user, name, places)
+        # Lines can share all of them.
+        text = "Show observed values of %s from this line" % name
+        for row in answer["set"]:
+            here = variable_places(answer, row)
+            table.select_row(row)
+            user.settle()
+            offers = text in [each.text() for each in window.make_menu(token).actions()]
+            require(offers == bool(here and here != places), "line %d for %s" % (row, name))
+            if offers:
+                user.choose(text, token)
+                check_values(user, name, here)
+                lines += 1
+        require(window.start == user.window.start, "the function stays")
+    require(shown, "no variable had a value")
+    tell("%d variables with values, %d lines with their own places" % (shown, lines))
+    check_looks(user, "variable")
+
+
 def check_copies(user):
     window, table = user.window, user.table
     clipboard = QtWidgets.QApplication.clipboard()
@@ -529,6 +598,7 @@ def use_window():
     check_without_recordings(user, functions[0])
     check_recorded(user)
     check_marks(user)
+    check_variables(user)
     check_places(user, callee)
     check_events(user)
     check_following(user, functions)

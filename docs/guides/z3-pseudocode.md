@@ -93,8 +93,9 @@ what the recordings do not have.
 | *Stop* | Ends the work and keeps what is there |
 | *Find in the text* | `Enter` goes to the next line with these words. In the text, `F3` does the same, and `Shift+F3` goes to the line before |
 | *Save…* | Writes the whole text to a file |
+| Click on a variable | Marks it everywhere. The line below the text tells what it is, and how many lines set and use it |
 | Double click | On the name of a function, shows that function here. Anywhere else, goes to the code |
-| Context menu | The disassembly, the pseudocode, the first execution, all executions and the values at this line |
+| Context menu | The disassembly, the pseudocode, the first execution, all executions and the values at this line. For a variable, also the lines that set it, and [the values that it had](#values-of-a-variable) |
 
 A function that takes longer than two seconds gets a quick text first. The full one
 replaces it. The work goes on in the background, except for the microcode, which
@@ -103,6 +104,19 @@ Hex-Rays generates in the main thread of IDA.
 After 20 seconds the work ends. A text that is not complete then says so in its first
 line. It has the same meaning as a complete one, but it can be longer than necessary,
 and it can contain ways that are impossible.
+
+## Values of a variable
+
+*Show observed values of v1* in the context menu opens the window
+[*Observed Values*](recordings/state.md#values) with all instructions that give the
+variable a value, and the values there in the active recording. When several lines set
+the variable, *from this line* leaves only the instructions of the selected line.
+
+A variable is no register. It can be in several of them, or in the frame, so the window
+can list places with different registers. Counters of loops and distances to an address
+are in no register. The entry is gray for them, and without a recording.
+[Where values come from](../specifications/symbolic/text.md#where-values-come-from) has
+the rules.
 
 ## From a script
 

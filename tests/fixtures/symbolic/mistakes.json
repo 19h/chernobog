@@ -1437,8 +1437,8 @@
   {
     "name": "a variable changes before another one reads it",
     "file": "src/symbolic/print/writer.cpp",
-    "old": "                    is_read |= other != next && reads[other].count(values[next].first) != 0;",
-    "new": "                    is_read |= other < next && reads[other].count(values[next].first) != 0;",
+    "old": "                    is_read |= other != next && reads[other].count(values[next].to) != 0;",
+    "new": "                    is_read |= other < next && reads[other].count(values[next].to) != 0;",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -1913,22 +1913,22 @@
   {
     "name": "a name belongs to all variables in its register",
     "file": "src/symbolic/print/writer.cpp",
-    "old": "{ return source.first == each.address && source.second.overlaps(each.place); }",
-    "new": "{ return source.second.overlaps(each.place); }",
+    "old": "return source.address == each.address &&",
+    "new": "return",
     "tests": ["chernobog_symbolic_expected_tests"]
   },
   {
     "name": "a name belongs to all registers that an instruction writes",
     "file": "src/symbolic/print/writer.cpp",
-    "old": "{ return source.first == each.address && source.second.overlaps(each.place); }",
-    "new": "{ return source.first == each.address; }",
+    "old": "source.place->overlaps(each.place);",
+    "new": "true;",
     "tests": ["chernobog_symbolic_expected_tests"]
   },
   {
     "name": "a name can be empty",
     "file": "src/symbolic/print/writer.cpp",
-    "old": "            if (!each.name.empty() &&\n",
-    "new": "            if (\n",
+    "old": "            if (!each.name.empty() && std::any_of(",
+    "new": "            if (std::any_of(",
     "tests": ["chernobog_symbolic_expected_tests"]
   },
   {
@@ -1969,16 +1969,184 @@
   {
     "name": "values that meet come from no instruction",
     "file": "src/symbolic/print/outline.cpp",
-    "old": "                if (const std::optional<Source> last = find_last_source(from, *holder.place))\n                    add(*last);",
-    "new": "                (void)from, (void)at;",
-    "tests": ["chernobog_symbolic_expected_tests"]
+    "old": "            if (std::optional<Source> last = find_last_source(from, holder))",
+    "new": "            if (std::optional<Source> last; last)",
+    "tests": ["chernobog_symbolic_expected_tests", "chernobog_symbolic_explore_tests"]
   },
   {
     "name": "the first instruction for a register decides about its value at the end",
     "file": "src/symbolic/print/outline.cpp",
-    "old": "                if (each.place.overlaps(place))\n                    last = {node, each.step, each.place};",
-    "new": "                if (each.place.overlaps(place) && !last)\n                    last = {node, each.step, each.place};",
+    "old": "            if (each.place.overlaps(*holder.place))\n                last = {node, each.step, each.place, false};",
+    "new": "            if (each.place.overlaps(*holder.place) && !last)\n                last = {node, each.step, each.place, false};",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what a call leaves comes before all registers that were written",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                if (changed.overlaps(*holder.place) && (!last || last->step < effect.step))",
+    "new": "                if (changed.overlaps(*holder.place) && !last)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value that the instruction changes again is in the register",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        { return step > source.step && step < end && place.overlaps(*source.place); };",
+    "new": "        { return step > end && step < end && place.overlaps(*source.place); };",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a place in the frame has everything when one byte was stored",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                effect.address == holder.slot && effect.value->bits >= value->bits &&\n                t_.extract(effect.value, 0, value->bits) == value)",
+    "new": "                effect.address == holder.slot && value)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a register has the distance and not the address",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        if (holder.kind == Outline::Variable::Kind::merged && !is_distance &&",
+    "new": "        if (holder.kind == Outline::Variable::Kind::merged &&",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value on a way is in the register of its last part",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                last->place = holder.place;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "values have the place of the first one of several ways",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (ways.empty() || std::any_of(ways.begin(), ways.end(), [&](const auto &each)\n                                            { return each.first != ways[0].first; }))",
+    "new": "            if (ways.empty())",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "all results of a call are in the first register",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                if (value == holder.term)\n                    add_source({holder.point.node, call.step, place, true}, result);",
+    "new": "                if (value && result.empty())\n                    add_source({holder.point.node, call.step, place, true}, result);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "results of a call keep the places of those that are gone",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                                statement.sources.erase(statement.sources.begin() +\n                                                        ptrdiff_t(result));",
+    "new": "                                statement.sources.pop_back();",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "two ways that become one have the instructions of the first",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            each.add_sources(*found);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a value that moves forgets its instruction",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                statement.sources = {std::move(each.sources)};",
+    "new": "                statement.sources = {{{1, std::nullopt}}};",
     "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a variable that only counts on for itself is used",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                if (after.has(number_of(each.to)))\n                    add_inputs(each.value, used);",
+    "new": "                add_inputs(each.value, used);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "ways in one line have the instructions of the last one",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                    found->add_sources(given);",
+    "new": "                    (void)found;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a list of results has the instructions of the first one",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            line.given.push_back({to[at], statement.value, receiver.sources[at]});",
+    "new": "            line.given.push_back({to[at], statement.value, receiver.sources[0]});",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a small variable has the whole register",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "    place.size = std::min(place.size, (bits + 7u) / 8u);",
+    "new": "    (void)bits;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a result is there before the call returns",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "        name += source.returned ? \":returned\" : \":after\";",
+    "new": "        name += \":after\";",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a result is at the call",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "source.returned.value_or(source.address)",
+    "new": "source.address",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an instruction gives a value only to its first line",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "                if (same->lines.empty() || same->lines.back() != line)",
+    "new": "                if (same->lines.empty())",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody knows the register of a parameter",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "        if (variable.kind == Outline::Variable::Kind::parameter && variable.place)",
+    "new": "        if (variable.kind == Outline::Variable::Kind::merged && variable.place)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an address in front of an equal sign gets a value",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "    return is_begin && last + 1 < tokens.size()",
+    "new": "    return (is_begin || true) && last + 1 < tokens.size()",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "only the last variable of a list gets a value",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "    while (last + 2 < tokens.size() && is_listed(last + 1, last + 2))\n        last += 2;",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "only the first variable of a list gets a value",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "    while (first >= 2 && is_listed(first - 1, first - 2))\n        first -= 2;",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a line that sets a variable does not read it",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "        if (is_used)\n",
+    "new": "        if (is_used && !is_set)\n",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a declaration reads a variable",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "        const bool declares = is_declaration(text.lines[at]);",
+    "new": "        const bool declares = text.lines[at].is_start;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a view keeps terms that are gone",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "        line.given.clear();",
+    "new": "        line.ways = line.ways;",
+    "tests": ["chernobog_symbolic_job_tests"]
   },
   {
     "name": "a load is anything on a way where memory can still get its state",
@@ -2389,15 +2557,15 @@
   {
     "name": "a statement is executed as often as the first one",
     "file": "src/symbolic/print/writer.cpp",
-    "old": "                   statement.block);",
-    "new": "                   0);",
+    "old": "        give_block(line, statement.block);",
+    "new": "        give_block(line, 0);",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
     "name": "nobody knows how often a variable gets its next value",
     "file": "src/symbolic/print/writer.cpp",
-    "old": "            add(indent, std::move(left), address_of_end(shape.node)).ways =\n                list_model_ways(shape.node, shape.ways[0]);",
-    "new": "            add(indent, std::move(left), address_of_end(shape.node));",
+    "old": "            line.ways = list_model_ways(shape.node, shape.ways[0]);\n",
+    "new": "",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {

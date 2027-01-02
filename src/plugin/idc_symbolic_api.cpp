@@ -363,6 +363,48 @@ void find_place(uint64_t number, trace::Options &given, Value &answer)
     answer.set("line", line ? Value::number(*line) : Value());
 }
 
+Value list_numbers(const std::vector<size_t> &numbers)
+{
+    Value list = Value::list();
+    for (size_t each : numbers)
+        list.push(Value::number(each));
+    return list;
+}
+
+// What a variable of the newest text is, and where it gets its value.
+void describe_variable(uint64_t number, trace::Options &given, Value &answer)
+{
+    const std::optional<std::string> name = given.text("variable");
+    if (!name)
+        throw std::invalid_argument("\"variable\" has to have the name of one");
+    given.finish();
+    symbolic::OpenView &view = symbolic::find_view(number);
+    const symbolic::ViewJob::Shown *shown = view.job().shown();
+    const auto lines = shown ? symbolic::find_variable(shown->text, *name) : std::nullopt;
+    if (!lines)
+        throw std::invalid_argument("the text has no variable \"" + *name + "\"");
+    answer.set("version", Value::number(view.version()));
+    answer.set("variable", Value::text(*name));
+    answer.set("type", Value::text(lines->type));
+    answer.set("set", list_numbers(lines->set));
+    answer.set("used", list_numbers(lines->used));
+    Value sources = Value::list();
+    const auto note = shown->variables.find(*name);
+    const bool is_known = note != shown->variables.end();
+    // Without a note, it is a place in the frame that has a name.
+    answer.set("kind", Value::text(is_known ? symbolic::name_of(note->second.kind) : "frame"));
+    if (is_known)
+        for (const symbolic::VariableNote::Source &each : note->second.sources)
+        {
+            Value entry = Value::object();
+            entry.set("address", Value::address(each.address));
+            entry.set("of", each.of.empty() ? Value() : Value::text(each.of));
+            entry.set("lines", list_numbers(each.lines));
+            sources.push(std::move(entry));
+        }
+    answer.set("sources", std::move(sources));
+}
+
 // Those that somebody has named, or all that can be used. `omitted` says why others are missing.
 std::vector<trace::NumberedRecording>
 choose_recordings(const std::optional<std::vector<uint64_t>> &chosen,
@@ -558,6 +600,9 @@ const idc_entry_t symbolic_entries[] = {
     {"chernobog_symbolic_status", answer<describe_view>, args_number,
      "chernobog_symbolic_status(view)",
      "How far a view is. The work needs this call again and again for names"},
+    {"chernobog_symbolic_variable", answer_with<describe_variable>, args_number_options,
+     "chernobog_symbolic_variable(view, options)",
+     "What a variable of a view is, and where it gets its value", true},
 };
 const size_t symbolic_entry_count = sizeof symbolic_entries / sizeof symbolic_entries[0];
 } // namespace chernobog::idc

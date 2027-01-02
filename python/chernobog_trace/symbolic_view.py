@@ -19,11 +19,14 @@ from .symbolic import (
     compared_text,
     contradiction_texts,
     explain_label,
+    explain_variable,
     line_text,
     omission_texts,
     problem_text,
     progress_text,
+    shorten,
     summary_text,
+    variable_places,
 )
 from .symbolic_table import LineTable
 from .texts import count_text, file_name, number_text
@@ -50,11 +53,14 @@ SHORT = 1000
 PART = 10000
 # Contradictions that are shown.
 MOST_NOTES = 4
+# Lines in a menu.
+MOST_LINES = 20
 MOST_STEPS = 100
 
 
 class SymbolicWindow(TraceWindow):
-    """`windows` opens the other ones: `show_event`, `show_address` and `show_values`."""
+    """`windows` opens the other ones: it has `show_event`, `show_address`, `show_values` and
+    `show_values_at`."""
 
     title = TITLE
     # The text does not depend on any recording.
@@ -77,6 +83,9 @@ class SymbolicWindow(TraceWindow):
         self.evidence = None
         # Of the text and the labels in the table.
         self.version = self.label_version = 0
+        # The last variable somebody wanted to know about: the version of the text and its name,
+        # and the answer.
+        self.variable = None
         # Where the text shall be shown when there is one.
         self.wanted = None
         self.limit = LIMIT
@@ -404,7 +413,25 @@ class SymbolicWindow(TraceWindow):
         elif len(rows) > 1:
             self.details.setText("%s selected" % count_text(len(rows), "line"))
         else:
-            self.details.setText(explain_label(line.get("label"), self.name_recording))
+            texts = [explain_label(line.get("label"), self.name_recording)]
+            variable = self.find_variable(self.table.marked)
+            if variable:
+                texts.append(explain_variable(variable))
+            self.details.setText("\n".join(text for text in texts if text))
+
+    def find_variable(self, token):
+        """What is known about a token when it is a variable of this text, or nothing."""
+        if not token or token[0] != "variable" or self.view is None:
+            return None
+        wanted = self.version, token[1]
+        if self.variable is None or self.variable[0] != wanted:
+            try:
+                answer = ask_view("variable", self.view, variable=token[1])
+            except TraceError:
+                # A newer text can have other variables.
+                answer = None
+            self.variable = wanted, answer
+        return self.variable[1]
 
     # ---- What the user does ----
 
@@ -434,6 +461,10 @@ class SymbolicWindow(TraceWindow):
                 add_action(menu, text, lambda: self.show_function(target))
             text = "Show %s in the disassembly" % token[1]
             add_action(menu, text, lambda: show_in_disassembly(target, True))
+            menu.addSeparator()
+        variable = self.find_variable(token)
+        if variable:
+            self.add_variable(menu, variable)
             menu.addSeparator()
         for text, show in (
             ("Show the code in the disassembly", show_in_disassembly),
@@ -472,6 +503,34 @@ class SymbolicWindow(TraceWindow):
         add_action(menu, "Copy the whole text", self.copy_all)
         add_action(menu, "Save the text…", self.save)
         return menu
+
+    def add_variable(self, menu, variable):
+        """Where a variable gets its value, in the text and in recordings."""
+        name, lines = variable["variable"], variable["set"]
+        if len(lines) > 1:
+            part = menu.addMenu("Lines that set %s" % name)
+            for row in lines[:MOST_LINES]:
+                text = shorten(line_text(self.table.lines.line(row)).strip())
+                add_action(part, text, lambda row=row: self.table.select_row(row))
+            if len(lines) > MOST_LINES:
+                rest = "and %s more" % number_text(len(lines) - MOST_LINES)
+                add_action(part, rest, None, is_enabled=False)
+        elif lines:
+            text = "Go to the line that sets %s" % name
+            add_action(menu, text, lambda: self.table.select_row(lines[0]))
+        places = variable_places(variable)
+        here = variable_places(variable, self.table.current_row())
+        choices = [("Show observed values of %s", places)]
+        if here and here != places:
+            choices.append(("Show observed values of %s from this line", here))
+        title = "%s in %s" % (name, ida_funcs.get_func_name(self.start))
+        for text, chosen in choices:
+            add_action(
+                menu,
+                text % name,
+                lambda chosen=chosen: self.windows.show_values_at(title, chosen, self.start),
+                is_enabled=bool(chosen) and self.hub.current_event() is not None,
+            )
 
     def search(self, is_forward):
         """Goes to the next line with the text, or to the one before."""

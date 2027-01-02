@@ -146,6 +146,19 @@ class ValuesWindow(StateWindow):
         self.take_place(place, what, function)
         self.on_change()
 
+    def show_places_of(self, title, places, function):
+        """Shows the values of something that gets them at several instructions, all together.
+
+        Each place has the "address" of an instruction, and "of" for what has the value there.
+        """
+        first = places[0]
+        self.take_place({"address": first["address"]}, first["of"], function)
+        if len(places) > 1:
+            self.address.clear()
+            self.what.setEditText("")
+        self.source = Source(title, places)
+        self.on_change()
+
     def take_place(self, place, what, function):
         name, address = next(iter(place.items()))
         text = location_text(int(address, 16)) if name == "address" else ""
@@ -194,7 +207,8 @@ class ValuesWindow(StateWindow):
             self.take_variable(spot.function, spot.variable)
             return True
         # A variable has no value at a single instruction.
-        if spot.code is None or (chosen and not spot.register):
+        is_variable = bool(chosen) or bool(self.source and len(self.source.places) > 1)
+        if spot.code is None or (is_variable and not spot.register):
             return False
         what = next_what("" if chosen else self.what.currentText().strip(), spot.register)
         place = {"address": "%#x" % spot.code, "of": what}
@@ -425,8 +439,7 @@ class ValuesWindow(StateWindow):
                 for entry in variable["definitions"]
             ]
         else:
-            place = self.source.places[0]
-            rows = [("", place.get("address"), place["of"], "")]
+            rows = [("", place.get("address"), place["of"], "") for place in self.source.places]
         for line, address, what, problem in rows:
             where = location_text(int(address, 16)) or address if address else ""
             texts = [line, where, what, sentence(problem) if problem else ""]

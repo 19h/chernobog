@@ -10,6 +10,14 @@ namespace
 using Kind = Outline::Variable::Kind;
 using Statement = Outline::Statement;
 using Way = Outline::Way;
+using Given = Outline::Given;
+
+Given *find_given(Way &way, Term to)
+{
+    const auto found = std::find_if(way.values.begin(), way.values.end(),
+                                    [&](const Given &each) { return each.to == to; });
+    return found == way.values.end() ? nullptr : &*found;
+}
 
 // Replaces variables in terms.
 class Replacer
@@ -110,6 +118,7 @@ class Tidier
         clear_unused_nodes();
         correct_copied_ways();
         keep_used_variables();
+        collect_sources(o_);
         return has_all;
     }
 
@@ -171,8 +180,8 @@ class Tidier
     template <typename Visit> static void for_each_term(Way &way, const Visit &visit)
     {
         visit(way.condition);
-        for (auto &[to, value] : way.values)
-            visit(value);
+        for (Given &each : way.values)
+            visit(each.value);
         for (auto &[place, value] : way.results)
             visit(value);
         visit(way.jump);
@@ -192,19 +201,6 @@ class Tidier
     {
         Replacer replace(t_, by);
         for_each_term([&](Term &term) { term = replace(term); });
-        // The instructions that give them their values are those of both then.
-        std::unordered_map<Term, size_t> known;
-        for (size_t at = 0; at < o_.variables.size(); ++at)
-            known.emplace(o_.variables[at].term, at);
-        for (const Outline::Variable &old : o_.variables)
-            if (const auto to = by.find(old.term); to != by.end())
-                if (const auto found = known.find(to->second); found != known.end())
-                    for (const auto &each : old.sources)
-                    {
-                        auto &all = o_.variables[found->second].sources;
-                        if (std::find(all.begin(), all.end(), each) == all.end())
-                            all.push_back(each);
-                    }
         const auto find = [&](Term &term)
         {
             if (const auto found = by.find(term); found != by.end())
@@ -215,8 +211,8 @@ class Tidier
             for (Statement &statement : o_.nodes[node].statements)
                 std::for_each(statement.to.begin(), statement.to.end(), find);
             for (Way &way : o_.nodes[node].ways)
-                for (auto &[to, value] : way.values)
-                    find(to);
+                for (Given &each : way.values)
+                    find(each.to);
         }
     }
 
@@ -282,7 +278,10 @@ class Tidier
     {
         if (!way.values.empty() && !after.values.empty())
             throw std::logic_error("two ways in a row give values to variables");
-        Replacer replace(t_, {way.values.begin(), way.values.end()});
+        std::unordered_map<Term, Term> by;
+        for (const Given &each : way.values)
+            by.emplace(each.to, each.value);
+        Replacer replace(t_, std::move(by));
         for (const auto &[place, value] : after.results)
             way.results.emplace_back(place, replace(value));
         way.jump = replace(after.jump);
@@ -410,14 +409,14 @@ class Tidier
             return t_.choose(way.condition, a, b);
         };
         Way result = way;
-        for (auto &[to, value] : result.values)
+        for (Given &each : result.values)
         {
-            const auto found =
-                std::find_if(other.values.begin(), other.values.end(),
-                             [name = to](const auto &each) { return each.first == name; });
+            const auto found = std::find_if(other.values.begin(), other.values.end(),
+                                            [&](const Given &same) { return same.to == each.to; });
             if (found == other.values.end())
                 return false;
-            value = choose(value, found->second);
+            each.value = choose(each.value, found->value);
+            each.add_sources(*found);
         }
         for (size_t at = 0; at < result.results.size(); ++at)
         {
@@ -480,6 +479,8 @@ class Tidier
                     }
                     same->condition = t_.bit_or(same->condition, each.condition);
                     same->of.insert(same->of.end(), each.of.begin(), each.of.end());
+                    for (size_t number = 0; number < each.values.size(); ++number)
+                        same->values[number].add_sources(each.values[number]);
                 }
                 ways_to_[target] = 0;
                 if (ways.size() == 1)
@@ -503,27 +504,30 @@ class Tidier
     bool join_equal_variables()
     {
         std::unordered_map<Term, Term> by;
-        std::map<uint32_t, std::vector<const Way *>> ways_to;
+        std::map<uint32_t, std::vector<Way *>> ways_to;
         for (uint32_t node : order_)
-            for (const Way &way : o_.nodes[node].ways)
+            for (Way &way : o_.nodes[node].ways)
                 if (way.target != Way::outside)
                     ways_to[way.target].push_back(&way);
         for (const auto &[node, ways] : ways_to)
         {
             std::map<std::vector<Term>, Term> found;
-            for (const auto &[to, first] : ways[0]->values)
+            for (const Given &first : ways[0]->values)
             {
+                const Term to = first.to;
                 std::vector<Term> values;
-                for (const Way *way : ways)
-                    for (const auto &[other, value] : way->values)
-                        if (other == to)
-                            values.push_back(value);
+                for (Way *way : ways)
+                    if (const Given *const given = find_given(*way, to))
+                        values.push_back(given->value);
                 if (values.size() != ways.size())
                     continue;
                 // The size belongs to it, because numbers of any size can be the same.
                 const auto [same, is_new] = found.emplace(std::move(values), to);
-                if (!is_new && same->second->bits == to->bits)
-                    by[to] = same->second;
+                if (is_new || same->second->bits != to->bits)
+                    continue;
+                by[to] = same->second;
+                for (Way *way : ways)
+                    find_given(*way, same->second)->add_sources(*find_given(*way, to));
             }
         }
         if (by.empty())
@@ -531,8 +535,8 @@ class Tidier
         for (uint32_t node : order_)
             for (Way &way : o_.nodes[node].ways)
                 way.values.erase(std::remove_if(way.values.begin(), way.values.end(),
-                                                [&](const auto &each)
-                                                { return by.count(each.first) != 0; }),
+                                                [&](const Given &each)
+                                                { return by.count(each.to) != 0; }),
                                  way.values.end());
         replace_variables(by);
         return true;
@@ -577,7 +581,8 @@ class Tidier
     {
         return way.target == Way::outside ? Variables{} : live[way.target];
     }
-    // Before a way is chosen. `visit` gets what is used after each way.
+    // Before a way is chosen. `visit` gets what is used after each way. What a variable gets is
+    // only used when something uses the variable: one that only counts on for itself is not.
     template <typename Visit>
     Variables find_live_at_end(Outline::Node &node, const std::vector<Variables> &live,
                                const Visit &visit)
@@ -587,14 +592,30 @@ class Tidier
         {
             Variables after = find_live_after(way, live);
             visit(way, after);
-            for (const auto &[to, value] : way.values)
-                after.erase(number_of(to));
-            for_each_term(way, [&](Term &term) { add_inputs(term, after); });
+            Variables used;
+            for (const Given &each : way.values)
+                if (after.has(number_of(each.to)))
+                    add_inputs(each.value, used);
+            for (const Given &each : way.values)
+                after.erase(number_of(each.to));
+            add_inputs(way.condition, after);
+            for (const auto &[place, value] : way.results)
+                add_inputs(value, after);
+            add_inputs(way.jump, after);
+            all.insert(used);
             all.insert(after);
         }
         return all;
     }
 
+    // Whether it only gives values to variables, and nothing uses them. A call does more.
+    bool is_unused(const Statement &statement, const Variables &after)
+    {
+        return (statement.kind == Statement::Kind::assign ||
+                statement.kind == Statement::Kind::obtain) &&
+               std::none_of(statement.to.begin(), statement.to.end(),
+                            [&](Term to) { return after.has(number_of(to)); });
+    }
     // The variables whose value something uses after the start of each node.
     std::vector<Variables> find_live()
     {
@@ -609,6 +630,8 @@ class Tidier
                 for (size_t number = node.statements.size(); number-- > 0;)
                 {
                     Statement &statement = node.statements[number];
+                    if (is_unused(statement, now))
+                        continue;
                     for (Term to : statement.to)
                         now.erase(number_of(to));
                     for_each_term(statement, [&](Term &term) { add_inputs(term, now); });
@@ -637,8 +660,8 @@ class Tidier
                     node, live,
                     [&](Way &way, const Variables &after)
                     {
-                        const auto is_unused = [&](const std::pair<Term, Term> &each)
-                        { return !after.has(number_of(each.first)) || each.first == each.second; };
+                        const auto is_unused = [&](const Given &each)
+                        { return !after.has(number_of(each.to)) || each.to == each.value; };
                         const auto end =
                             std::remove_if(way.values.begin(), way.values.end(), is_unused);
                         is_changed = is_changed || end != way.values.end();
@@ -647,22 +670,21 @@ class Tidier
                 for (size_t at = node.statements.size(); at-- > 0;)
                 {
                     Statement &statement = node.statements[at];
-                    const bool has_all = statement.kind != Statement::Kind::call;
-                    const auto is_unused = [&](Term to) { return !now.has(number_of(to)); };
-                    if (!has_all)
+                    if (statement.kind == Statement::Kind::call)
                     {
                         for (size_t result = statement.to.size(); result-- > 0;)
-                            if (is_unused(statement.to[result]))
+                            if (!now.has(number_of(statement.to[result])))
                             {
                                 statement.to.erase(statement.to.begin() + ptrdiff_t(result));
+                                statement.sources.erase(statement.sources.begin() +
+                                                        ptrdiff_t(result));
                                 statement.places.erase(statement.places.begin() +
                                                        ptrdiff_t(result));
                             }
                     }
-                    else if (statement.kind != Statement::Kind::store &&
-                             (std::all_of(statement.to.begin(), statement.to.end(), is_unused) ||
-                              (statement.kind == Statement::Kind::assign &&
-                               statement.value == statement.to[0])))
+                    else if (is_unused(statement, now) ||
+                             (statement.kind == Statement::Kind::assign &&
+                              statement.value == statement.to[0]))
                     {
                         node.statements.erase(node.statements.begin() + ptrdiff_t(at));
                         is_changed = true;
@@ -728,10 +750,10 @@ class Tidier
             Variables now = find_live_at_end(node, live,
                                              [&](Way &way, const Variables &after)
                                              {
-                                                 for (const auto &[to, value] : way.values)
+                                                 for (const Given &each : way.values)
                                                  {
-                                                     give(to, value, after);
-                                                     copies.push_back({depth, to, value});
+                                                     give(each.to, each.value, after);
+                                                     copies.push_back({depth, each.to, each.value});
                                                  }
                                              });
             for (size_t at = node.statements.size(); at-- > 0;)
@@ -916,8 +938,8 @@ class Tidier
                     use_all(way.jump);
                     for (auto &[place, value] : way.results)
                         use_all(value);
-                    for (auto &[to, value] : way.values)
-                        use(value, used[to]);
+                    for (const Given &each : way.values)
+                        use(each.value, used[each.to]);
                 }
             }
         }
@@ -962,8 +984,8 @@ class Tidier
                     statement.places[at].size = statement.to[at]->bits / 8u;
             }
             for (Way &way : o_.nodes[number].ways)
-                for (auto &[to, value] : way.values)
-                    shorten(to, &value);
+                for (Given &each : way.values)
+                    shorten(each.to, &each.value);
         }
     }
 
@@ -980,8 +1002,8 @@ class Tidier
                 // What gets another value on the way or in the node.
                 Variables changed;
                 bool has_effects = false;
-                for (const auto &[to, value] : way.values)
-                    changed.insert(number_of(to));
+                for (const Given &each : way.values)
+                    changed.insert(number_of(each.to));
                 for (const Statement &statement : next.statements)
                 {
                     for (Term to : statement.to)
@@ -989,9 +1011,9 @@ class Tidier
                     has_effects = has_effects || statement.kind != Statement::Kind::assign;
                 }
                 std::unordered_map<Term, Term> by;
-                for (const std::pair<Term, Term> &given : way.values)
+                for (const Given &given : way.values)
                 {
-                    const Term to = given.first, value = given.second;
+                    const Term to = given.to, value = given.value;
                     const std::vector<Term> all = list_terms({value});
                     const bool has_load = std::any_of(all.begin(), all.end(), [](Term each)
                                                       { return each->op == Op::load; });
@@ -1035,8 +1057,8 @@ class Tidier
                 for (Way &each : next.ways)
                     for_each_term(each, move);
                 way.values.erase(std::remove_if(way.values.begin(), way.values.end(),
-                                                [&](const auto &each)
-                                                { return by.count(each.first) != 0; }),
+                                                [&](const Given &each)
+                                                { return by.count(each.to) != 0; }),
                                  way.values.end());
             }
     }
@@ -1070,28 +1092,32 @@ class Tidier
             Way &back = node.ways[node.ways[0].target == head ? 0 : 1];
             Way &leave = node.ways[node.ways[0].target == head ? 1 : 0];
             if (!leaves(leave) || !leave.values.empty() ||
-                std::any_of(back.values.begin(), back.values.end(), [&](const auto &each)
-                            { return live[leave.target].has(number_of(each.first)); }))
+                std::any_of(back.values.begin(), back.values.end(), [&](const Given &each)
+                            { return live[leave.target].has(number_of(each.to)); }))
                 continue;
             // What is known about the bits of a variable is true in each round, and not for what
             // it has after the last one.
             std::unordered_map<Term, Term> wide;
-            for (const auto &[to, value] : back.values)
+            for (const Given &each : back.values)
+            {
+                const Term to = each.to, value = each.value;
                 if (const uint64_t zeros = to->zeros & value->zeros, ones = to->ones & value->ones;
                     zeros != to->zeros || ones != to->ones)
                     wide.emplace(to, make_like(to, to->bits, zeros, ones));
+            }
             if (!wide.empty())
             {
                 replace_variables(wide);
                 live = find_live();
             }
-            std::vector<std::pair<Term, Term>> values = back.values;
+            std::vector<Given> values = back.values;
             if (!sort_values(values))
                 continue;
             // What the condition says about the new values.
             std::unordered_map<Term, Term> by;
-            for (const auto &[to, value] : values)
+            for (const Given &each : values)
             {
+                const Term to = each.to, value = each.value;
                 if (value->op == Op::number || value->op == Op::input)
                     continue;
                 by.emplace(value, to);
@@ -1104,8 +1130,9 @@ class Tidier
             {
                 // With a mark for each new value, to see whether an old one is left.
                 std::unordered_map<Term, Term> marked, names;
-                for (const auto &[to, value] : values)
+                for (const Given &each : values)
                 {
+                    const Term to = each.to;
                     const Term mark = to->bits <= 64 ? t_.input(t_.name_of(to) + "+", to->bits,
                                                                 to->zeros, to->ones)
                                                      : t_.input(t_.name_of(to) + "+", to->bits);
@@ -1126,12 +1153,13 @@ class Tidier
             const Term stays = rewrite(back.condition), goes = rewrite(leave.condition);
             if (!stays || !goes)
                 continue;
-            for (const auto &[to, value] : values)
+            for (Given &each : values)
             {
                 Statement &statement = node.statements.emplace_back();
                 statement.block = node.block;
-                statement.to = {to};
-                statement.value = value;
+                statement.to = {each.to};
+                statement.sources = {std::move(each.sources)};
+                statement.value = each.value;
             }
             back.values.clear();
             back.condition = stays;
@@ -1141,25 +1169,24 @@ class Tidier
 
     // Puts values into an order in which each variable gets its new one after the last use of
     // the old one. Returns false when there is none.
-    bool sort_values(std::vector<std::pair<Term, Term>> &values)
+    bool sort_values(std::vector<Given> &values)
     {
-        std::vector<std::pair<Term, Term>> sorted;
+        std::vector<Given> sorted;
         while (!values.empty())
         {
-            const auto next =
-                std::find_if(values.begin(), values.end(),
-                             [&](const auto &each)
-                             {
-                                 return std::none_of(values.begin(), values.end(),
-                                                     [&](const auto &other)
-                                                     {
-                                                         const std::vector<Term> &all =
-                                                             list_inputs(other.second);
-                                                         return other.first != each.first &&
-                                                                std::find(all.begin(), all.end(),
-                                                                          each.first) != all.end();
-                                                     });
-                             });
+            const auto next = std::find_if(
+                values.begin(), values.end(),
+                [&](const Given &each)
+                {
+                    return std::none_of(values.begin(), values.end(),
+                                        [&](const Given &other)
+                                        {
+                                            const std::vector<Term> &all = list_inputs(other.value);
+                                            return other.to != each.to &&
+                                                   std::find(all.begin(), all.end(), each.to) !=
+                                                       all.end();
+                                        });
+                });
             if (next == values.end())
                 return false;
             sorted.push_back(*next);
@@ -1210,8 +1237,8 @@ class Tidier
             }
             for (Way &way : o_.nodes[number].ways)
             {
-                for (const auto &[to, value] : way.values)
-                    keep(to);
+                for (const Given &each : way.values)
+                    keep(each.to);
                 for_each_term(way, keep_all);
             }
         }

@@ -231,9 +231,14 @@ def test_answers(functions):
         answer = second.find(**options)
         check(answer.get("error", {}).get("code") == "invalid", "options of a search: %s" % options)
     check(second.find(text="")["line"] is None, "no words")
-    for what in ("status", "lines", "cancel", "close", "find"):
+    for options in ({}, {"variable": ""}, {"variable": "no such name"}, {"variable": 1}):
+        text = json.dumps(json.dumps(options))
+        answer = ask("chernobog_symbolic_variable(%d, %s)" % (second.number, text))[0]
+        check(answer.get("error", {}).get("code") == "invalid", "options of a name: %s" % options)
+    for what in ("status", "lines", "cancel", "close", "find", "variable"):
         for number in (first.number, 0, second.number + (1 << 32)):
-            more = ', "{\\"text\\": \\"a\\"}"' if what == "find" else ""
+            option = {"find": "text", "variable": "variable"}.get(what)
+            more = ', "{\\"%s\\": \\"a\\"}"' % option if option else ""
             answer = ask("chernobog_symbolic_%s(%d%s)" % (what, number, more))[0]
             check(
                 answer.get("error", {}).get("code") == "invalid",

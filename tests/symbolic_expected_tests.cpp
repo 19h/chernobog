@@ -8,7 +8,9 @@
 #include "symbolic/code/text.hpp"
 #include "symbolic/explore/describe.hpp"
 #include "symbolic/print/assumed.hpp"
+#include "symbolic/print/find.hpp"
 #include "symbolic/print/tidy.hpp"
+#include "symbolic/print/variables.hpp"
 #include "symbolic_text.hpp"
 
 #include <algorithm>
@@ -217,8 +219,15 @@ std::map<std::string, std::string> split(const std::string &content)
     return functions;
 }
 
+// Where variables get their values.
+struct Counts
+{
+    size_t variables = 0, registers = 0, results = 0, stores = 0, parameters = 0;
+};
+void test_variables(const Written &written, Counts &counts);
 void test_list(const std::filesystem::path &root, const std::string &list,
-               const std::map<uint64_t, std::string> &settings, const std::filesystem::path &output)
+               const std::map<uint64_t, std::string> &settings, const std::filesystem::path &output,
+               Counts &counts)
 {
     std::vector<std::filesystem::path> files;
     for (const auto &entry : std::filesystem::directory_iterator(root / list))
@@ -240,6 +249,7 @@ void test_list(const std::filesystem::path &root, const std::string &list,
                   name + ":\n" + written.content + "instead of\n" + expected[code.name]);
             expected.erase(code.name);
             TextReader(written.content, 64, written.text.names);
+            test_variables(written, counts);
         }
         catch (const std::exception &problem)
         {
@@ -254,6 +264,181 @@ void test_list(const std::filesystem::path &root, const std::string &list,
         std::replace(name.begin(), name.end(), '/', '-');
         std::ofstream(output / (name + ".txt"), std::ios::binary) << all;
     }
+}
+
+// The lines with a variable, as somebody would find them who only has the text.
+VariableLines find_in_words(const std::string &content, const std::string &name)
+{
+    // A list of variables in front of `=`, and the number of rounds of a loop.
+    const std::string list = "(?:\\w+, )*" + name + "(?:, \\w+)* = ";
+    const std::regex set("^ *(?:for \\()?" + list), counted("; " + name + " = .*\\) \\{$"),
+        declared("^    (?!return )([a-z]\\w* \\**)(?:\\*?\\w+, )*\\*?" + name +
+                 "(?:, \\*?\\w+)*;$"),
+        parameter("^\\w.*[(,] ?([a-z]\\w* \\**)" + name + "[,)]"), whole("\\b" + name + "\\b");
+    VariableLines found;
+    std::istringstream lines(content);
+    std::string line;
+    for (size_t at = 0; std::getline(lines, line); ++at)
+    {
+        std::smatch parts;
+        if (line.compare(0, 2, "//") == 0)
+            continue;
+        if (std::regex_search(line, parts, declared) || std::regex_search(line, parts, parameter))
+        {
+            found.type = parts[1];
+            continue;
+        }
+        const auto count = [&](const std::regex &what)
+        {
+            return std::distance(std::sregex_iterator(line.begin(), line.end(), what),
+                                 std::sregex_iterator());
+        };
+        const auto values = count(set) + count(counted);
+        if (values != 0)
+            found.set.push_back(at);
+        if (count(whole) > values)
+            found.used.push_back(at);
+    }
+    return found;
+}
+
+// What an instruction does that gives a variable its value.
+bool does_what_it_says(const Code &code, const Outline::Source &source)
+{
+    for (const Block &block : code.blocks)
+        for (size_t at = 0; at < block.marks.size(); ++at)
+        {
+            const Mark &mark = block.marks[at];
+            if (mark.address != source.address ||
+                (source.returned && *source.returned != mark.address + mark.size))
+                continue;
+            const size_t end =
+                at + 1 < block.marks.size() ? block.marks[at + 1].first : block.steps.size();
+            for (size_t number = mark.first; number < end; ++number)
+            {
+                const Step &step = block.steps[number];
+                if (!source.place && step.op == Op::store)
+                    return true;
+                if (source.place && !source.returned && step.op == Op::write &&
+                    source.place->overlaps(
+                        {uint32_t(step.value), block.steps[step.of[0]].bits / 8u}))
+                    return true;
+                if (source.place && source.returned && step.op == Op::call)
+                    for (const Place &each : code.calls[step.value].results)
+                        if (each.overlaps(*source.place))
+                            return true;
+            }
+        }
+    return false;
+}
+
+void test_variables(const Written &written, Counts &counts)
+{
+    const std::string &function = written.code->name;
+    const std::map<std::string, VariableNote> notes =
+        list_variables(*written.code, written.outline, written.text);
+    for (const auto &[name, term] : written.text.variables)
+    {
+        ++counts.variables;
+        const std::string what = function + ", " + name;
+        const auto lines = find_variable(written.text, name);
+        if (!check(lines && notes.count(name) != 0, what + ": it is not there"))
+            continue;
+        const VariableLines expected = find_in_words(written.content, name);
+        check(lines->type == expected.type && !lines->type.empty(),
+              what + ": \"" + lines->type + "\" instead of \"" + expected.type + "\"");
+        check(lines->set == expected.set && lines->used == expected.used,
+              what + ": the lines are others\n" + written.content);
+        const VariableNote &note = notes.at(name);
+        const bool is_parameter = note.kind == Outline::Variable::Kind::parameter;
+        check(is_parameter == lines->set.empty(), what + ": a parameter, or a value from a line");
+        for (const VariableNote::Source &each : note.sources)
+        {
+            counts.parameters += is_parameter && each.address == written.code->start &&
+                                 !each.of.empty() && each.of.find(':') == std::string::npos;
+            check(is_parameter == each.lines.empty() &&
+                      std::adjacent_find(each.lines.begin(), each.lines.end(),
+                                         std::greater_equal<>()) == each.lines.end() &&
+                      std::includes(lines->set.begin(), lines->set.end(), each.lines.begin(),
+                                    each.lines.end()),
+                  what + ": the lines for the instruction at " + to_hexadecimal(each.address));
+        }
+    }
+    for (const Outline::Variable &variable : written.outline.variables)
+        for (const Outline::Source &source : variable.sources)
+        {
+            check(does_what_it_says(*written.code, source), function + ": the instruction at " +
+                                                                to_hexadecimal(source.address) +
+                                                                " gives no variable a value");
+            ++(!source.place ? counts.stores : source.returned ? counts.results : counts.registers);
+        }
+    check_sources(written.outline, written.text);
+}
+
+// One line gives three variables a value.
+void test_results(Counts &counts)
+{
+    Code code = make_example(1);
+    Builder b(code, code.blocks[0]);
+    Call call;
+    call.name = "divide";
+    call.target = b.address(0x9000);
+    call.results = {{0, 8}, {8, 8}, {16, 8}};
+    b.call(std::move(call));
+    code.blocks[0].marks.push_back({code.start + 8, 8, uint32_t(b.count())});
+    for (uint32_t at = 0; at < 3; ++at)
+        b.store(b.address(0x5000 + at * 8), b.read({at * 8, 8}));
+    leave(code, 0);
+    const Written written = write(code, Signature(), make_names({}));
+    check(written.content.find("v1, v2, v3 = divide") != std::string::npos,
+          "a list of results:\n" + written.content);
+    test_variables(written, counts);
+}
+
+// Two ways lead to the same node, and each one has its own instruction for a variable. One line
+// writes both, with both instructions.
+void test_ways_in_a_line()
+{
+    Code code = make_example(4);
+    {
+        Builder b(code, code.blocks[0]);
+        code.blocks[0].end = Block::End::branch;
+        code.blocks[0].value = b.calculate(Op::below, b.read({8, 8}), b.number(64, 5));
+        code.blocks[0].targets = {{1, {}}, {2, {}}};
+    }
+    for (const uint32_t number : {1, 2})
+    {
+        Builder b(code, code.blocks[number]);
+        b.write(0, b.number(64, number * 11));
+        code.blocks[number].end = Block::End::go;
+        code.blocks[number].targets = {{3, {}}};
+    }
+    {
+        Builder b(code, code.blocks[3]);
+        b.store(b.address(0x5000), b.read({0, 8}));
+    }
+    leave(code, 0);
+    ExploreOptions options;
+    options.is_quick = true;
+    const std::unique_ptr<Model> model = explore(code, options);
+    const Signature signature;
+    Outline outline = make_outline(*model, signature);
+    // `tidy` would make one way of them, because the numbers are short.
+    for (Outline::Way &way : outline.nodes[0].ways)
+    {
+        const Outline::Way next = outline.nodes[way.target].ways.at(0);
+        way.target = next.target;
+        way.values = next.values;
+    }
+    const Text text = write_text(code, outline, signature);
+    std::set<uint64_t> addresses;
+    for (const Line &line : text.lines)
+        for (const Outline::Given &each : line.given)
+            for (const Outline::Source &source : each.sources)
+                addresses.insert(source.address);
+    check(addresses == std::set<uint64_t>{code.start + 16, code.start + 32} &&
+              to_text(text).find("v1 = r1 < 5 ? 11 : 22;") != std::string::npos,
+          "two ways in a line:\n" + to_text(text));
 }
 
 // What a function assumes when it uses pointers of a kind, and still returns to its caller.
@@ -434,15 +619,19 @@ void test_renamed(const std::filesystem::path &file)
         }
         if (!check(!each.sources.empty(), "no instruction writes " + old))
             continue;
-        for (const auto &[address, place] : each.sources)
+        for (const Outline::Source &source : each.sources)
         {
-            names.variables = {{"", address, place}, {"hash", address, place}};
+            if (!check(source.place.has_value(), "no register has " + old))
+                continue;
+            names.variables = {{"", source.address, *source.place},
+                               {"hash", source.address, *source.place}};
             check_names(before, names, {{old, "hash"}}, "a name");
-            names.variables = {{"hash", address, {before.code->stack_pointer, 8}}};
+            names.variables = {{"hash", source.address, {before.code->stack_pointer, 8}}};
             check_names(before, names, {}, "a name for another register");
         }
         // No instruction of the function is there.
-        names.variables = {{"hash", before.code->start - 1, each.sources[0].second}};
+        names.variables = {
+            {"hash", before.code->start - 1, each.sources[0].place.value_or(Place())}};
         check_names(before, names, {}, "a name at another instruction");
     }
 }
@@ -612,9 +801,18 @@ int main(int count, char **arguments)
         return 2;
     }
     const std::filesystem::path root = arguments[1], output = count > 2 ? arguments[2] : "";
-    test_list(root, "obfuscated", {{0x4b50d0, "opaque_x"}, {0x4b6a90, "bias"}}, output);
-    test_list(root, "samples/o0", {{0x202af0, "setting"}}, output);
-    test_list(root, "samples/o2", {{0x202b20, "setting"}}, output);
+    Counts counts;
+    test_list(root, "obfuscated", {{0x4b50d0, "opaque_x"}, {0x4b6a90, "bias"}}, output, counts);
+    test_list(root, "samples/o0", {{0x202af0, "setting"}}, output, counts);
+    test_list(root, "samples/o2", {{0x202b20, "setting"}}, output, counts);
+    std::cout << counts.variables << " variables, with values from " << counts.registers
+              << " registers, " << counts.results << " calls, " << counts.stores << " stores and "
+              << counts.parameters << " callers\n";
+    check(counts.registers >= 20 && counts.results >= 5 && counts.stores >= 8 &&
+              counts.parameters >= 30,
+          "too few instructions that give a variable a value");
+    test_results(counts);
+    test_ways_in_a_line();
     test_assumptions();
     test_names_in_a_register();
     test_addresses();

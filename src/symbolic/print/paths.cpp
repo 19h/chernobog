@@ -53,9 +53,9 @@ void Paths::find_variables(const Signature &signature)
                             is_changed |= set(statement.to[0], names_.target_of(type->of));
             }
             for (const Outline::Way &way : node.ways)
-                for (const auto &[to, value] : way.values)
-                    if (variables_.count(to) == 0)
-                        is_changed |= set(to, find_target(value));
+                for (const Outline::Given &each : way.values)
+                    if (variables_.count(each.to) == 0)
+                        is_changed |= set(each.to, find_target(each.value));
         }
     }
     targets_.clear();

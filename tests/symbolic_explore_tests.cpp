@@ -506,11 +506,14 @@ void run_texts(const Subject &subject, Model &model, Texts &texts, const std::st
             check(node.is_reached && model.nodes[edge.target].is_reached,
                   name + ": a way to block " + std::to_string(edge.target) +
                       ", which is never reached");
+    const Code separate = subject.separate();
     for (size_t run = 1; run <= runs; ++run)
     {
         const std::string input = "input " + std::to_string(run);
-        check_run(subject, model, name + ", " + input, mix(seed * 1000 + run), most_visits, numbers,
-                  [&](const Trace &trace, Inputs &inputs) { texts.compare(trace, inputs, input); });
+        check_run(
+            subject, model, name + ", " + input, mix(seed * 1000 + run), most_visits, numbers,
+            [&](const Trace &trace, Inputs &inputs) { texts.compare(trace, inputs, input, model); },
+            &separate);
     }
 }
 

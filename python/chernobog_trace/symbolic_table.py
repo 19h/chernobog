@@ -274,6 +274,8 @@ class LineTable(QtWidgets.QTableView):
     def mousePressEvent(self, event):
         super().mousePressEvent(event)
         self.mark(self.token_at(event.position().toPoint()))
+        # Something else is marked, perhaps in the same line.
+        self.moved.emit()
 
     def mouseDoubleClickEvent(self, event):
         line = self.current_line()

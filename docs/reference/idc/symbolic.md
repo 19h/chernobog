@@ -12,6 +12,7 @@ database, except for [a note of Hex-Rays](../../specifications/symbolic/steps.md
 | `chernobog_symbolic_status(view)` | How far the view is |
 | `chernobog_symbolic_lines(view, options)` | Some of its lines, in parts with their kinds |
 | `chernobog_symbolic_find(view, options)` | The [line](#find-a-line) for an address, or the next one with some words |
+| `chernobog_symbolic_variable(view, options)` | What a [variable](#variables) is, which lines set it, and where recordings have its values |
 | `chernobog_symbolic_label(view, options)` | Which recordings are used to find [labels](#labels) for the lines of a view: recorded, proved or unknown |
 | `chernobog_symbolic_evidence(view)` | What each of them says about the view |
 | `chernobog_symbolic_cancel(view)` | Nothing. The work ends, and what is there stays |
@@ -89,7 +90,7 @@ replaces it.
 it can have a [`label`](#labels). A
 token is a list with its kind, its text and, for something in the program, its address. The
 kinds are `plain`, `keyword`, `type`, `number`, `variable`, `name`, `field`, `label` and
-`comment`.
+`comment`. Registers, as in `out rbx = x`, are of the kind `name`.
 
 A view stays until it is closed, also when the database changes meanwhile. There can be 64 of
 them in a database, which forgets them when it is closed.
@@ -118,6 +119,38 @@ is null when there is none. The options are one of these two:
 |---|---|
 | `address` | The first line that comes from this instruction. When the text leaves it out, it is that of the closest instruction before it |
 | `text` | The first line with this text, and with `backward` the last one. `from` is the number of the line where the search begins, which is a result, too. Large and small letters from A to Z are the same |
+
+### Variables
+
+`chernobog_symbolic_variable` describes one variable of the newest text. The option
+`variable` is its name there, such as `v3`. A name that the text does not have is an error
+with the code `invalid`.
+
+| Name | Contents |
+|---|---|
+| `version`, `variable` | The number of the text, and the name |
+| `type` | As in its declaration, with a space or a star at the end |
+| `kind` | `parameter`, `merged`: it gets its value on several ways. `rounds`: it counts those of a loop. `held`: it has the value of an expression. `result`: of a call, or of an instruction that is only known by name. `frame`: a place in the frame with a name |
+| `set`, `used` | The numbers of the lines that give it a value, and of those that read it |
+| `sources` | The [instructions](../../specifications/symbolic/text.md#where-values-come-from) that give it a value |
+
+Each source has an `address`, and [`of`](../../guides/recordings/state.md#values).
+Together, they are a place for [`chernobog_trace_values`](recordings.md#contents), which
+then returns the values that the variable had. `of` is null for a flag of the processor,
+because recordings have no names for single flags. `lines` has the lines of the text that
+set this value. It is empty for what the caller gives.
+
+```python
+options = json.dumps(json.dumps({"variable": "v4"}))
+answer = ask("chernobog_symbolic_variable(%d, %s)" % (view, options))
+for source in answer["sources"]:
+    print(source)
+```
+
+```text
+{'address': '0x2012e2', 'of': 'r8[0,1]:after', 'lines': [20]}
+{'address': '0x2012f8', 'of': 'r8[0,1]:after', 'lines': [23]}
+```
 
 ### Labels
 

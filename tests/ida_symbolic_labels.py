@@ -32,6 +32,10 @@ SECONDS = 300
 STAGES = [None, "counted", "followed", "searched"]
 # How a refuted assumption about a register begins.
 KEEPS = "a call keeps "
+# So many of each view are compared with recordings.
+VARIABLES = 12
+# A register has whole bytes.
+BITS = {"bool": 8, "u8": 8, "u16": 16, "u32": 32, "u64": 64, "u128": 128}
 
 failures = []
 longest = {}
@@ -218,6 +222,60 @@ def check_lines(view, lines, recordings, calls, known):
     return counts
 
 
+def check_variables(view, lines, recordings, known):
+    """Recordings have the values of variables where the view says so."""
+    counts = collections.Counter()
+    names = []
+    for line in lines:
+        names += [token[1] for token in line["tokens"] if token[0] == "variable"]
+    names = list(dict.fromkeys(names))
+    for name in names[:: len(names) // VARIABLES + 1]:
+        answer = ask_well("symbolic_variable", view.number, variable=name)
+        what = "%s, %s" % (view.name, name)
+        places = [*answer["set"], *answer["used"]]
+        check(
+            answer["version"] == view.status["version"]
+            and all(name in text_of(lines[place]) for place in places)
+            and (answer["type"] or answer["kind"] == "frame"),
+            "%s: %s" % (what, answer),
+        )
+        counts["variables"] += 1
+        counts["variables, " + answer["kind"]] += 1
+        for source in answer["sources"]:
+            is_given = source["of"] and ":" not in source["of"] and source["of"] != "write"
+            check(
+                set(source["lines"]) <= set(answer["set"]) and bool(source["lines"]) != is_given,
+                "%s: lines of %s" % (what, source),
+            )
+            if not source["of"]:
+                counts["places without a name"] += 1
+                continue
+            executed = count_executions(recordings, number_of(source["address"]), known)
+            found = seen = 0
+            for each in recordings:
+                place = {"address": source["address"], "of": source["of"]}
+                values = ask("trace_values", each, everything=True, **place)
+                if "error" in values:
+                    message = values["error"]["message"]
+                    # Only some recordings have them.
+                    is_usual = "no vector registers" in message or 'no register "zmm' in message
+                    if check(is_usual, "%s: %s" % (what, message)):
+                        counts["places that a recording does not have"] += 1
+                    continue
+                found += values["known"]
+                # Another function can have returned there, and not all of them return.
+                seen += values["known"] + values["unknown"] + values["absent"]
+                if values["known"] and len(answer["sources"]) == 1:
+                    limit = 1 << BITS.get(answer["type"].strip(), 512)
+                    numbers = [int(row["value"], 16) for row in values["rows"]]
+                    check(max(numbers) < limit, "%s: %s in %s" % (what, max(numbers), answer))
+            check(seen <= executed, "%s: %d values at %s" % (what, seen, source))
+            counts["places with a value"] += found != 0
+            counts["places that did not run"] += executed == 0
+            counts["places without a known value"] += bool(executed and not found)
+    return counts
+
+
 def test_function(address, recordings, calls):
     view = View(address)
     try:
@@ -238,6 +296,7 @@ def test_function(address, recordings, calls):
         lines = view.read()
         known = {}
         counts = check_lines(view, lines, recordings, calls, known)
+        counts.update(check_variables(view, lines, recordings, known))
         evidence = ask_well("symbolic_evidence", view.number)
         check(
             evidence["version"] == labels["version"] and evidence["stage"] == "searched",

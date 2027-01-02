@@ -164,10 +164,13 @@ class TextWriter
     const std::string *find_given_name(const Outline::Variable &variable) const
     {
         for (const Names::Variable &each : names_.variables)
-            if (!each.name.empty() &&
-                std::any_of(
-                    variable.sources.begin(), variable.sources.end(), [&](const auto &source)
-                    { return source.first == each.address && source.second.overlaps(each.place); }))
+            if (!each.name.empty() && std::any_of(variable.sources.begin(), variable.sources.end(),
+                                                  [&](const Outline::Source &source)
+                                                  {
+                                                      return source.address == each.address &&
+                                                             source.place &&
+                                                             source.place->overlaps(each.place);
+                                                  }))
                 return &each.name;
         return nullptr;
     }
@@ -266,10 +269,11 @@ class TextWriter
                next.name == call.name + ".result";
     }
 
-    // `to` gets the results.
-    void write_statement(const Outline::Statement &statement, const std::vector<Term> &to,
+    // The variables of `receiver` get the results.
+    void write_statement(const Outline::Statement &statement, const Outline::Statement &receiver,
                          uint32_t indent)
     {
+        const std::vector<Term> &to = receiver.to;
         std::vector<Token> tokens;
         for (size_t at = 0; at < to.size(); ++at)
         {
@@ -306,15 +310,17 @@ class TextWriter
                 tokens.pop_back();
                 if (tokens.back().text != "(")
                     tokens.push_back(plain(", "));
-                append(tokens, {{Token::Kind::variable, code_.name_of(place)}, plain(": ")});
+                append(tokens, {{Token::Kind::name, code_.name_of(place)}, plain(": ")});
                 append(tokens, expressions_.write(value));
                 tokens.push_back(plain(")"));
             }
             break;
         }
         tokens.push_back(plain(";"));
-        give_block(add(indent, std::move(tokens), address_of(statement.block, statement.step)),
-                   statement.block);
+        Line &line = add(indent, std::move(tokens), address_of(statement.block, statement.step));
+        for (size_t at = 0; at < to.size(); ++at)
+            line.given.push_back({to[at], statement.value, receiver.sources[at]});
+        give_block(line, statement.block);
     }
     // The line is executed as often as the outline comes to the block.
     void give_block(Line &line, uint32_t block) const
@@ -359,15 +365,15 @@ class TextWriter
     // those that it reads are changed.
     void write_values(const Shape &shape, uint32_t indent)
     {
-        std::vector<std::pair<Term, Term>> values = values_of(shape.node, shape.ways[0]);
-        values.erase(std::remove_if(values.begin(), values.end(), [&](const auto &each)
-                                    { return each.first == each.second || in_header(each.first); }),
+        std::vector<Outline::Given> values = values_of(shape.node, shape.ways[0]);
+        values.erase(std::remove_if(values.begin(), values.end(), [&](const Outline::Given &each)
+                                    { return each.to == each.value || in_header(each.to); }),
                      values.end());
         std::vector<std::set<Term, IsOlder>> reads;
-        for (const auto &[to, value] : values)
+        for (const Outline::Given &each : values)
         {
             std::set<Term, IsOlder> &found = reads.emplace_back();
-            for (Term term : list_terms({value}))
+            for (Term term : list_terms({each.value}))
                 if (term->op == Op::input)
                     found.insert(term);
         }
@@ -378,39 +384,37 @@ class TextWriter
             {
                 bool is_read = false;
                 for (size_t other = 0; other < values.size(); ++other)
-                    is_read |= other != next && reads[other].count(values[next].first) != 0;
+                    is_read |= other != next && reads[other].count(values[next].to) != 0;
                 if (!is_read)
                     break;
             }
+            std::vector<Outline::Given> given;
+            if (next < values.size())
+            {
+                given.push_back(std::move(values[next]));
+                values.erase(values.begin() + ptrdiff_t(next));
+                reads.erase(reads.begin() + ptrdiff_t(next));
+            }
+            else
+                // They need each other.
+                given.swap(values);
             std::vector<Token> left, right;
-            const auto take = [&](const std::pair<Term, Term> &each)
+            for (const Outline::Given &each : given)
             {
                 if (!left.empty())
                 {
                     left.push_back(plain(", "));
                     right.push_back(plain(", "));
                 }
-                left.push_back({Token::Kind::variable, name_of(each.first)});
-                append(right, expressions_.write(each.second));
-            };
-            if (next < values.size())
-            {
-                take(values[next]);
-                values.erase(values.begin() + ptrdiff_t(next));
-                reads.erase(reads.begin() + ptrdiff_t(next));
-            }
-            else
-            {
-                // They need each other.
-                for (const auto &each : values)
-                    take(each);
-                values.clear();
+                left.push_back({Token::Kind::variable, name_of(each.to)});
+                append(right, expressions_.write(each.value));
             }
             left.push_back(plain(" = "));
             append(left, std::move(right));
             left.push_back(plain(";"));
-            add(indent, std::move(left), address_of_end(shape.node)).ways =
-                list_model_ways(shape.node, shape.ways[0]);
+            Line &line = add(indent, std::move(left), address_of_end(shape.node));
+            line.ways = list_model_ways(shape.node, shape.ways[0]);
+            line.given = std::move(given);
         }
     }
     bool in_header(Term variable) const
@@ -444,30 +448,37 @@ class TextWriter
     }
 
     // Ways to the same target can bring different values.
-    std::vector<std::pair<Term, Term>> values_of(uint32_t node, const std::vector<uint32_t> &ways)
+    std::vector<Outline::Given> values_of(uint32_t node, const std::vector<uint32_t> &ways)
     {
         // A way leaves out what stays as it is.
         const auto value_of = [&](const Outline::Way &way, Term name)
         {
-            for (const auto &[to, value] : way.values)
-                if (to == name)
-                    return value;
+            for (const Outline::Given &each : way.values)
+                if (each.to == name)
+                    return each.value;
             return name;
         };
-        std::vector<std::pair<Term, Term>> values;
+        std::vector<Outline::Given> values;
         for (size_t at = ways.size(); at-- > 0;)
         {
             const Outline::Way &way = way_at(node, ways[at]);
-            for (const auto &[to, value] : way.values)
-                if (std::none_of(values.begin(), values.end(),
-                                 [name = to](const auto &each) { return each.first == name; }))
-                    values.emplace_back(to, value_of(way_at(node, ways.back()), to));
+            for (const Outline::Given &given : way.values)
+            {
+                const auto found =
+                    std::find_if(values.begin(), values.end(),
+                                 [&](const Outline::Given &each) { return each.to == given.to; });
+                if (found == values.end())
+                    values.push_back(
+                        {given.to, value_of(way_at(node, ways.back()), given.to), given.sources});
+                else
+                    found->add_sources(given);
+            }
         }
         for (size_t at = ways.size() - 1; at-- > 0;)
         {
             const Outline::Way &way = way_at(node, ways[at]);
-            for (auto &[to, value] : values)
-                value = t_.choose(way.condition, value_of(way, to), value);
+            for (Outline::Given &each : values)
+                each.value = t_.choose(way.condition, value_of(way, each.to), each.value);
         }
         return values;
     }
@@ -507,7 +518,7 @@ class TextWriter
                 const std::vector<Outline::Statement> &all = outline_.nodes[shape.node].statements;
                 // The result of the system comes in a step of its own.
                 const bool has_result = at + 1 < all.size() && is_result(all[at], all[at + 1]);
-                write_statement(all[at], has_result ? all[at + 1].to : all[at].to, indent);
+                write_statement(all[at], has_result ? all[at + 1] : all[at], indent);
                 lines_.back().statement = {shape.node, at};
                 at += has_result;
             }
@@ -622,11 +633,11 @@ class TextWriter
         for (const Outline::Node &from : outline_.nodes)
             for (const Outline::Way &way : from.ways)
                 if (way.target == node)
-                    for (const auto &[to, value] : way.values)
-                        if (const auto found = variables_.find(to);
-                            value->op != Op::number && found != variables_.end() &&
+                    for (const Outline::Given &each : way.values)
+                        if (const auto found = variables_.find(each.to);
+                            each.value->op != Op::number && found != variables_.end() &&
                             found->second->kind == Outline::Variable::Kind::rounds)
-                            return to;
+                            return each.to;
         return nullptr;
     }
 
@@ -775,7 +786,7 @@ class TextWriter
                     continue;
                 std::vector<Token> other{keyword("out"),
                                          plain(" "),
-                                         {Token::Kind::variable, code_.name_of(place)},
+                                         {Token::Kind::name, code_.name_of(place)},
                                          plain(" = ")};
                 append(other, expressions_.write(value));
                 other.push_back(plain(";"));
