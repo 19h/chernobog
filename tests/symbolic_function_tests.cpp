@@ -416,6 +416,57 @@ void test_recorded_ways(const std::vector<Code> &functions, const Comparison &co
     check(exact >= 90 && refuted >= 75 && more_calls >= 3, "too few ways are compared");
 }
 
+// The code has an instruction a second time, in a block of its own. What was recorded then belongs
+// to the first place, so that one still has the same ways, and nothing contradicts the code.
+void test_repeated_instructions(const std::vector<Code> &functions,
+                                const std::vector<PairRecording> &recordings)
+{
+    size_t compared = 0;
+    for (size_t at = 0; at < functions.size(); ++at)
+    {
+        const Description description = describe(functions[at]);
+        const auto count = [&](const Code &code)
+        {
+            Description other;
+            other.code = std::make_unique<const Code>(code);
+            other.origins = description.origins;
+            other.origins.resize(code.blocks.size(), 0);
+            std::map<std::pair<uint32_t, uint32_t>, uint64_t> counts;
+            for (const PairRecording &each : recordings)
+            {
+                const RecordedWays ways = count_ways(other, *each.store, *each.mapping);
+                check(ways.refuted.empty(),
+                      names[at] + ": a step to an instruction that is there twice has no way");
+                for (const auto &[way, seen] : ways.ways)
+                    counts[{way.node, way.way}] += seen.count;
+            }
+            return counts;
+        };
+        const auto expected = count(*description.code);
+        for (uint32_t number = 0; number < description.code->blocks.size(); ++number)
+        {
+            const Block &block = description.code->blocks[number];
+            // The last instruction decides where execution goes next.
+            for (size_t mark = 1; mark + 1 < block.marks.size(); ++mark)
+            {
+                Code code = *description.code;
+                Block again;
+                again.marks = {block.marks[mark]};
+                again.marks[0].first = 0;
+                again.end = Block::End::go;
+                again.targets.resize(1);
+                again.targets[0].block = uint32_t(code.blocks.size());
+                code.blocks.push_back(std::move(again));
+                check(count(code) == expected, names[at] + ": block " + std::to_string(number) +
+                                                   " has other counts when an instruction of it is "
+                                                   "there twice");
+                ++compared;
+            }
+        }
+    }
+    check(compared >= 50, "too few instructions are there twice: " + std::to_string(compared));
+}
+
 // Labels from one recording, both, and none. What one recording has and the other one lacks is
 // possible, so nobody calls it impossible, and most of it has an input.
 void test_labels(const std::vector<Code> &functions, const Comparison &comparison,
@@ -1068,6 +1119,7 @@ int main(int count, char **arguments)
     test_kept_registers(functions, comparison);
     test_additional_stores(functions, comparison);
     test_recorded_ways(functions, comparison, recordings);
+    test_repeated_instructions(functions, recordings);
     test_labels(functions, comparison, recordings);
     test_joined_labels();
     test_view_labels(functions, recordings, arguments[2]);

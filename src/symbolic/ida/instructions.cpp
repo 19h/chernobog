@@ -230,6 +230,43 @@ void Translator::write_place(uint32_t offset, uint32_t step)
 uint32_t Translator::read(mreg_t first, uint32_t size)
 {
     use(first, size);
+    const auto &unit = registers_.floating_unit();
+    if (!unit || first != unit->status || size != 2)
+        return read_all(first, size);
+    // Comparisons write only the registers for single bits.
+    const uint32_t rest = read_all(first, size);
+    uint32_t result = Step::none, from = 0;
+    const auto add = [&](uint32_t part)
+    { result = result == Step::none ? part : builder_->join(part, result); };
+    for (const auto &[bit, condition] : unit->conditions)
+    {
+        add(builder_->extract(rest, from, bit - from));
+        use(condition, 1);
+        add(builder_->extract(read_all(condition, 1), 0, 1));
+        from = bit + 1;
+    }
+    add(builder_->extract(rest, from, size * 8 - from));
+    return result;
+}
+
+constexpr uint32_t long_double_bits = 80;
+
+uint32_t Translator::load(uint32_t address, uint32_t bits)
+{
+    if (!instruction_.has_ten_bytes || bits <= long_double_bits)
+        return builder_->load(address, bits);
+    return builder_->resize(builder_->load(address, long_double_bits), bits);
+}
+
+void Translator::store(uint32_t address, uint32_t step)
+{
+    if (instruction_.has_ten_bytes && builder_->bits_of(step) > long_double_bits)
+        step = builder_->extract(step, 0, long_double_bits);
+    builder_->store(address, step);
+}
+
+uint32_t Translator::read_all(mreg_t first, uint32_t size)
+{
     uint32_t result = Step::none;
     for (const Place &place : registers_.find(first, size))
     {
@@ -249,6 +286,17 @@ void Translator::write(mreg_t first, uint32_t step)
         write_place(place.offset, builder_->extract(step, from, place.size * 8));
         from += place.size * 8;
     }
+    if (const auto &unit = registers_.floating_unit(); unit && first == unit->status && size == 2)
+        for (const auto &[bit, condition] : unit->conditions)
+            write(condition, builder_->resize(builder_->extract(step, bit, 1), 8));
+}
+
+void Translator::write_status_rest(uint32_t step)
+{
+    const mreg_t status = registers_.floating_unit()->status;
+    use(status, 2);
+    for (const Place &place : registers_.find(status, 2))
+        write_place(place.offset, step);
 }
 
 void Translator::write(const mop_t &operand, uint32_t step)
@@ -262,7 +310,7 @@ void Translator::write(const mop_t &operand, uint32_t step)
         write(operand.r, step);
         return;
     case mop_v:
-        builder_->store(read_address_of(operand), step);
+        store(read_address_of(operand), step);
         return;
     case mop_p:
     {
@@ -308,7 +356,7 @@ uint32_t Translator::read(const mop_t &operand, uint32_t depth)
     case mop_d:
         return evaluate(*operand.d, bits, depth + 1);
     case mop_v:
-        return builder_->load(read_address_of(operand), bits);
+        return load(read_address_of(operand), bits);
     case mop_a:
         return builder_->resize(read_address_of(*operand.a), bits);
     case mop_p:
@@ -492,7 +540,7 @@ uint32_t Translator::evaluate(const minsn_t &instruction, uint32_t bits, uint32_
         }
         return b.resize(read(instruction.l, depth), bits);
     case m_ldx:
-        return b.load(find_address(instruction.l, instruction.r, depth), bits);
+        return load(find_address(instruction.l, instruction.r, depth), bits);
     case m_neg:
         return b.resize(b.calculate(Op::negate, read(instruction.l, depth)), bits);
     case m_lnot:
@@ -661,7 +709,7 @@ void Translator::execute(const minsn_t &instruction, const CallFacts *facts)
     case m_stx:
     {
         const uint32_t value = read(instruction.l);
-        b.store(find_address(instruction.r, instruction.d, 0), value);
+        store(find_address(instruction.r, instruction.d, 0), value);
         return;
     }
     case m_push:
@@ -766,6 +814,16 @@ void Translator::forget(const std::string &name, const Effects &effects)
     if (effects.changes_vectors)
         for (const Place &place : registers_.list_ymm())
             add(place);
+    if (const auto &unit = registers_.floating_unit(); unit && effects.changes_x87)
+    {
+        std::vector<std::pair<mreg_t, uint32_t>> all{{unit->status, 2}};
+        for (mreg_t number = 0; number < 8; ++number)
+            all.emplace_back(unit->x87 + number * 16, 16);
+        for (const auto &[bit, condition] : unit->conditions)
+            all.emplace_back(condition, 1);
+        for (const Place &place : find_places(all))
+            add(place);
+    }
     call.reads_memory = effects.reads_memory;
     call.writes_memory = effects.writes_memory;
     builder_->call(std::move(call));

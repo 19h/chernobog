@@ -48,8 +48,23 @@ void add_x86_steps(Translator &translator, const insn_t &instruction);
 bool forget_x86_memory(Translator &translator, const insn_t &instruction, const op_t &operand,
                        const std::string &name);
 
-// Whether the instruction loads all vector registers from memory.
+// Whether the instruction loads all registers of x87 and all vector registers from memory. The
+// microcode has it as a function that changes none of them.
 bool restores_x86_vectors(uint16 type);
+
+// Whether the registers ST(0), ST(1) and so on are others afterwards than the microcode says.
+bool changes_x87_stack(uint16 type);
+
+// Whether an instruction with this name uses the registers of x87, and no memory without an
+// operand for it.
+bool is_x87_instruction(const insn_t &instruction, const std::string &name);
+
+// Adds what the microcode of an x87 instruction does not tell about the status word. It comes
+// after the other steps of the instruction.
+void add_x87_status(Translator &translator, const insn_t &instruction);
+
+// Whether the instruction has a number with 80 bits in memory.
+bool has_long_double(const insn_t &instruction);
 
 // Where a computed jump, a computed call or a return goes. A return also moves the stack pointer.
 uint32_t find_x86_target(Translator &translator, const insn_t &instruction);

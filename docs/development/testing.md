@@ -42,6 +42,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.symbolic_expected` | Texts of functions with a known source, which have to be equal to the [stored ones](../../tests/fixtures/symbolic/README.md), names of variables, and [assumptions in words](../specifications/symbolic/text.md#proof-and-assumptions) |
 | `chernobog.symbolic_functions` | [Models against recordings](../specifications/symbolic/models.md#comparison-with-recorded-calls): recorded calls, also when a part was left out or when the database has the program somewhere else, and models with mistakes. [Labels](../specifications/symbolic/text.md#labels-of-lines) of ways, blocks and lines |
 | `chernobog.symbolic_jobs` | [Views](../specifications/symbolic/text.md#views) that are made in the background: the same text as without threads, the order of quick and full ones, and work that is cancelled, fails or is closed. The same for the work on labels |
+| `chernobog.symbolic_profiles` | Recordings that lack registers, memory or vectors, and a program that uses x87, which no recording has: the same counts and [labels](../specifications/symbolic/models.md#labels), nothing that contradicts a model, and a reason for each value that was not compared |
 | `chernobog.symbolic_samples` | [Functions of known meaning](../../tests/fixtures/symbolic/README.md), with and without optimization: Z3 proves that their models are what the source says, and loops are executed next to the source |
 | `chernobog.trace_boundary` | No code that proves something uses a recording, and none that changes the program uses formulas. The headers of the reader can be used with those of IDA |
 | `chernobog.trace_cli` | `chernobog-trace` |
@@ -201,7 +202,7 @@ parts of a large program.
 ### Every kind of instruction
 
 `tests/symbolic_instructions.py` writes an assembler program with one function for each form
-of an x86-64 instruction, about 1,500 of them. It calls each one with numbers at the ends of
+of an x86-64 instruction, about 1,600 of them. It calls each one with numbers at the ends of
 their range and with both carries. The script `symbolic_acceptance.py` then compares its
 recording like any other:
 
@@ -221,7 +222,8 @@ python3 tests/symbolic_instructions.py --compare processor.bin rax.bin
 ```
 
 Flags that the processor leaves undefined differ, and so do `shldw` and `shrdw` by more than
-16 bits. The program needs AVX2, BMI2, ADX and SHA.
+16 bits, and the environment that `fnstenv` stores. The program needs AVX2, BMI2, ADX, SHA,
+x87 and MMX.
 
 ### Mistakes on purpose
 

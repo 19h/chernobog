@@ -1,0 +1,129 @@
+chernobog code 1
+name half
+architecture x86-64 64
+fixed
+start 201230
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+register 136 2 fps
+temporary 144 4 t0
+temporary 160 16 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 248 2 ss
+register 392 16 fst7
+register 409 1 c0
+register 410 1 c2
+register 411 1 c3
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+constant 2001b8 0000003f00000000
+block 0
+go
+to 1
+block 1
+at 201230 4
+%0 read 64 40
+%1 write %0 208
+%2 read 16 248
+%3 write %2 216
+%4 number 64 8
+%5 add 64 %0 %4
+%6 write %5 208
+%7 load 80 %5
+%8 zero-extend 128 %7
+%9 write %8 160
+%10 write %8 392
+%11 undefined 16
+%12 write %11 136
+%13 extract 1 %11 8
+%14 zero-extend 8 %13
+%15 write %14 409
+%16 extract 1 %11 10
+%17 zero-extend 8 %16
+%18 write %17 410
+%19 extract 1 %11 14
+%20 zero-extend 8 %19
+%21 write %20 411
+at 201234 10
+%22 number 32 2
+%23 write %22 160
+%24 write %22 144
+%25 read 16 240
+%26 write %25 216
+%27 address 64 202390
+%28 write %27 208
+%29 store %27 %22
+at 20123e 6
+%30 read 16 240
+%31 write %30 216
+%32 address 64 2001b8
+%33 write %32 208
+%34 load 32 %32
+%35 write %34 160
+%36 named 128 f2f.32 %34
+%37 write %36 160
+%38 read 128 392
+%39 named 128 fmul.128 %38 %36
+%40 write %39 392
+%41 undefined 16
+%42 write %41 136
+%43 extract 1 %41 8
+%44 zero-extend 8 %43
+%45 write %44 409
+%46 extract 1 %41 10
+%47 zero-extend 8 %46
+%48 write %47 410
+%49 extract 1 %41 14
+%50 zero-extend 8 %49
+%51 write %50 411
+at 201244 1
+%52 read 64 40
+%53 load 64 %52
+%54 number 64 8
+%55 add 64 %52 %54
+%56 write %55 40
+%57 write %53 208
+%58 read 16 240
+%59 write %58 216
+computed %53
+block 2
+stop

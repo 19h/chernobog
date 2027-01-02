@@ -975,7 +975,7 @@
   {
     "name": "a recorded step without a way goes unnoticed",
     "file": "src/symbolic/recordings/recorded_ways.cpp",
-    "old": "        if (all.empty())\n            result.refuted.emplace(step, seen);",
+    "old": "        if (all.empty() && !is_inside)\n            result.refuted.emplace(step, seen);",
     "new": "",
     "tests": ["chernobog_symbolic_function_tests"]
   },
@@ -2581,5 +2581,201 @@
     "old": "    return is_working_ || next_ ? nullptr",
     "new": "    return is_working_ ? nullptr",
     "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a long double is loaded with 16 bytes",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "    if (!instruction_.has_ten_bytes || bits <= long_double_bits)",
+    "new": "    if (true)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a long double is stored with 16 bytes",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "    if (instruction_.has_ten_bytes && builder_->bits_of(step) > long_double_bits)",
+    "new": "    if (false)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "the status word of x87 does not have what a comparison said",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "    if (!unit || first != unit->status || size != 2)",
+    "new": "    if (true)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a new status word of x87 leaves C0, C2 and C3 alone",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "    if (const auto &unit = registers_.floating_unit(); unit && first == unit->status && size == 2)",
+    "new": "    if (const auto &unit = registers_.floating_unit(); false)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "an unknown x87 instruction leaves ST(0) alone",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "        for (mreg_t number = 0; number < 8; ++number)\n            all.emplace_back(unit->x87",
+    "new": "        for (mreg_t number = 0; number < 7; ++number)\n            all.emplace_back(unit->x87",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "an unknown x87 instruction leaves the status word alone",
+    "file": "src/symbolic/ida/instructions.cpp",
+    "old": "all{{unit->status, 2}};",
+    "new": "all;",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FNINIT leaves the status word alone",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "            t_.write(status_, b().number(16, 0));\n            return;",
+    "new": "            return;",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FNCLEX leaves the exceptions",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "b().number(16, 0x7f00)",
+    "new": "b().number(16, 0x7f01)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FNCLEX clears C1",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "b().number(16, 0x7f00)",
+    "new": "b().number(16, 0x7d00)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FLDENV loads the bits that sum up the exceptions",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "t_.write(status_, summarize(status, control));",
+    "new": "t_.write(status_, status);",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FLDENV leaves the registers of x87 alone",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "effects.changes_x87 = effects.reads_memory = true;",
+    "new": "effects.reads_memory = true;",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "an exception that is masked counts as pending",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "b().calculate(Op::bit_and, b().extract(status, 0, 6), is_allowed)",
+    "new": "b().extract(status, 0, 6)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FNSTENV leaves the masks of exceptions alone",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "summarize(status, b().number(16, 63))",
+    "new": "status",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FNSAVE stores only the environment",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "(has_registers ? 80 : 0);",
+    "new": "0;",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FNSTENV has the status word at the same place for 16 and 32 bits",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "b().store(b().move(address, word), status);",
+    "new": "b().store(b().move(address, 4), status);",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FXAM leaves the status word alone",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "            t_.write(status_, b().outside(16, \"fxam\", {}));\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FLDCW leaves the status word alone",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "            if (is_memory(i_.Op1) && natad(i_))\n                t_.write(status_,",
+    "new": "            if (false)\n                t_.write(status_,",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a comparison of x87 leaves the exceptions alone",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "            t_.write_status_rest(b().outside(16, \"x87_status\", {}));\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "SHLD sets ZF from a result that nobody knows",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "set_flag(mr_zf, unless_too_far(b().is_zero(result)));",
+    "new": "set_flag(mr_zf, b().is_zero(result));",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FINCSTP leaves ST(0) alone",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "type == NN_fxtract || type == NN_fincstp ||",
+    "new": "type == NN_fxtract ||",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a packed number with 80 bits has 128",
+    "file": "src/symbolic/ida/x86_rules.cpp",
+    "old": "(operand.dtype == dt_tbyte || operand.dtype == dt_packreal)",
+    "new": "operand.dtype == dt_tbyte",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a called function leaves the status word of x87 alone",
+    "file": "src/symbolic/ida/registers.cpp",
+    "old": "    if (has_status)",
+    "new": "    if (false)",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "only whole registers of x87 count as used",
+    "file": "src/symbolic/ida/registers.cpp",
+    "old": "uint32_t(entry.first) < uint32_t(first) + size &&",
+    "new": "entry.first == first &&",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "FBSTP stores 16 bytes",
+    "file": "src/symbolic/code/helpers.cpp",
+    "old": "b_.named(80, name, {value(1)})",
+    "new": "b_.named(128, name, {value(1)})",
+    "tests": ["chernobog_symbolic_rule_tests"]
+  },
+  {
+    "name": "a step inside of a block needs a way out of another one",
+    "file": "src/symbolic/recordings/recorded_ways.cpp",
+    "old": "const bool is_inside = neighbours.count({step.from, step.to}) != 0;",
+    "new": "const bool is_inside = false;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "an instruction inside of a block counts for another one that begins with it",
+    "file": "src/symbolic/recordings/recorded_ways.cpp",
+    "old": "        if (inside.count(address) != 0)\n            continue;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests", "chernobog_symbolic_profile_tests"]
+  },
+  {
+    "name": "a value that a recording lacks is a mistake of the model",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "        if (!calculated)\n            add_unknown(place, reason);",
+    "new": "        if (!calculated)\n            fail(place, to_text(recorded), reason);",
+    "tests": ["chernobog_symbolic_profile_tests"]
+  },
+  {
+    "name": "calls are followed in a recording without registers",
+    "file": "src/symbolic/recordings/recorded_calls.cpp",
+    "old": "    if (!config.has(Capability::registers))\n        throw trace::UnavailableError(\"the recording has no registers\");\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_profile_tests"]
   }
 ]

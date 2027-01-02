@@ -286,6 +286,7 @@ A value can also stay unknown, and then the comparison says where, and why:
 |---|---|
 | `cpuid.rax`, `fadd.64` and others | The result of an operation that has only a name |
 | `undefined` | A flag that the processor leaves undefined |
+| `x87_status`, `fnstcw`, `ymm0` and others | Something that the steps do not have, or a register that the recording lacks |
 | `memory that nobody has read or written` | The recording does not have it. The model can also be wrong, and read at another address |
 
 When the way out of a block depends on such a value, the next recorded instruction tells which
@@ -293,6 +294,10 @@ way it was. The values of registers and memory that were unknown are then taken 
 recording, too, so that the rest of the call can be compared. A call is not followed any
 longer when a called function never comes back, when the function was interrupted, or when an
 assumption does not hold.
+
+Without registers or memory accesses, calls cannot be followed, and the comparison says so.
+The executed instructions are still counted, so that the lines have
+[labels](#labels). The model itself uses nothing from a recording.
 
 A recording can leave out functions. A call of one of them is over when execution is at the
 address behind it with the same stack pointer, and did not call from the same place before.

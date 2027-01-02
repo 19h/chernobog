@@ -32,7 +32,10 @@ class Rule
 {
   public:
     Rule(Translator &translator, const insn_t &instruction)
-        : t_(translator), i_(instruction), size_(mode64(instruction) ? 8 : 4)
+        : t_(translator), i_(instruction), size_(mode64(instruction) ? 8 : 4),
+          status_(translator.registers().floating_unit()
+                      ? translator.registers().floating_unit()->status
+                      : mr_none)
     {
     }
 
@@ -300,9 +303,116 @@ class Rule
             write(i_.Op1, b().choose(condition, value, read(i_.Op1)));
             return;
         }
+        case NN_finit:
+        case NN_fninit:
+            t_.write(status_, b().number(16, 0));
+            return;
+        case NN_fclex:
+        case NN_fnclex:
+            // C0 to C3 and the top of the stack stay.
+            t_.write_status_rest(
+                b().calculate(Op::bit_and, t_.read(status_, 2), b().number(16, 0x7f00)));
+            return;
+        case NN_fstenv:
+        case NN_fnstenv:
+        case NN_fsave:
+        case NN_fnsave:
+            save_x87();
+            return;
+        case NN_fldenv:
+        case NN_frstor:
+        {
+            const uint32_t address = find_address(i_.Op1, true);
+            const uint32_t control = b().load(address, 16);
+            const uint32_t status = b().load(b().move(address, op16(i_) ? 2 : 4), 16);
+            Translator::Effects effects;
+            // Another top of the stack gives other registers to ST(0) and the rest.
+            effects.changes_x87 = effects.reads_memory = true;
+            t_.forget(i_.itype == NN_frstor ? "frstor" : "fldenv", effects);
+            t_.write(status_, summarize(status, control));
+            return;
+        }
         default:
             // The others only move something.
             write(i_.Op1, read(i_.Op2));
+            return;
+        }
+    }
+
+    // Bits 7 and 15 of the status word tell whether there is an exception that the control word
+    // does not mask. The processor never loads them.
+    uint32_t summarize(uint32_t status, uint32_t control)
+    {
+        const uint32_t is_allowed = b().calculate(Op::bit_not, b().extract(control, 0, 6));
+        const uint32_t is_pending = b().invert(
+            b().is_zero(b().calculate(Op::bit_and, b().extract(status, 0, 6), is_allowed)));
+        return b().join(is_pending, b().join(b().extract(status, 8, 7),
+                                             b().join(is_pending, b().extract(status, 0, 7))));
+    }
+
+    // The environment has the status word, which is known, between others that are not. The
+    // registers of FSAVE follow.
+    void save_x87()
+    {
+        const bool has_registers = i_.itype == NN_fsave || i_.itype == NN_fnsave;
+        const uint32_t word = op16(i_) ? 2 : 4, size = 7 * word + (has_registers ? 80 : 0);
+        const uint32_t address = find_address(i_.Op1, true), status = t_.read(status_, 2);
+        const auto forget = [&](uint32_t from, uint32_t end)
+        {
+            for (; from < end; from += Number::most_bits / 8)
+                b().store(b().move(address, from),
+                          b().outside(std::min(Number::most_bits, (end - from) * 8),
+                                      has_registers ? "fnsave" : "fnstenv", {}));
+        };
+        forget(0, word);
+        b().store(b().move(address, word), status);
+        forget(word + 2, size);
+        // FSTENV masks all exceptions afterwards.
+        t_.write(status_,
+                 has_registers ? b().number(16, 0) : summarize(status, b().number(16, 63)));
+    }
+
+    // What the microcode of an x87 instruction does not tell.
+    void add_status()
+    {
+        switch (i_.itype)
+        {
+        case NN_fxam:
+            t_.write(status_, b().outside(16, "fxam", {}));
+            return;
+        case NN_fldcw:
+            if (is_memory(i_.Op1) && natad(i_))
+                t_.write(status_,
+                         summarize(t_.read(status_, 2), b().load(find_address(i_.Op1, true), 16)));
+            return;
+        case NN_fcom:
+        case NN_fcom2:
+        case NN_fcomp:
+        case NN_fcomp3:
+        case NN_fcomp5:
+        case NN_fcompp:
+        case NN_ficom:
+        case NN_ficomp:
+        case NN_ftst:
+        case NN_fucom:
+        case NN_fucomp:
+        case NN_fucompp:
+        case NN_fcomi:
+        case NN_fcomip:
+        case NN_fucomi:
+        case NN_fucomip:
+        case NN_fcmovb:
+        case NN_fcmove:
+        case NN_fcmovbe:
+        case NN_fcmovu:
+        case NN_fcmovnb:
+        case NN_fcmovne:
+        case NN_fcmovnbe:
+        case NN_fcmovnu:
+            // C1, the exceptions, and the top of the stack.
+            t_.write_status_rest(b().outside(16, "x87_status", {}));
+            return;
+        default:
             return;
         }
     }
@@ -647,20 +757,26 @@ class Rule
         const uint32_t before = b().calculate(Op::subtract, distance, b().number(8, 1));
         const auto move = [&](uint32_t value, bool to_left, uint32_t by)
         { return b().calculate(to_left ? Op::shift_left : Op::shift_right, value, by); };
-        uint32_t result =
+        const uint32_t result =
             b().calculate(Op::bit_or, move(old, is_left, distance), move(others, !is_left, rest));
-        uint32_t last = b().extract(move(old, false, is_left ? rest : before), 0, 1);
-        if (bits == 16)
+        // The processor does not tell what happens when 16 bits move too far. The flags do not
+        // have to fit the result then.
+        const uint32_t is_too_far = bits == 16
+                                        ? b().calculate(Op::below, b().number(8, 16), distance)
+                                        : uint32_t(Step::none);
+        const auto unless_too_far = [&](uint32_t value)
         {
-            // The processor does not tell what happens then.
-            const uint32_t is_too_far = b().calculate(Op::below, b().number(8, 16), distance);
-            result = b().choose(is_too_far, b().undefined(16), result);
-            last = b().choose(is_too_far, b().undefined(1), last);
-        }
-        set_flag(mr_cf, last);
+            return is_too_far == Step::none
+                       ? value
+                       : b().choose(is_too_far, b().undefined(b().bits_of(value)), value);
+        };
+        set_flag(mr_cf,
+                 unless_too_far(b().extract(move(old, false, is_left ? rest : before), 0, 1)));
         set_shift_overflow(distance, sign_of(b().calculate(Op::bit_xor, old, result)));
-        set_result_flags(result);
-        write(i_.Op1, address, result);
+        set_flag(mr_zf, unless_too_far(b().is_zero(result)));
+        set_flag(mr_sf, unless_too_far(sign_of(result)));
+        set_flag(mr_pf, unless_too_far(b().calculate(Op::parity, result)));
+        write(i_.Op1, address, unless_too_far(result));
     }
 
     // RCL and RCR. The carry is one more bit above the others.
@@ -919,6 +1035,8 @@ class Rule
     Translator &t_;
     const insn_t &i_;
     uint32_t size_;
+    // The status word of x87.
+    mreg_t status_;
     // Whether the flags stay as they are, when that is not certain.
     uint32_t keeps_flags_ = Step::none;
 };
@@ -1079,6 +1197,18 @@ X86Rule find_x86_rule(const insn_t &instruction)
     case NN_cld:
     case NN_std:
         return accept(true);
+    case NN_finit:
+    case NN_fninit:
+    case NN_fclex:
+    case NN_fnclex:
+        return replace(true);
+    case NN_fstenv:
+    case NN_fnstenv:
+    case NN_fldenv:
+    case NN_fsave:
+    case NN_fnsave:
+    case NN_frstor:
+        return replace(is_memory(first) && natad(instruction));
     case NN_mov:
     case NN_add:
     case NN_sub:
@@ -1164,6 +1294,21 @@ void add_x86_steps(Translator &translator, const insn_t &instruction)
     Rule(translator, instruction).run();
 }
 
+void add_x87_status(Translator &translator, const insn_t &instruction)
+{
+    Rule(translator, instruction).add_status();
+}
+
+bool has_long_double(const insn_t &instruction)
+{
+    return std::any_of(std::begin(instruction.ops), std::end(instruction.ops),
+                       [](const op_t &operand)
+                       {
+                           return is_memory(operand) &&
+                                  (operand.dtype == dt_tbyte || operand.dtype == dt_packreal);
+                       });
+}
+
 bool forget_x86_memory(Translator &translator, const insn_t &instruction, const op_t &operand,
                        const std::string &name)
 {
@@ -1178,6 +1323,19 @@ bool forget_x86_memory(Translator &translator, const insn_t &instruction, const 
 bool restores_x86_vectors(uint16 type)
 {
     return type == NN_fxrstor || type == NN_fxrstor64 || type == NN_xrstor || type == NN_xrstors;
+}
+
+bool changes_x87_stack(uint16 type)
+{
+    return type == NN_fxtract || type == NN_fincstp || type == NN_fdecstp;
+}
+
+bool is_x87_instruction(const insn_t &instruction, const std::string &name)
+{
+    return changes_x87_stack(instruction.itype) ||
+           (instruction.Op1.type == o_void && name[0] == 'f') ||
+           std::any_of(std::begin(instruction.ops), std::end(instruction.ops),
+                       [](const op_t &operand) { return operand.type == o_fpreg; });
 }
 
 uint32_t find_x86_target(Translator &translator, const insn_t &instruction)

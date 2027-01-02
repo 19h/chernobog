@@ -4,6 +4,7 @@
 #include <idp.hpp>
 #include "common/warn_on.h"
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 namespace chernobog::symbolic
@@ -80,21 +81,43 @@ mreg_t find_micro_register(const std::string &name)
     return parse_reg_name(&found, name.c_str()) ? reg2mreg(found.reg) : mr_none;
 }
 
-// `reg2mreg` does not know this flag, but STD writes it in the microcode.
-mreg_t find_direction()
+// For registers that `reg2mreg` does not know. STD writes `df` in the microcode, for example.
+mreg_t find_by_micro_name(const char *wanted)
 {
     qstring name;
     for (mreg_t micro = mr_first; micro < mreg_t(first_extra); ++micro)
-        if (get_mreg_name(&name, micro, 1) > 0 && name == "df")
+        if (get_mreg_name(&name, micro, 1) > 0 && name == wanted)
             return micro;
     return mr_none;
+}
+
+std::optional<RegisterMap::FloatingUnit> find_floating_unit()
+{
+    RegisterMap::FloatingUnit unit;
+    // ST(0) is the last one.
+    unit.x87 = find_micro_register("st7");
+    unit.mmx = find_micro_register("mm0");
+    unit.status = find_by_micro_name("fps");
+    unit.conditions = {{8, find_by_micro_name("c0")},
+                       {10, find_by_micro_name("c2")},
+                       {14, find_by_micro_name("c3")}};
+    const std::array<mreg_t, 6> all = {
+        unit.x87,           unit.mmx, unit.status, unit.conditions[8], unit.conditions[10],
+        unit.conditions[14]};
+    if (std::find(all.begin(), all.end(), mr_none) != all.end() ||
+        find_micro_register("st0") != unit.x87 + 7 * 16 ||
+        find_micro_register("mm7") != unit.mmx + 7 * 8)
+        throw std::runtime_error("the registers of x87 are not where they are expected");
+    return unit;
 }
 } // namespace
 
 RegisterMap::RegisterMap(std::string architecture, uint32_t address_bits, std::string stack_pointer,
                          const std::vector<Entry> &entries,
-                         const std::map<mreg_t, Segment> &segments, mreg_t direction)
-    : architecture_(std::move(architecture)), address_bits_(address_bits), direction_(direction)
+                         const std::map<mreg_t, Segment> &segments, mreg_t direction,
+                         std::optional<FloatingUnit> floating_unit)
+    : architecture_(std::move(architecture)), address_bits_(address_bits), direction_(direction),
+      floating_unit_(std::move(floating_unit))
 {
     for (const auto &[micro, segment] : segments)
         segments_[uint64_t(micro)] = segment;
@@ -169,8 +192,48 @@ RegisterMap RegisterMap::ask()
               std::pair("fs", Segment::fs), std::pair("gs", Segment::gs)})
             if (const mreg_t micro = find_micro_register(name); micro != mr_none)
                 segments[micro] = segment;
+    const bool is_x86 = PH.id == PLFM_386;
     return RegisterMap(std::move(architecture), is_64 ? 64 : 32, std::move(stack_pointer), entries,
-                       segments, PH.id == PLFM_386 ? find_direction() : mr_none);
+                       segments, is_x86 ? find_by_micro_name("df") : mr_none,
+                       is_x86 ? find_floating_unit() : std::nullopt);
+}
+
+std::vector<Place> RegisterMap::list_floating_unit(const std::map<mreg_t, uint32_t> &used) const
+{
+    std::vector<Place> places;
+    if (!floating_unit_)
+        return places;
+    const auto add = [&](mreg_t first, uint32_t size)
+    {
+        for (const Place &place : find(first, size))
+            places.push_back(place);
+    };
+    const auto is_used = [&](mreg_t first, uint32_t size)
+    {
+        return std::any_of(used.begin(), used.end(),
+                           [&](const auto &entry)
+                           {
+                               return uint32_t(entry.first) < uint32_t(first) + size &&
+                                      uint32_t(first) < uint32_t(entry.first) + entry.second;
+                           });
+    };
+    for (uint32_t number = 0; number < 8; ++number)
+        for (const auto &[first, size] :
+             {std::pair(floating_unit_->x87, 16u), std::pair(floating_unit_->mmx, 8u)})
+            if (is_used(first + mreg_t(number * size), size))
+                add(first + mreg_t(number * size), size);
+    bool has_status = is_used(floating_unit_->status, 2);
+    for (const auto &[bit, condition] : floating_unit_->conditions)
+        has_status |= is_used(condition, 1);
+    if (has_status)
+    {
+        add(floating_unit_->status, 2);
+        for (const auto &[bit, condition] : floating_unit_->conditions)
+            add(condition, 1);
+    }
+    std::sort(places.begin(), places.end(),
+              [](const Place &a, const Place &b) { return a.offset < b.offset; });
+    return places;
 }
 
 std::optional<RegisterMap::Segment> RegisterMap::find_segment(uint64_t offset) const

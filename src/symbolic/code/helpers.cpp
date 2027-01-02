@@ -93,6 +93,13 @@ class Helper
                                  "_mm_prefetch", "_m_prefetchw", "__nop", "__faststorefence"})
             if (name == hint)
                 return Step::none;
+        // FBSTP stores ten bytes with decimal digits.
+        if (name == "__FBSTP__")
+        {
+            const uint32_t address = find_address(0);
+            b_.store(address, b_.named(80, name, {value(1)}));
+            return Step::none;
+        }
         for (const auto &[prefix, bits] : {std::pair("_mm_", 128u), std::pair("_mm256_", 256u)})
             if (starts_with(name, prefix))
             {

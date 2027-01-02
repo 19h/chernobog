@@ -10,6 +10,7 @@ function says what it calculates, and the head of each file has the command that
 | `obfuscated.c` | `mixed`: a condition that is always true, a path for one value out of 2^32, one for two values, and a setting in memory. `digest`: a loop over a buffer. `flat`: a flattened `if` |
 | `limits.c` | `large`: more code than Hex-Rays accepts. `deep`: a larger frame than it accepts |
 | `samples.c` | 23 functions for what a model has to show: a setting that is always zero in the recordings, a result for one input of 2^64, a condition that never holds, loops in loops, recursion, functions that never return, and values from the processor and the system |
+| `x87.c` | 8 functions with numbers of 80 bits, the status word of x87, and a result in ST(0), which no recording has |
 
 [`tests/symbolic_corpus.py`](../../symbolic_corpus.py) builds and records `obfuscated.c`:
 
@@ -26,6 +27,11 @@ SHA-256 of the recordings `pair-a.rxt`, `pair-b.rxt` and `pair-part.rxt`.
 `chernobog.symbolic_translation` compares the steps of each instruction with the first two.
 `chernobog.symbolic_functions` follows every recorded call from its start to its end, also
 in `pair-part.rxt`, which lacks some of the functions.
+
+`pair/` also has recordings of the run of `pair-a.rxt` with other contents. The option
+`--record-profile` gave `coverage.rxt`, `instructions.rxt` and `full.rxt`, and
+`--record-without memory` gave `lean.rxt`. `x87/` has the steps of `x87.c`, and two
+recordings. `chernobog.symbolic_profiles` uses all of them.
 
 `samples/` has the same for `samples.c`, without optimization in `o0` and with it in `o2`, and
 two recordings of each program. `chernobog.symbolic_samples` proves that the models of the

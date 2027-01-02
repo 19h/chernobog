@@ -33,11 +33,21 @@ class RegisterMap
         gs
     };
 
+    // What Hex-Rays has for x87 and MMX, as the first ones of eight registers each.
+    struct FloatingUnit
+    {
+        mreg_t x87 = mr_none, mmx = mr_none;
+        // The status word. It has C0, C2 and C3, with these numbers of bits, which are registers
+        // of one byte, too: comparisons write only those.
+        mreg_t status = mr_none;
+        std::map<uint32_t, mreg_t> conditions;
+    };
+
     // For tests, which do not have a processor. `segments` has the micro registers of the
     // selectors, and `direction` is the flag that tells x86 in which direction strings go.
     RegisterMap(std::string architecture, uint32_t address_bits, std::string stack_pointer,
                 const std::vector<Entry> &entries, const std::map<mreg_t, Segment> &segments,
-                mreg_t direction);
+                mreg_t direction, std::optional<FloatingUnit> floating_unit = std::nullopt);
     // Asks Hex-Rays about the processor of the database. Throws std::runtime_error when it is
     // not known here.
     static RegisterMap ask();
@@ -52,6 +62,10 @@ class RegisterMap
     const std::optional<Place> &gs_base() const { return gs_base_; }
     // A micro register, or `mr_none`.
     mreg_t direction() const { return direction_; }
+    const std::optional<FloatingUnit> &floating_unit() const { return floating_unit_; }
+    // The registers of x87 and MMX with these micro registers, and the status word when one of
+    // them is from x87. Every function may change them.
+    std::vector<Place> list_floating_unit(const std::map<mreg_t, uint32_t> &used) const;
     // The segment of a selector at this byte of the registers of the code.
     std::optional<Segment> find_segment(uint64_t offset) const;
     // For a place in the lower 16 bytes of a vector register, the other bytes of the register.
@@ -88,5 +102,6 @@ class RegisterMap
     Place stack_pointer_;
     std::optional<Place> fs_base_, gs_base_;
     mreg_t direction_ = mr_none;
+    std::optional<FloatingUnit> floating_unit_;
 };
 } // namespace chernobog::symbolic

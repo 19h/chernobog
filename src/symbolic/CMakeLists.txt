@@ -117,6 +117,11 @@ if(BUILD_TESTING)
     add_executable(chernobog_symbolic_print_tests "${_symbolic_tests}/symbolic_print_tests.cpp")
     target_link_libraries(chernobog_symbolic_print_tests PRIVATE chernobog_symbolic_terms)
     add_test(NAME chernobog.symbolic_print COMMAND chernobog_symbolic_print_tests)
+    add_executable(chernobog_symbolic_profile_tests "${_symbolic_tests}/symbolic_profile_tests.cpp")
+    target_link_libraries(chernobog_symbolic_profile_tests PRIVATE chernobog_symbolic_recordings)
+    add_test(NAME chernobog.symbolic_profiles
+             COMMAND chernobog_symbolic_profile_tests "${_symbolic_tests}/fixtures/symbolic/pair"
+                     "${_symbolic_tests}/fixtures/trace" "${_symbolic_tests}/fixtures/symbolic/x87")
     add_executable(chernobog_symbolic_sample_tests "${_symbolic_tests}/symbolic_sample_tests.cpp")
     target_link_libraries(chernobog_symbolic_sample_tests PRIVATE chernobog_symbolic_recordings)
     add_test(NAME chernobog.symbolic_samples COMMAND chernobog_symbolic_sample_tests

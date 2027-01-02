@@ -7,7 +7,8 @@
 Other programs execute an instruction only with the values that they happen to need. This one
 has a function for each form of an instruction, and calls it with numbers from the ends of the
 range, with and without a carry. A recording of it shows for each form whether its translation
-is right; see tests/symbolic_acceptance.py. It uses nothing beyond AVX2, BMI2, ADX and SHA.
+is right; see tests/symbolic_acceptance.py. It uses nothing beyond AVX2, BMI2, ADX, SHA, x87 and
+MMX.
 
 With an argument, the program also writes what every call has changed to its output, 256 bytes
 for each. Run in this way by the processor and by rax-user, it shows where the two differ:
@@ -422,7 +423,7 @@ vector_forms:
 vector_form:
     movq (%r12), %r13
     testq %r13, %r13
-    jz finish
+    jz next_table
     leaq values(%rip), %rbx
 first_value:
     leaq values(%rip), %rbp
@@ -447,6 +448,12 @@ second_value:
     cmpq %rax, %rbx
     jb first_value
     addq $8, %r12
+    jmp vector_form
+next_table:
+    leaq x87(%rip), %rax
+    cmpq %rax, %r12
+    jae finish
+    movq %rax, %r12
     jmp vector_form
 finish:
     movl $60, %eax
@@ -492,11 +499,104 @@ FIELDS = "rax rcx rdx rsi rdi r8 flags".split()
 FLAGS = {0: "cf", 2: "pf", 4: "af", 6: "zf", 7: "sf", 10: "df", 11: "of"}
 
 
+def list_x87_forms():
+    """The same for memory at (RDI). Each one leaves the registers of x87 empty."""
+    for load, store in (
+        ("flds", "fstps"),
+        ("fldl", "fstpl"),
+        ("fldt", "fstpt"),
+        ("filds", "fistps"),
+        ("fildl", "fistpl"),
+        ("fildll", "fistpll"),
+        ("filds", "fisttps"),
+        ("fildl", "fisttpl"),
+        ("fildll", "fisttpll"),
+    ):
+        yield "%s (%%rdi); %s 32(%%rdi)" % (load, store)
+    for name in "fldz fld1 fldpi fldl2e fldl2t fldlg2 fldln2".split():
+        yield "%s; fstpt 32(%%rdi)" % name
+    for store in "fsts fstl fists fistl".split():
+        yield "fld1; %s 32(%%rdi); fstp %%st(0)" % store
+    yield "fildll (%rdi); fbstp 32(%rdi); fbld 32(%rdi); fistpll 48(%rdi)"
+    for name in "fadd fsub fsubr fmul fdiv fdivr".split():
+        for letter in "sl":
+            yield "fld1; %s%s (%%rdi); fstpt 32(%%rdi)" % (name, letter)
+            yield "fld1; fi%s%s (%%rdi); fstpt 32(%%rdi)" % (name[1:], letter)
+        yield "fldt (%%rdi); fldpi; %s %%st(1), %%st; fstpt 32(%%rdi); fstp %%st(0)" % name
+        yield "fldt (%%rdi); fldpi; %sp; fstpt 32(%%rdi)" % name
+    for name in "fabs fchs fsqrt frndint fxam".split():
+        yield "fldl (%%rdi); %s; fstpt 32(%%rdi)" % name
+    for name in "fscale fprem fprem1 fxch".split():
+        yield "fld1; fldl (%%rdi); %s; fstpt 32(%%rdi); fstpt 48(%%rdi)" % name
+    for name in "fcomi fucomi fcomip fucomip".split():
+        pops = "fstp %st(0)" if name.endswith("p") else "fstp %st(0); fstp %st(0)"
+        yield "fldl (%%rdi); fld1; %s %%st(1), %%st; %s" % (name, pops)
+    for name in "fcoms fcoml ficoms ficoml fcomps fcompl".split():
+        pops = "" if name in ("fcomps", "fcompl") else "; fstp %st(0)"
+        yield "fld1; %s (%%rdi); fnstsw %%ax%s" % (name, pops)
+    for name in "ftst fxam".split():
+        yield "fldl (%%rdi); %s; fnstsw %%ax; sahf; fstp %%st(0)" % name
+    yield "fldl (%rdi); fld1; fucom %st(1); fnstsw %ax; sahf; fstp %st(0); fstp %st(0)"
+    for name in "fcompp fucompp".split():
+        yield "fldl (%%rdi); fld1; %s; fnstsw %%ax; sahf" % name
+    for name in "fsin fcos f2xm1".split():
+        yield "fldl (%%rdi); %s; fstpt 32(%%rdi)" % name
+    for name in "fsincos fptan fxtract".split():
+        yield "fldl (%%rdi); %s; fstpt 32(%%rdi); fstpt 48(%%rdi)" % name
+    for name in "fpatan fyl2x fyl2xp1".split():
+        yield "fldl (%%rdi); fld1; %s; fstpt 32(%%rdi)" % name
+    yield "fld1; fldpi; fincstp; fstps 32(%rdi); fdecstp; fdecstp; fstps 40(%rdi); fninit"
+    yield "fld1; ffree %st(0); fincstp; fnclex"
+    for name in "b e be u nb ne nbe nu".split():
+        yield "fld1; fldz; cmpl $1, (%%rdi); fcmov%s %%st(1), %%st; fstps 32(%%rdi); fstp %%st(0)" % (
+            name
+        )
+    yield "fnstcw 32(%rdi); fldcw 32(%rdi)"
+    yield "fnstcw 32(%rdi); orw $0xc00, 32(%rdi); fldcw 32(%rdi); fldl (%rdi); fistpl 40(%rdi); fninit"
+    yield "fnstsw 32(%rdi)"
+    yield "fnstsw %ax"
+    yield "fld1; fnstenv 32(%rdi); fldenv 32(%rdi); fstps 64(%rdi)"
+    yield "fld1; fnsave 64(%rdi); frstor 64(%rdi); fstps 32(%rdi)"
+    # The status word is known in these.
+    yield "fninit; fnstsw %ax"
+    yield "fninit; fnstenv 32(%rdi)"
+    yield "fninit; .byte 0x66; fnstenv 32(%rdi)"
+    yield "fninit; fnsave 64(%rdi); fnstsw %ax"
+    yield "fninit; .byte 0x66; fnsave 64(%rdi); fnstsw %ax"
+    # An exception that is not masked any more shows in the status word.
+    pending = (
+        "fninit; fnstenv 32(%rdi); movw $1, 36(%rdi); fldenv 32(%rdi); "
+        "movw $0x37e, 64(%rdi); fldcw 64(%rdi); fnstsw %ax; "
+    )
+    yield pending + "fnclex; fnstsw 32(%rdi); fninit"
+    yield pending + "fnstenv 32(%rdi); fnstsw 32(%rdi); fnclex; fninit"
+    for prefix, status in (("", 36), (".byte 0x66; ", 34)):
+        yield (
+            "fninit; %sfnstenv 32(%%rdi); movw $0x4781, %d(%%rdi); %sfldenv 32(%%rdi); "
+            "fnstsw %%ax; fnclex; fnstsw 32(%%rdi); fninit" % (prefix, status, prefix)
+        )
+        yield (
+            "fninit; %sfnsave 64(%%rdi); movw $0x4781, %d(%%rdi); %sfrstor 64(%%rdi); "
+            "fnstsw %%ax; fnclex; fnstsw 32(%%rdi); fninit" % (prefix, status + 32, prefix)
+        )
+    yield "fld1; fxsave 192(%rdi); fninit; fxrstor 192(%rdi); fstps 32(%rdi)"
+    yield "stmxcsr 32(%rdi); ldmxcsr 32(%rdi)"
+    yield "movdq2q %xmm1, %mm1; movq (%rdi), %mm2; paddb %mm1, %mm2; movq %mm2, 32(%rdi); emms"
+
+
+def list_tables():
+    return {
+        "integers": list(list_integer_forms()),
+        "vectors": list(list_vector_forms()),
+        "x87": list(list_x87_forms()),
+    }
+
+
 def compare(first, second):
     """Print for each form in which places the results of two runs differ."""
-    tables = [("integers", list(list_integer_forms())), ("vectors", list(list_vector_forms()))]
+    tables = list_tables()
     # Each table ends with a zero.
-    names = [name for _, forms in tables for name in forms + ["the end"]]
+    names = [name for forms in tables.values() for name in forms + ["the end"]]
     data = [open(name, "rb").read() for name in (first, second)]
     if len(data[0]) != len(data[1]) or not data[0]:
         sys.exit("the runs have %d and %d bytes" % (len(data[0]), len(data[1])))
@@ -533,7 +633,7 @@ def main():
         compare(*[argument for argument in sys.argv[1:] if not argument.startswith("--")])
         return
     print(HEAD)
-    tables = {"integers": list(list_integer_forms()), "vectors": list(list_vector_forms())}
+    tables = list_tables()
     for table, forms in tables.items():
         for number, form in enumerate(forms):
             print("    .globl %s_%d" % (table, number))
@@ -559,7 +659,7 @@ def main():
         print("    .quad %#x, %#x" % (low, high))
     print("values_end:\n    .quad 0x1111111122222222, 0x3333333344444444, 5, 6, 7, 8")
     # Some forms use what is before it.
-    print("    .balign 64\n    .zero 64\nplace:\n    .zero 192\nstate:\n    .zero 256")
+    print("    .balign 64\n    .zero 64\nplace:\n    .zero 704\nstate:\n    .zero 256")
     print('    .section .note.GNU-stack,"",@progbits')
 
 

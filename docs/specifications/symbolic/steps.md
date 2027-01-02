@@ -130,9 +130,25 @@ of IDA 9.3 shows for them at `MMAT_GENERATED`:
 | `syscall` with a number that the code does not set | An operation without operands, as if nothing changed |
 | `syscall` for `arch_prctl` on Linux | A call that does not tell that FS or GS gets another start, with the arguments in other registers than the kernel reads |
 | `cmpxchg`, `rcl`, `rcr`, `adcx`, `adox`, `pdep`, `pext`, `xlat`, `blsi`, `blsr`, `blsmsk`, `bzhi` | An operation that only says that something changes |
+| x87 with a number of 80 bits in memory | A load or store of 16 bytes instead of 10 |
+| `fnstenv`, `fnsave` | A store of one byte. The instructions store 28 and 108 bytes, or 14 and 94 with a prefix |
+| `fcom`, `fucomi`, `ftst`, `fcmovcc` and others that compare or move by a condition | Of the status word, at most C0, C2 and C3 change |
+| `fninit`, `fnclex`, `fxam`, `fldcw`, `fldenv`, `frstor` | The status word does not change |
+| `fincstp`, `fdecstp`, `fxtract`, `fldenv`, `frstor` | No register changes, or only one |
 
 The result of `crc32`, `pdep` and `pext` is `named`. So are the results and flags of
 `pcmpistri` and the others for strings in vectors.
+
+### The status word of x87
+
+The steps know the status word after `fninit`, `fnclex`, `fldenv` and `frstor`, and C0, C2
+and C3 after a comparison. The rest is unknown after every other x87 instruction. Bits 7 and
+15 follow from the exceptions and the control word that is loaded: the processor does not load
+them. After `fincstp`, `fdecstp`, `fxtract`, `fldenv` and `frstor`, no register of x87 is
+known, because Hex-Rays decides which register is ST(0) without them.
+
+A called function can change all registers of x87 and MMX. Those that the function does not
+use itself are not listed.
 
 ### Functions that Hex-Rays refuses
 
@@ -158,8 +174,10 @@ random numbers. The steps of real programs against
 the registers and memory that the steps calculate must be the recorded ones. The recorder
 decodes the instructions with other code than Hex-Rays. A
 [generated program](../../development/testing.md#every-kind-of-instruction) executes about
-1,500 forms of instructions that real programs seldom use, and its recording was compared with
-the processor. [The numbers](../../records/symbolic/TRANSLATION.md) are a record.
+1,600 forms of instructions that real programs seldom use, and its recording was compared with
+the processor. The numbers are in two records, one
+[for all instructions](../../records/symbolic/TRANSLATION.md) and one
+[for x87](../../records/symbolic/PROFILES.md).
 
 **Assumed:** x86 segments other than FS and GS begin at address zero. The code and the
 read-only memory do not change while the program runs. A program that makes them writable and
@@ -170,10 +188,13 @@ changes them is not described.
 - x86-64, i386, AArch64, ARM and RV64, with the lowest byte first. Only x86-64 has been
   compared with recordings.
 - Mask registers, and the control words of x87 and SSE, have no place in the steps. An
-  instruction that uses one gets a `named` result.
+  instruction that uses one gets a `named` result. Two equal operations have the same result,
+  also when the rounding mode changed in between.
 - On Windows, a `syscall` lacks the arguments that are on the stack.
 - MMX and x87 registers are apart, as in Hex-Rays, although they share their bytes in the
-  processor.
+  processor. An MMX instruction also changes the status word there, and not in the steps.
+- No recording has the registers of x87. What the steps say about them is compared only where
+  it gets into other registers or memory.
 - When IDA ends a function too early, the steps end there with a jump.
 
 ## Source and tests

@@ -62,6 +62,8 @@ class Translator
         mreg_t compared_register = mr_none;
         // Whether it sets the rest of a vector register to zero.
         bool clears_vectors = false;
+        // Whether its number in memory has 80 bits. The microcode has 128.
+        bool has_ten_bytes = false;
         // Numbers in the instruction that are addresses in the program. They change when the
         // program is somewhere else.
         std::vector<uint64_t> addresses;
@@ -78,9 +80,12 @@ class Translator
     // Where a jump with a calculated target goes.
     uint32_t find_target(const minsn_t &instruction);
     uint32_t read(const mop_t &operand, uint32_t depth = 0);
-    // What Hex-Rays does not have as an operand.
+    // What Hex-Rays does not have as an operand. The status word of x87 has the bits for which
+    // Hex-Rays has registers of their own.
     uint32_t read(mreg_t first, uint32_t size);
     void write(mreg_t first, uint32_t step);
+    // The other bits of the status word of x87.
+    void write_status_rest(uint32_t step);
     // A number of the instruction, which is an address when `Instruction::addresses` has it.
     uint32_t constant(uint32_t bits, uint64_t value);
     // The same for an operand that is no place in memory.
@@ -92,6 +97,8 @@ class Translator
         std::vector<std::pair<mreg_t, uint32_t>> registers;
         // The registers YMM0, YMM1 and so on.
         bool changes_vectors = false;
+        // The eight registers of x87, and its status word.
+        bool changes_x87 = false;
         // Any memory.
         bool reads_memory = false, writes_memory = false;
     };
@@ -113,6 +120,10 @@ class Translator
     uint32_t outside(uint32_t bits, const std::string &name, std::vector<uint32_t> of = {});
     std::string find_name() const;
     uint32_t read_address_of(const mop_t &operand);
+    // From memory and to memory, with the size that the instruction has there.
+    uint32_t load(uint32_t address, uint32_t bits);
+    void store(uint32_t address, uint32_t step);
+    uint32_t read_all(mreg_t first, uint32_t size);
     uint32_t read_place(Place place);
     void write_place(uint32_t offset, uint32_t step);
     void write(const mop_t &operand, uint32_t step);

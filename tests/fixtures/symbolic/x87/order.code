@@ -1,0 +1,178 @@
+chernobog code 1
+name order
+architecture x86-64 64
+fixed
+start 201280
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+register 136 2 fps
+temporary 160 16 t1
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 256 2 ds
+register 376 16 fst6
+register 392 16 fst7
+register 409 1 c0
+register 410 1 c2
+register 411 1 c3
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201280 3
+%0 read 64 56
+%1 write %0 208
+%2 read 16 256
+%3 write %2 216
+%4 number 64 4
+%5 add 64 %0 %4
+%6 write %5 208
+%7 load 32 %5
+%8 write %7 160
+%9 named 128 i2f.32 %7
+%10 write %9 160
+%11 write %9 392
+%12 undefined 16
+%13 write %12 136
+%14 extract 1 %12 8
+%15 zero-extend 8 %14
+%16 write %15 409
+%17 extract 1 %12 10
+%18 zero-extend 8 %17
+%19 write %18 410
+%20 extract 1 %12 14
+%21 zero-extend 8 %20
+%22 write %21 411
+at 201283 2
+%23 read 64 56
+%24 write %23 208
+%25 read 16 256
+%26 write %25 216
+%27 load 32 %23
+%28 write %27 160
+%29 named 128 i2f.32 %27
+%30 write %29 160
+%31 write %29 376
+%32 undefined 16
+%33 write %32 136
+%34 extract 1 %32 8
+%35 zero-extend 8 %34
+%36 write %35 409
+%37 extract 1 %32 10
+%38 zero-extend 8 %37
+%39 write %38 410
+%40 extract 1 %32 14
+%41 zero-extend 8 %40
+%42 write %41 411
+at 201285 2
+%43 read 128 376
+%44 read 128 392
+%45 named 8 funordered.128 %43 %44
+%46 write %45 410
+%47 named 8 fgreater_or_equal.128 %43 %44
+%48 write %47 409
+%49 number 8 0
+%50 equal 1 %47 %49
+%51 zero-extend 8 %50
+%52 write %51 409
+%53 named 8 fequal.128 %43 %44
+%54 write %53 411
+%55 or 8 %53 %45
+%56 write %55 411
+%57 outside 16 x87_status
+%58 write %57 136
+at 201287 2
+%59 read 16 136
+%60 extract 8 %59 0
+%61 read 8 409
+%62 extract 1 %61 0
+%63 join 9 %62 %60
+%64 extract 1 %59 9
+%65 join 10 %64 %63
+%66 read 8 410
+%67 extract 1 %66 0
+%68 join 11 %67 %65
+%69 extract 3 %59 11
+%70 join 14 %69 %68
+%71 read 8 411
+%72 extract 1 %71 0
+%73 join 15 %72 %70
+%74 extract 1 %59 15
+%75 join 16 %74 %73
+%76 write %75 8
+at 201289 5
+%77 number 32 4500
+%78 write %77 160
+%79 read 32 8
+%80 and 32 %77 %79
+%81 write %80 8
+%82 number 8 0
+%83 write %82 0
+%84 number 8 0
+%85 write %84 3
+%86 number 32 0
+%87 equal 1 %80 %86
+%88 zero-extend 8 %87
+%89 write %88 1
+%90 number 32 0
+%91 subtract 32 %80 %90
+%92 parity 1 %91
+%93 zero-extend 8 %92
+%94 write %93 4
+%95 extract 1 %80 31
+%96 zero-extend 8 %95
+%97 write %96 2
+%98 zero-extend 64 %80
+%99 write %98 8
+at 20128e 1
+%100 read 64 40
+%101 load 64 %100
+%102 number 64 8
+%103 add 64 %100 %102
+%104 write %103 40
+%105 write %101 208
+%106 read 16 240
+%107 write %106 216
+computed %101
+block 2
+stop

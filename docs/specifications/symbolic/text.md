@@ -151,6 +151,7 @@ the bits above it. When something uses the whole register, that one has a name o
 | Registers that are saved in the frame, and loaded from there at the end | They are the same for the caller |
 | Conditions after which everything is the same | Nothing depends on them. A condition stays when a loop ends with it and nothing limits the number of rounds |
 | Results of calls that nothing uses | The call itself stays |
+| Registers of x87 and MMX at the end | No caller expects anything there, except for a number in ST(0). That one is left out, too, when the database has another type for the result |
 
 The numbers of stores and of conditions that are left out are counted.
 

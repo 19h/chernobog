@@ -188,6 +188,7 @@ class Reader
         split_blocks();
         for (size_t number = 0; number < sources_.size(); ++number)
             read_block(uint32_t(number));
+        tell_calls_about_x87();
         registers_.describe(code_, translator_.used());
         copy_constants(code_, is_fixed_);
         check_code(code_);
@@ -402,6 +403,19 @@ class Reader
         }
         facts.has_unknown_result = size != 0 && facts.results.empty();
         return facts;
+    }
+
+    // Every function may change x87 and MMX. Calls have that only when this function uses them,
+    // too, because most never do.
+    void tell_calls_about_x87()
+    {
+        const std::vector<Place> places = registers_.list_floating_unit(translator_.used());
+        for (Call &call : code_.calls)
+            if (call.kind == Call::Kind::function)
+                for (const Place &place : places)
+                    if (std::none_of(call.results.begin(), call.results.end(),
+                                     [&](const Place &other) { return other.overlaps(place); }))
+                        call.spoiled.push_back(place);
     }
 
     // Blocks.
@@ -794,6 +808,7 @@ class Reader
         if (PH.id != PLFM_386)
             return result;
         result.clears_vectors = vexpr(instruction) || evexpr(instruction) || xopexpr(instruction);
+        result.has_ten_bytes = has_long_double(instruction);
         const op_t *distance = nullptr;
         switch (instruction.itype)
         {
@@ -958,6 +973,9 @@ class Reader
             find_addresses(group, &has_other);
         if (is_empty && has_no_effect(group.instruction))
             group.source = Group::Source::nothing;
+        else if (PH.id == PLFM_386 && (restores_x86_vectors(group.instruction.itype) ||
+                                       changes_x87_stack(group.instruction.itype)))
+            group.source = Group::Source::unknown;
         else if (rule.replaces_microcode || stays ||
                  ((is_empty || has_other || rule.changes_frame) &&
                   rule.kind != X86Rule::Kind::none && !changes_stack_pointer(group)))
@@ -1013,6 +1031,8 @@ class Reader
             return;
         case Group::Source::unknown:
             forget(group);
+            if (PH.id == PLFM_386 && group.is_decoded)
+                add_x87_status(translator_, group.instruction);
             return;
         case Group::Source::microcode:
             break;
@@ -1032,6 +1052,8 @@ class Reader
             else
                 translator_.execute(operation, nullptr);
         }
+        if (PH.id == PLFM_386 && group.is_decoded)
+            add_x87_status(translator_, group.instruction);
     }
 
     // Only the changed registers of the instruction are known.
@@ -1041,23 +1063,27 @@ class Reader
         notes_.unknown.emplace_back(group.address, name);
         Translator::Effects effects;
         const uint32_t feature = group.instruction.get_canon_feature(PH);
+        const bool is_x86 = PH.id == PLFM_386;
+        const bool is_alone = group.instruction.Op1.type == o_void;
+        const bool is_x87 = is_x86 && is_x87_instruction(group.instruction, name);
         // Instructions without operands can use memory, too.
-        effects.reads_memory = effects.writes_memory = group.instruction.Op1.type == o_void;
-        effects.changes_vectors =
-            PH.id == PLFM_386 && restores_x86_vectors(group.instruction.itype);
+        effects.reads_memory = effects.writes_memory = is_alone && !is_x87;
+        effects.changes_vectors = is_x86 && restores_x86_vectors(group.instruction.itype);
+        effects.changes_x87 = is_x87 || effects.changes_vectors;
         for (uint32_t number = 0; number < UA_MAXOP; ++number)
         {
             const op_t &operand = group.instruction.ops[number];
             if (operand.type == o_void)
                 break;
             const bool is_changed = has_cf_chg(feature, number);
-            if (operand.type != o_reg && operand.type != o_imm)
+            // The registers of x87, and those for the system, have kinds of their own.
+            const bool is_register = is_x86 && operand.type >= o_idpspec0;
+            if (operand.type != o_reg && operand.type != o_imm && !is_register)
             {
                 effects.reads_memory = true;
                 effects.writes_memory |=
                     is_changed &&
-                    !(PH.id == PLFM_386 &&
-                      forget_x86_memory(translator_, group.instruction, operand, name));
+                    !(is_x86 && forget_x86_memory(translator_, group.instruction, operand, name));
             }
             if (operand.type != o_reg || !is_changed)
                 continue;

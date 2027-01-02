@@ -234,6 +234,10 @@ RecordedWays count_ways(const Description &description, const trace::Store &stor
     std::map<uint64_t, std::vector<uint32_t>> ends;
     std::set<uint64_t> wanted, starts;
     std::map<uint64_t, std::vector<uint32_t>> blocks;
+    // Hex-Rays can have an instruction inside a block and again in a block of its own, for
+    // example a call that does not return. Each address here comes after the other in a block.
+    std::set<std::pair<uint64_t, uint64_t>> neighbours;
+    std::set<uint64_t> inside;
     std::vector<std::vector<Ways::Way>> before(code.blocks.size());
     for (uint32_t number = 0; number < code.blocks.size(); ++number)
     {
@@ -243,6 +247,11 @@ RecordedWays count_ways(const Description &description, const trace::Store &stor
                 before[block.targets[way].block].push_back({number, way});
         if (!Paths::has_address(description, number))
             continue;
+        for (size_t at = 1; at < block.marks.size(); ++at)
+        {
+            neighbours.emplace(block.marks[at - 1].address, block.marks[at].address);
+            inside.insert(block.marks[at].address);
+        }
         blocks[block.marks.front().address].push_back(number);
         const uint64_t last = block.marks.back().address;
         if (calls.at(last).count != 0 || block.end == Block::End::stop)
@@ -256,6 +265,8 @@ RecordedWays count_ways(const Description &description, const trace::Store &stor
     std::set<uint64_t> unreached;
     for (const auto &[address, numbers] : blocks)
     {
+        if (inside.count(address) != 0)
+            continue;
         const bool is_unreached = std::all_of(numbers.begin(), numbers.end(), [&](uint32_t number)
                                               { return number != 0 && before[number].empty(); });
         if (is_unreached)
@@ -272,10 +283,12 @@ RecordedWays count_ways(const Description &description, const trace::Store &stor
     {
         std::vector<Ways::Way> all, certain;
         Paths(description, ends.at(step.from)).find(step.to, all, certain);
-        if (all.empty())
+        const bool is_inside = neighbours.count({step.from, step.to}) != 0;
+        if (all.empty() && !is_inside)
             result.refuted.emplace(step, seen);
-        for (const Ways::Way &way : certain)
-            result.ways[way].add(seen);
+        if (!is_inside)
+            for (const Ways::Way &way : certain)
+                result.ways[way].add(seen);
         result.uncertain.insert(all.begin(), all.end());
     }
     for (const auto &[address, way] : only)

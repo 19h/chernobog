@@ -1,0 +1,106 @@
+chernobog code 1
+name reset
+architecture x86-64 64
+fixed
+start 201290
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+register 136 2 fps
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 409 1 c0
+register 410 1 c2
+register 411 1 c3
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 201290 2
+%0 number 16 0
+%1 write %0 136
+%2 extract 1 %0 8
+%3 zero-extend 8 %2
+%4 write %3 409
+%5 extract 1 %0 10
+%6 zero-extend 8 %5
+%7 write %6 410
+%8 extract 1 %0 14
+%9 zero-extend 8 %8
+%10 write %9 411
+at 201292 2
+%11 read 16 136
+%12 extract 8 %11 0
+%13 read 8 409
+%14 extract 1 %13 0
+%15 join 9 %14 %12
+%16 extract 1 %11 9
+%17 join 10 %16 %15
+%18 read 8 410
+%19 extract 1 %18 0
+%20 join 11 %19 %17
+%21 extract 3 %11 11
+%22 join 14 %21 %20
+%23 read 8 411
+%24 extract 1 %23 0
+%25 join 15 %24 %22
+%26 extract 1 %11 15
+%27 join 16 %26 %25
+%28 write %27 8
+at 201294 3
+%29 read 16 8
+%30 zero-extend 32 %29
+%31 write %30 8
+%32 zero-extend 64 %30
+%33 write %32 8
+at 201297 1
+%34 read 64 40
+%35 load 64 %34
+%36 number 64 8
+%37 add 64 %34 %36
+%38 write %37 40
+%39 write %35 208
+%40 read 16 240
+%41 write %40 216
+computed %35
+block 2
+stop

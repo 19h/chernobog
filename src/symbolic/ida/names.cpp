@@ -196,6 +196,10 @@ Signature NameReader::read_signature()
     };
     for (const Place &place : registers_.list_free())
         mark(place);
+    if (const auto &unit = registers_.floating_unit())
+        for (const Place &place : registers_.list_floating_unit(
+                 {{unit->x87, 8 * 16}, {unit->mmx, 8 * 8}, {unit->status, 2}}))
+            mark(place);
     for (const Place &place : signature.results)
         mark(place);
     mark(registers_.stack_pointer());

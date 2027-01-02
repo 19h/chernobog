@@ -7,6 +7,7 @@
 #include <intel.hpp>
 #include "common/warn_on.h"
 
+#include <algorithm>
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
@@ -78,6 +79,8 @@ constexpr mreg_t r8 = 72, r9 = 80, r10 = 88, r11 = 96, xmm0 = 480;
 constexpr mreg_t selector_ds = 256, selector_fs = 264, selector_other = 280;
 constexpr mreg_t temporary = 192;
 constexpr mreg_t ymm0 = 736, mr_df = 396;
+// Eight registers of x87 and of MMX, the status word, and C0, C2 and C3.
+constexpr mreg_t st0 = 520, mm0 = 656, status = 724, c0 = 728, c2 = 729, c3 = 730;
 
 // Micro register of a register of the assembler language.
 mreg_t find_micro(int number)
@@ -258,8 +261,8 @@ RegisterMap make_registers()
         {"ymm0", ymm0, 32, xmm0, 16}, {"ymm1", ymm0 + 32, 32, xmm0 + 16, 16}};
     return RegisterMap(
         "x86-64", 64, "rsp", entries,
-        {{selector_ds, RegisterMap::Segment::flat}, {selector_fs, RegisterMap::Segment::fs}},
-        mr_df);
+        {{selector_ds, RegisterMap::Segment::flat}, {selector_fs, RegisterMap::Segment::fs}}, mr_df,
+        RegisterMap::FloatingUnit{st0, mm0, status, {{8, c0}, {10, c2}, {14, c3}}});
 }
 
 mop_t reg(mreg_t number, int size)
@@ -482,6 +485,25 @@ class Run
     {
         const MaybeNumber found = get(first, bytes);
         return found && *found == Number(bytes * 8, value);
+    }
+
+    // Whether the last value of a register comes from something undefined with these bits.
+    bool needs_undefined(mreg_t first, uint32_t bits) const
+    {
+        const std::vector<Step> &steps = code_.blocks[0].steps;
+        const std::function<bool(uint32_t)> needs = [&](uint32_t number)
+        {
+            if (number == Step::none)
+                return false;
+            const Step &step = steps.at(number);
+            return (step.op == Op::undefined && step.bits == bits) ||
+                   std::any_of(step.of.begin(), step.of.end(), needs);
+        };
+        const uint32_t place = map.find(first, 1)[0].offset;
+        for (size_t at = steps.size(); at-- > 0;)
+            if (steps[at].op == Op::write && steps[at].value == place)
+                return needs(steps[at].of[0]);
+        return false;
     }
 
     RegisterMap map;
@@ -1630,6 +1652,8 @@ void test_x86_shifts()
                 execute(run, instruction);
                 const std::string name =
                     "shift " + std::to_string(kind) + " with " + std::to_string(size) + " bytes";
+                for (const mreg_t flag : {mr_cf, mr_zf, mr_sf, mr_of, mr_pf})
+                    check(!run.needs_undefined(flag, 16), name + ": a flag of an unknown result");
                 const bool is_right =
                     is_unknown  ? is_memory ? !run.outside.load(Number(64, 0x7010), 16)
                                             : !run.get(rax, 2) &&
@@ -2238,6 +2262,265 @@ void test_x86_system_calls()
         }
 }
 
+// The status word, whose bits Hex-Rays has in several registers.
+constexpr uint64_t condition_bits = 1 << 8 | 1 << 10 | 1 << 14;
+void set_status(Run &run, uint64_t value)
+{
+    run.set(status, value ^ (random_numbers.next() & condition_bits), 2);
+    run.set(c0, value >> 8 & 1, 1);
+    run.set(c2, value >> 10 & 1, 1);
+    run.set(c3, value >> 14 & 1, 1);
+}
+bool has_status(Run &run, std::optional<uint64_t> value)
+{
+    run.execute(make(m_mov, reg(status, 2), mop_t(), reg(rbx, 2)));
+    return value ? run.is(rbx, 2, *value) : !run.get(rbx, 2);
+}
+
+void test_x87_status()
+{
+    for (int round = 0; round < 50; ++round)
+    {
+        const uint64_t value = cut(random_numbers.next(), 2), other = cut(random_numbers.next(), 2);
+        Run run;
+        set_status(run, value);
+        check(has_status(run, value), "the status word has the bits of comparisons");
+        run.set(rax, other, 2);
+        run.execute(make(m_mov, reg(rax, 2), mop_t(), reg(status, 2)));
+        check(run.is(c0, 1, other >> 8 & 1) && run.is(c2, 1, other >> 10 & 1) &&
+                  run.is(c3, 1, other >> 14 & 1) && has_status(run, other),
+              "the bits of comparisons come from the status word");
+        // A comparison writes only one of them.
+        run.execute(make(m_mov, num(1, 1), mop_t(), reg(c2, 1)));
+        check(has_status(run, other | 1 << 10), "a comparison changes the status word");
+
+        set_status(run, value);
+        execute(run, x86(round % 2 ? NN_fclex : NN_fnclex, 4));
+        check(has_status(run, value & 0x7f00), "FCLEX keeps the conditions");
+        execute(run, x86(round % 2 ? NN_finit : NN_fninit, 4));
+        check(has_status(run, 0), "FINIT");
+    }
+    const auto complete = [](Run &run, uint16 kind)
+    {
+        run.outside.names.clear();
+        run.execute(
+            [&](Translator &translator)
+            {
+                add_x87_status(translator, x86(kind, 4));
+                return Step::none;
+            });
+        return run.outside.names.size();
+    };
+    for (const uint16 kind :
+         {NN_fcom,    NN_fcom2,  NN_fcomp,   NN_fcomp3,  NN_fcomp5,   NN_fcompp,
+          NN_ficom,   NN_ficomp, NN_ftst,    NN_fucom,   NN_fucomp,   NN_fucompp,
+          NN_fcomi,   NN_fcomip, NN_fucomi,  NN_fucomip, NN_fcmovb,   NN_fcmove,
+          NN_fcmovbe, NN_fcmovu, NN_fcmovnb, NN_fcmovne, NN_fcmovnbe, NN_fcmovnu})
+    {
+        Run run;
+        set_status(run, 1 << 10);
+        // The number for everything unknown is 0x5b5b.
+        check(complete(run, kind) == 1 && has_status(run, (0x5b5b & ~condition_bits) | 1 << 10),
+              "a comparison changes the other bits of the status word, too");
+    }
+    Run run;
+    set_status(run, 0);
+    check(complete(run, NN_fxam) == 1 && has_status(run, 0x5b5b), "FXAM sets all conditions");
+    set_status(run, 7);
+    check(complete(run, NN_fadd) == 0 && has_status(run, 7), "the microcode has the others");
+}
+
+void test_x87_memory()
+{
+    Translator::Instruction around;
+    around.has_ten_bytes = true;
+    constexpr mreg_t last = st0 + 7 * 16;
+    for (const bool is_global : {false, true})
+    {
+        constexpr uint64_t place = 0x7000;
+        Run run;
+        run.set(rax, 0x7000, 8);
+        // There is nothing behind the ten bytes.
+        run.outside.put(place, 0x123456789abcdef0, 8);
+        run.outside.put(place + 8, 0x4001, 2);
+        run.execute(is_global ? make(m_mov, global(0x7000, 16), mop_t(), reg(last, 16))
+                              : make(m_ldx, reg(selector_ds, 2), reg(rax, 8), reg(last, 16)),
+                    nullptr, around);
+        check(run.is(last, 8, 0x123456789abcdef0) && run.is(last + 8, 8, 0x4001),
+              "a number with ten bytes is loaded");
+        for (const uint64_t at : {place, place + 8})
+            run.outside.put(at, 0xeeeeeeeeeeeeeeee, 8);
+        run.execute(is_global ? make(m_mov, reg(last, 16), mop_t(), global(0x7000, 16))
+                              : make(m_stx, reg(last, 16), reg(selector_ds, 2), reg(rax, 8)),
+                    nullptr, around);
+        check(run.outside.get(place, 8) == 0x123456789abcdef0 &&
+                  run.outside.get(place + 8, 8) == 0xeeeeeeeeeeee4001,
+              "a number with ten bytes is stored");
+        // Smaller ones keep their size.
+        run.execute(make(m_ldx, reg(selector_ds, 2), reg(rax, 8), reg(rcx, 4)), nullptr, around);
+        check(is_global || run.is(rcx, 8, 0x9abcdef0), "a smaller number in the same instruction");
+    }
+    Run run;
+    run.set(rax, 0x7000, 8);
+    run.set(last, 5, 8);
+    run.set(last + 8, 0, 8);
+    run.outside.put(0x7008, 0xeeeeeeeeeeeeeeee, 8);
+    run.execute(make(m_call, text(mop_h, "__FBSTP__", 0), mop_t(),
+                     call_facts({reg(rax, 8), reg(last, 16)}, {})));
+    check(run.outside.get(0x7000, 8) == 0x5b5b5b5b5b5b5b5b &&
+              run.outside.get(0x7008, 8) == 0xeeeeeeeeeeee0000 && run.outside.calls.empty(),
+          "FBSTP stores ten bytes");
+
+    insn_t instruction = x86(NN_fld, 4);
+    set_memory(instruction.Op2, 0x10, 4);
+    check(!has_long_double(instruction), "FLD with 32 bits");
+    for (const op_dtype_t type : {dt_tbyte, dt_packreal})
+    {
+        instruction.Op2.dtype = type;
+        check(has_long_double(instruction), "FLD with 80 bits");
+    }
+    instruction.Op2.type = o_reg;
+    check(!has_long_double(instruction), "FLD with a register");
+}
+
+// The environment of x87, and all of its registers.
+void test_x87_state()
+{
+    const auto is_known = [](const Run &run)
+    {
+        bool result = false;
+        for (mreg_t number = 0; number < 8; ++number)
+            result |= run.get(st0 + number * 16, 16).has_value();
+        return result;
+    };
+    for (const unsigned size : {2, 4})
+        for (const uint16 kind : {NN_fstenv, NN_fnstenv, NN_fsave, NN_fnsave})
+        {
+            const bool has_registers = kind == NN_fsave || kind == NN_fnsave;
+            const uint64_t bytes = 7 * size + (has_registers ? 80 : 0);
+            const std::string name =
+                "instruction " + std::to_string(kind) + " with " + std::to_string(bytes) + " bytes";
+            Run run;
+            run.set(rbp, 0x7000, 8);
+            set_status(run, 0x4523);
+            for (uint64_t at = 0x7000; at < 0x7100; ++at)
+                run.outside.put(at, 0xee, 1);
+            insn_t instruction = x86(kind, size);
+            set_memory(instruction.Op1, 0x10, 1);
+            check(find_x86_rule(instruction).replaces_microcode, name + " has a rule");
+            execute(run, instruction);
+            check(run.outside.get(0x7010 + size, 2) == 0x4523, name + " stores the status word");
+            uint64_t changed = 0;
+            for (uint64_t at = 0x7000; at < 0x7100; ++at)
+                if (run.outside.get(at, 1) != 0xee)
+                    ++changed;
+                else
+                    check(at < 0x7010 || at >= 0x7010 + bytes, name + " leaves a byte");
+            check(changed == bytes, name + " stores " + std::to_string(changed));
+            check(has_status(run, has_registers ? 0 : 0x4523), name + " has another status word");
+        }
+    for (const unsigned size : {2, 4})
+        for (const uint16 kind : {NN_fldenv, NN_frstor})
+        {
+            Run run;
+            run.set(rbp, 0x7000, 8);
+            set_status(run, 0);
+            for (mreg_t at = 0; at < 16; ++at)
+                run.set(st0 + at * 8, 1, 8);
+            run.outside.put(0x7010, 0x37f, 2);
+            run.outside.put(0x7010 + size, 0xc481, 2);
+            insn_t instruction = x86(kind, size);
+            set_memory(instruction.Op1, 0x10, 1);
+            check(find_x86_rule(instruction).replaces_microcode && is_known(run), "FLDENV");
+            execute(run, instruction);
+            // The exception is masked.
+            check(has_status(run, 0x4401) && !is_known(run) && run.get(rax, 8) &&
+                      run.outside.calls.size() == 1 && run.outside.calls[0].reads_memory &&
+                      !run.outside.calls[0].writes_memory,
+                  "FLDENV and FRSTOR load the status word, and change all registers");
+        }
+    // Bits 7 and 15 tell whether an exception is not masked.
+    for (int round = 0; round < 200; ++round)
+    {
+        const uint64_t old = cut(random_numbers.next(), 2), loaded = cut(random_numbers.next(), 2),
+                       control = cut(random_numbers.next(), 2);
+        const auto summarize = [](uint64_t word, uint64_t masks)
+        { return (word & 0x7f7f) | ((word & ~masks & 0x3f) != 0 ? 0x8080 : 0); };
+        insn_t instruction = x86(NN_fldenv, 4);
+        set_memory(instruction.Op1, 0x10, 1);
+        Run run;
+        run.set(rbp, 0x7000, 8);
+        set_status(run, old);
+        run.outside.put(0x7010, control, 2);
+        run.outside.put(0x7014, loaded, 2);
+        execute(run, instruction);
+        check(has_status(run, summarize(loaded, control)), "FLDENV with an exception");
+        set_status(run, old);
+        instruction.itype = NN_fldcw;
+        instruction.Op1.dtype = dt_word;
+        run.execute(
+            [&](Translator &translator)
+            {
+                add_x87_status(translator, instruction);
+                return Step::none;
+            });
+        check(has_status(run, summarize(old, control)), "FLDCW with an exception");
+        set_status(run, old);
+        instruction.itype = NN_fnstenv;
+        execute(run, instruction);
+        check(run.outside.get(0x7014, 2) == old && has_status(run, old & 0x7f7f),
+              "FNSTENV with an exception");
+    }
+
+    Run run;
+    set_status(run, 0);
+    run.execute(
+        [](Translator &translator)
+        {
+            Translator::Effects effects;
+            effects.changes_x87 = true;
+            translator.forget("unknown", effects);
+            return Step::none;
+        });
+    check(!is_known(run) && !run.get(status, 2) && !run.get(c0, 1) && !run.get(c3, 1) &&
+              run.get(rax, 8),
+          "an instruction that changes x87");
+    for (const uint16 kind : {NN_fxrstor, NN_fxrstor64, NN_xrstor, NN_xrstors})
+        check(restores_x86_vectors(kind) && !changes_x87_stack(kind), "FXRSTOR");
+    for (const uint16 kind : {NN_fxtract, NN_fincstp, NN_fdecstp})
+        check(changes_x87_stack(kind) && !restores_x86_vectors(kind), "FINCSTP");
+    check(!restores_x86_vectors(NN_fxsave) && !changes_x87_stack(NN_fxch), "FXSAVE and FXCH");
+    insn_t instruction = x86(NN_fld, 4);
+    set_memory(instruction.Op2, 0x10, 4);
+    instruction.Op1.type = o_fpreg;
+    check(is_x87_instruction(instruction, "fld") &&
+              is_x87_instruction(x86(NN_fincstp, 4), "fincstp") &&
+              is_x87_instruction(x86(NN_fld1, 4), "fld1"),
+          "instructions of x87");
+    std::swap(instruction.Op1, instruction.Op2);
+    instruction.Op2.type = o_void;
+    check(!is_x87_instruction(instruction, "fldcw") &&
+              !is_x87_instruction(x86(NN_cpuid, 4), "cpuid"),
+          "instructions without registers of x87");
+
+    // What a function that is called can change, when something uses it here.
+    const RegisterMap map = make_registers();
+    const auto list = [&](const std::map<mreg_t, uint32_t> &used)
+    {
+        std::vector<std::pair<uint32_t, uint32_t>> places;
+        for (const Place &place : map.list_floating_unit(used))
+            places.emplace_back(place.offset, place.size);
+        return places;
+    };
+    using Places = std::vector<std::pair<uint32_t, uint32_t>>;
+    check(list({{rax, 8}, {ymm0, 32}, {mm0 + 64, 4}}).empty(), "nothing uses x87");
+    check(list({{st0 + 20, 2}, {mm0 + 56, 8}}) == Places{{st0 + 16, 16}, {mm0 + 56, 8}},
+          "only some registers of x87 and MMX are used");
+    for (const mreg_t used : {status, c0, c2, c3})
+        check(list({{used, 1}}) == Places{{status, 2}, {c0, 1}, {c2, 1}, {c3, 1}},
+              "the status word is used");
+}
+
 void test_x86_jumps()
 {
     // By all names that IDA has for them.
@@ -2360,6 +2643,9 @@ int main()
     test_x86_strings();
     test_x86_moves();
     test_x86_system_calls();
+    test_x87_status();
+    test_x87_memory();
+    test_x87_state();
     test_x86_jumps();
     constexpr int operations = m_fdiv + 1;
     static_assert(operations == 73, "Hex-Rays has other operations");
