@@ -213,6 +213,50 @@ struct Constant
 
     uint64_t end() const { return address + bytes.size(); }
 };
+// All of them in order. Two can have the same place when they have the same bytes there.
+std::vector<Constant> merge_constants(std::vector<Constant> all,
+                                      const std::vector<Constant> &others);
+
+// What a constant place has.
+struct ConstantValue
+{
+    Number number;
+    // Of the database.
+    bool is_address = false;
+
+    // In a program that runs at this distance from its place in the database.
+    Number at(uint64_t distance) const
+    {
+        return is_address ? add(number, Number(number.bits(), distance)) : number;
+    }
+};
+
+// An input with a value that somebody has given to it.
+struct Fixed
+{
+    enum class Kind : uint8_t
+    {
+        // A register at the start.
+        place,
+        // Memory at the start, by its distance to the stack pointer.
+        slot,
+        // Memory of the program at the start, by its address in the database.
+        memory,
+        // The same for as long as the function runs. `Code::constants` has it, too.
+        constant
+    };
+
+    Kind kind = Kind::place;
+    Place place;
+    uint64_t address = 0;
+    ConstantValue value;
+
+    uint32_t size() const { return value.number.bits() / 8; }
+};
+inline bool is_in_program(const Fixed &fixed)
+{
+    return fixed.kind == Fixed::Kind::memory || fixed.kind == Fixed::Kind::constant;
+}
 
 struct Code
 {
@@ -233,21 +277,22 @@ struct Code
     std::vector<Call> calls;
     // In the order of their addresses, with other bytes between them.
     std::vector<Constant> constants;
+    // From `fix_value`. The text form does not have them.
+    std::vector<Fixed> fixed;
 
     Number number_of(const Step &step) const;
     // The one that has all bytes of a place, or nothing.
     const Constant *find_constant(uint64_t address, uint64_t size) const;
     // Of the register with exactly these bytes. Others get a name from their offset.
     std::string name_of(const Place &place) const;
+    // The largest one with these bytes that has a meaning between two machine instructions, or
+    // null.
+    const Register *find_register(const Place &place) const;
 };
 
-// What a constant place has.
-struct ConstantValue
-{
-    Number number;
-    // Of the database.
-    bool is_address = false;
-};
+// `rax`, or `rax[0,4]` for a part of it: four bytes, after the first 0. Recordings understand it.
+std::string name_part(const Register &whole, const Place &place);
+
 // Nothing when the place is not constant, or has only a part of an address.
 std::optional<ConstantValue> read_constant(const Code &code, uint64_t address, uint32_t bits);
 

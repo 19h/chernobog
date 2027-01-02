@@ -5,7 +5,8 @@ are separated by colons, or by semicolons in Windows.
 
 The probe opens a view of every function that somebody called, and asks for labels. It counts
 calls and instructions again with the functions for recordings, which do not know anything about
-views. Then it asks for labels from some of the recordings, and ends the work at different times.
+views. Then it asks for labels from some of the recordings, gives parameters a value, and ends the
+work at different times.
 
 CHERNOBOG_SYMBOLIC_FUNCTIONS can have the addresses of some functions, separated by commas.
 
@@ -34,6 +35,8 @@ STAGES = [None, "counted", "followed", "searched"]
 KEEPS = "a call keeps "
 # So many of each view are compared with recordings.
 VARIABLES = 12
+# Inputs with more different values are not compared.
+MOST_VALUES = 5000
 # A register has whole bytes.
 BITS = {"bool": 8, "u8": 8, "u16": 16, "u32": 32, "u64": 64, "u128": 128}
 
@@ -371,6 +374,145 @@ def test_function(address, recordings, calls):
         view.close()
 
 
+def list_values(address, register, recordings):
+    """How often a register had each value when an instruction began, or nothing."""
+    counts = collections.Counter()
+    for each in recordings:
+        place = {"address": address, "of": register}
+        answer = ask("trace_values", each, everything=True, limit=MOST_VALUES, **place)
+        if "error" in answer or answer["distinct"] > MOST_VALUES or answer["unknown"]:
+            return None
+        for row in answer["rows"]:
+            counts[number_of(row["value"])] += row["count"]
+    return counts
+
+
+def check_fixed(address, recordings, calls, name, place, value, count):
+    """A view for one value of a parameter has the calls with it. `count` can be missing."""
+    view = View(address, fixed=[dict(place, value=value)])
+    what = "%s with %s = %#x" % (view.name, name, value)
+    try:
+        view.label()
+        if not view.wait():
+            return 0
+        check("problem" not in view.status, "%s: %s" % (what, view.status.get("problem")))
+        lines = view.read()
+        text = [text_of(line) for line in lines]
+        check(
+            any(line.startswith("// Fixed at the start: %s = " % name) for line in text[:4]),
+            "%s: nobody says so: %s" % (what, text[:4]),
+        )
+        # The first line can have it, and then somebody can choose another value.
+        answer = ask("symbolic_variable", view.number, variable=name)
+        check(
+            (
+                answer["error"]["code"] == "invalid"
+                if "error" in answer
+                else not answer["used"]
+                and answer["kind"] == "parameter"
+                and answer["input"] == place
+            ),
+            "%s: the variable is still there: %s" % (what, answer),
+        )
+        stages = [stage for stage, _ in view.stages]
+        check("counted" not in stages and "searched" in stages, "%s: %s" % (what, stages))
+        rows = ask_well("symbolic_evidence", view.number)["recordings"]
+        found = sum(each["calls"] for each in rows)
+        rest = sum(each["calls_with_other_values"] for each in rows)
+        check(
+            not any(each["calls_without_values"] or each["problems"] for each in rows)
+            and not any(each["refuted_steps"] for each in rows),
+            "%s: %s" % (what, json.dumps(rows)[:600]),
+        )
+        label = next(line["label"] for line in lines if "label" in line)
+        if all(each["has_all_calls"] for each in rows):
+            check(
+                found + rest == calls and (count is None or found == count),
+                "%s: %d calls with it and %d others, not %s of %d"
+                % (what, found, rest, count, calls),
+            )
+            wanted = ("recorded", found) if found else ("proved", None)
+            check(
+                (label["label"], label.get("count")) == wanted and label.get("exact", True),
+                "%s: the start is %s" % (what, label),
+            )
+        if not found:
+            check(
+                not any(line.get("label", {}).get("label") == "recorded" for line in lines),
+                "%s: a recorded line without a call" % what,
+            )
+        return 1
+    finally:
+        view.close()
+
+
+def test_fixed(address, recordings, calls):
+    """Views for some values of the parameters. How many there were."""
+    view = View(address)
+    if not view.wait():
+        return 0
+    names = {token[1] for line in view.read() for token in line["tokens"] if token[0] == "variable"}
+    answers = [ask_well("symbolic_variable", view.number, variable=name) for name in sorted(names)]
+    view.close()
+    done = 0
+    for answer in answers:
+        place = answer.get("input")
+        check(
+            (place is not None) == (answer["kind"] == "parameter"),
+            "%s: %s comes from the caller, or not" % (view.name, answer),
+        )
+        # Nobody has to wait long for other views, either.
+        if not place or "register" not in place or done >= 4 or view.times["text"] > 1000:
+            continue
+        values = list_values(address, place["register"], recordings)
+        if not values:
+            continue
+        # Or it is a part of the same call.
+        is_known = sum(values.values()) == calls
+        most = values.most_common()
+        for value, count in dict([most[0], most[-1]]).items():
+            count = count if is_known else None
+            done += check_fixed(address, recordings, calls, answer["variable"], place, value, count)
+        unused = next(each for each in range(100, MOST_VALUES + 200) if each not in values)
+        unused %= 1 << place["bytes"] * 8
+        if unused not in values:
+            check_fixed(address, recordings, calls, answer["variable"], place, unused, 0)
+    return done
+
+
+def test_wrong_values(address):
+    """Values that an input cannot have, and why."""
+    register = {"register": "rdi", "value": 1}
+    for wanted, text in (
+        ([{}], "needs one of"),
+        ([dict(register, slot=8)], "needs one of"),
+        ([{"register": "rdi"}], "either"),
+        ([dict(register, points_to="0x1000")], "either"),
+        ([dict(register, always=True)], "always"),
+        ([{"register": "edi", "bytes": 8, "value": 1}], "has 4 bytes"),
+        ([{"address": address, "value": 1}], "from 1 to 8"),
+        ([{"address": address, "value": 1, "bytes": 9}], "from 1 to 8"),
+        ([{"register": "dil", "value": 256}], "does not fit into 1 byte"),
+        ([{"register": "edi", "points_to": address}], "64 bits"),
+        ([{"register": "rsp", "value": 1}], "stack pointer"),
+        ([{"register": "nothing", "value": 1}], "nothing"),
+        ([{"slot": 0, "bytes": 8, "value": 1}], "only the caller"),
+        ([dict(register, form=2)], "form"),
+        ([register, {"register": "di", "value": 1}], "already"),
+        (5, "a list of objects"),
+    ):
+        answer = ask("symbolic_open", address, fixed=wanted)
+        check(
+            answer.get("error", {}).get("code") == "invalid" and text in answer["error"]["message"],
+            "a wrong value, %s: %s" % (wanted, answer),
+        )
+        if "view" in answer:
+            ask_well("symbolic_close", answer["view"])
+    # It can be in the answer with the whole text, too.
+    answer = ask_well("symbolic", address, fixed=register)
+    check("// Fixed at the start: " in answer["text"], "a value for the whole text")
+
+
 def test_ends(address, recordings):
     """Nothing waits for labels that nobody wants."""
     for delay in (None, 0, 0.001, 0.003, 0.01, 0.05):
@@ -460,10 +602,13 @@ def main():
         result = test_function(address, recordings, count)
         if result is not None:
             report["%#x" % address], waits["%#x" % address] = result
+            # Here, a jump to the start can be a call, too.
+            result[0]["fixed values"] = test_fixed(address, recordings, result[0]["calls"])
     smallest = min(calls, key=lambda each: ida_funcs.get_func(each).size())
     largest = max(calls, key=lambda each: ida_funcs.get_func(each).size())
     test_ends(largest, recordings)
     test_answers(smallest, recordings)
+    test_wrong_values(smallest)
     total = collections.Counter()
     for counts in report.values():
         total.update(counts)

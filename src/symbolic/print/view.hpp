@@ -41,8 +41,9 @@ const char *name_of(View::Detail detail);
 // What a reader has to know about a view that is not complete.
 std::vector<Line> write_detail(View::Detail detail);
 
-// All of these views are right for every input. They tell more or less. The functions throw
-// `OutOfTime` only when somebody has cancelled the work.
+// All of these views are right for every input with the values of `Code::fixed`. They tell more or
+// less. The functions throw `OutOfTime` only when somebody has cancelled the work, and
+// std::invalid_argument when the function can change a value that should always be the same.
 
 // Nothing when the time was over before there was a model and a text.
 std::optional<View> make_full_view(const Code &code, const Signature &signature,

@@ -27,9 +27,12 @@ class Labeller
             result_.recordings[at].number = recordings_[at].number;
             attempt(at, [&] { count(at); });
         }
-        publish(ViewLabels::Stage::counted);
+        // Addresses do not tell with which values a function was called.
+        const bool is_fixed = !description_.code->fixed.empty();
+        if (!is_fixed)
+            publish(ViewLabels::Stage::counted);
         for (size_t at = 0; at < recordings_.size(); ++at)
-            if (ways_[at])
+            if (ways_[at] || (is_fixed && result_.recordings[at].problem.empty()))
                 attempt(at, [&] { follow(at); });
         publish(ViewLabels::Stage::followed);
         WitnessOptions search = options_.search;
@@ -66,6 +69,8 @@ class Labeller
         const trace::LoadedRecording &recording = *recordings_[at].recording;
         if (!recording.mapping.is_usable())
             throw std::runtime_error("nobody knows where the program is in the recording");
+        if (!description_.code->fixed.empty())
+            return;
         ways_[at] = count_ways(description_, recording.store(), recording.mapping, &progress_);
         result_.recordings[at].refuted = ways_[at]->refuted;
     }
@@ -76,7 +81,7 @@ class Labeller
         const RecordedCalls calls(recording.store(), recording.mapping, {description_.code.get()},
                                   &progress_);
         FunctionCheckOptions options = options_.check;
-        options.ways = &*ways_[at];
+        options.ways = ways_[at] ? &*ways_[at] : nullptr;
         options.results = results_;
         options.deadline = deadline_;
         result_.recordings[at].check = check_function(description_, calls, 0, options);

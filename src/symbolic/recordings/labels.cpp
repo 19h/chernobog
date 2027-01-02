@@ -54,7 +54,7 @@ Labelled label_start(const std::vector<Evidence> &evidence)
     for (size_t number = 0; number < evidence.size(); ++number)
     {
         const FunctionCheck *check = evidence[number].check;
-        has_all &= check || !evidence[number].ways;
+        has_all &= check ? check->has_all_calls : !evidence[number].ways;
         if (!check || check->calls == 0)
             continue;
         if (start.count == 0)

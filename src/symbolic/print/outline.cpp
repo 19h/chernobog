@@ -1216,7 +1216,7 @@ class Outliner
             holder.kind = Outline::Variable::Kind::parameter;
             holder.point = start_of(graph_.order()[0]);
             for (const Register *each : list_large_registers(*model_.code))
-                if (model_.start.read(each->place) == term)
+                if (model_.inputs.read(each->place) == term)
                     holder.place = each->place;
         }
         else
@@ -1437,7 +1437,7 @@ class Outliner
                 const Range distance = find_slot(effect.address, size)->distance;
                 places.emplace_back(distance, size);
                 for (const Place &place : signature_.saved)
-                    if (distance.length == 0 && model_.start.read(place) == effect.value)
+                    if (distance.length == 0 && model_.inputs.read(place) == effect.value)
                         result_.saved.emplace(int64_t(distance.start), place);
             }
         for (auto at = result_.saved.begin(); at != result_.saved.end();)
@@ -1761,11 +1761,11 @@ class Outliner
     }
 
     // A parameter from the database that is still in its register is written as such, although
-    // the register can have more bits.
+    // the register can have more bits. Nothing is missing from a number.
     Term narrow_parameter(const std::pair<Place, Term> &argument)
     {
         const auto &[place, value] = argument;
-        if (value == model_.start.read(place))
+        if (value->op != Op::number && value == model_.start.read(place))
             for (const Signature::Parameter &each : signature_.parameters)
                 if (!each.is_guess && each.place && each.place->offset == place.offset &&
                     each.place->size < place.size)
@@ -2604,8 +2604,22 @@ class Outliner
 
 bool is_same(const Signature::Parameter &parameter, const Outline::Variable &variable)
 {
-    return parameter.place ? variable.place && parameter.place->contains(*variable.place)
-                           : variable.slot && uint64_t(*variable.slot) == parameter.distance;
+    return parameter.place && variable.place && parameter.place->contains(*variable.place);
+}
+
+const Fixed *find_fixed(const Code &code, const Signature::Parameter &parameter)
+{
+    for (const Fixed &each : code.fixed)
+    {
+        const bool is_there =
+            parameter.place
+                ? each.kind == Fixed::Kind::place && each.place.offset == parameter.place->offset
+                : each.kind == Fixed::Kind::slot && each.address == parameter.distance;
+        const uint32_t bits = each.size() * 8;
+        if (is_there && (bits == parameter.bits || (parameter.is_guess && bits < parameter.bits)))
+            return &each;
+    }
+    return nullptr;
 }
 
 void collect_sources(Outline &outline)

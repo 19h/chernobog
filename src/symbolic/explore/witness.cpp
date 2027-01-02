@@ -245,6 +245,9 @@ class Finder
             if (model_.nodes[from].is_reached)
                 for (const ModelEdge &edge : model_.nodes[from].edges)
                     before_[edge.target].push_back(from);
+        for (const Fixed &each : code_.fixed)
+            if (each.kind != Fixed::Kind::place)
+                fix(each);
     }
 
     Witnesses run()
@@ -292,6 +295,18 @@ class Finder
     }
 
   private:
+    // A place in memory.
+    void fix(const Fixed &fixed)
+    {
+        const uint64_t address =
+            fixed.address + (fixed.kind == Fixed::Kind::slot ? options_.stack : options_.distance);
+        const Number value = fixed.value.at(options_.distance);
+        t_.start = t_.memory("memory");
+        t_.fixed.emplace_back(t_.number(code_.address_bits, address), t_.number(value));
+        for (uint32_t at = 0; at < fixed.size(); ++at)
+            fixed_.emplace(address + at, uint8_t(extract(value, at * 8, 8).low()));
+    }
+
     // Terms.
 
     Term replace(const Context &context, Term root)
@@ -359,10 +374,7 @@ class Finder
             if (const std::optional<Number> address = t_.find_number(result->of[1]))
                 if (const std::optional<ConstantValue> value =
                         read_constant(code_, address->low() - options_.distance, result->bits))
-                    return t_.number(
-                        value->is_address
-                            ? add(value->number, Number(result->bits, options_.distance))
-                            : value->number);
+                    return t_.number(value->at(options_.distance));
         return result;
     }
 
@@ -977,7 +989,37 @@ class Finder
                 witness.changes[*time] = std::move(bytes);
             else
                 witness.memory = std::move(bytes);
+        add_fixed(witness);
         return witness;
+    }
+
+    // Values that somebody has given belong to every input.
+    void add_fixed(Witness &witness) const
+    {
+        for (const auto &[address, byte] : fixed_)
+            witness.memory[address] = byte;
+        for (const Fixed &fixed : code_.fixed)
+            for (const Register *each : registers_)
+            {
+                if (fixed.kind != Fixed::Kind::place || !each->place.contains(fixed.place))
+                    continue;
+                Number &value =
+                    witness.registers.try_emplace(each->name, Number(each->place.size * 8))
+                        .first->second;
+                std::array<uint8_t, Number::most_bits / 8> bytes{};
+                value.to_bytes(bytes.data());
+                fixed.value.at(options_.distance)
+                    .to_bytes(bytes.data() + (fixed.place.offset - each->place.offset));
+                value = Number::from_bytes(bytes.data(), each->place.size);
+            }
+    }
+
+    // A byte that every input has.
+    Snapshot::Byte find_known(const StartMemory &start, uint64_t address) const
+    {
+        if (const auto found = fixed_.find(address); found != fixed_.end())
+            return found->second;
+        return start.find_constant(address);
     }
 
     // The solution can have other numbers in a table than the program. Then these become a
@@ -1000,7 +1042,7 @@ class Finder
             std::vector<uint8_t> bytes;
             bool is_different = false;
             for (uint32_t at = 0; at < term->bits / 8u; ++at)
-                if (const Snapshot::Byte byte = start.find_constant(address + at))
+                if (const Snapshot::Byte byte = find_known(start, address + at))
                 {
                     bytes.push_back(*byte);
                     is_different |= *byte != solution.byte("memory", address + at);
@@ -1102,6 +1144,8 @@ class Finder
     const std::shared_ptr<const ModelMachine::Preparation> preparation_ =
         std::make_shared<ModelMachine::Preparation>(model_);
     const std::vector<const Register *> registers_ = list_large_registers(code_);
+    // Bytes with a value that somebody has given, by their address while the program runs.
+    std::map<uint64_t, uint8_t> fixed_;
     std::vector<std::vector<uint32_t>> before_;
     // Inputs and memory of the model that get their value from it, and those from elsewhere.
     std::unordered_set<Term> calculated_;

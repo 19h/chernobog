@@ -6,9 +6,11 @@
  */
 #include "idc_entry.h"
 
+#include "../symbolic/code/fixed.hpp"
 #include "../symbolic/code/text.hpp"
 #include "../symbolic/ida/views.hpp"
 #include "../symbolic/print/find.hpp"
+#include "../symbolic/recordings/recorded_registers.hpp"
 #include "../symbolic/recordings/view_labels.hpp"
 #include "../trace/ida/desk.hpp"
 #include "../trace/options.hpp"
@@ -99,6 +101,50 @@ symbolic::ReadOptions take_read_options(trace::Options &given)
     return options;
 }
 
+// An input with the value that somebody wants it to have.
+symbolic::Fixed take_fixed(const symbolic::Code &code, trace::Options &given)
+{
+    using Kind = symbolic::Fixed::Kind;
+    symbolic::Fixed fixed;
+    const auto name = given.text("register");
+    const auto slot = given.number("slot"), address = given.number("address");
+    const auto value = given.number("value"), target = given.number("points_to");
+    const auto bytes = given.number("bytes");
+    const bool is_constant = given.flag("always");
+    given.finish();
+    if (int(name.has_value()) + int(slot.has_value()) + int(address.has_value()) != 1)
+        throw std::invalid_argument(
+            "a fixed value needs one of \"register\", \"slot\" and \"address\"");
+    if (value.has_value() == target.has_value())
+        throw std::invalid_argument("a fixed value needs either \"value\" or \"points_to\"");
+    if (is_constant && !address)
+        throw std::invalid_argument("only what is in the program can have a value \"always\"");
+    uint64_t size = bytes.value_or(target ? code.address_bits / 8 : 0);
+    if (name)
+    {
+        fixed.place = symbolic::find_place(code, *name);
+        if (bytes && *bytes != fixed.place.size)
+            throw std::invalid_argument("\"" + *name + "\" has " +
+                                        std::to_string(fixed.place.size) + " bytes");
+        size = fixed.place.size;
+    }
+    else
+    {
+        fixed.kind = slot ? Kind::slot : is_constant ? Kind::constant : Kind::memory;
+        fixed.address = slot ? *slot : *address;
+    }
+    if (size == 0 || size > 8)
+        throw std::invalid_argument("a fixed value has from 1 to 8 \"bytes\"");
+    const uint64_t number = value ? *value : *target;
+    const uint32_t bits = uint32_t(size) * 8;
+    if (bits < 64 && number >> bits != 0)
+        throw std::invalid_argument("the value does not fit into " + std::to_string(size) +
+                                    (size == 1 ? " byte" : " bytes"));
+    fixed.value.number = symbolic::Number(bits, number);
+    fixed.value.is_address = target.has_value();
+    return fixed;
+}
+
 symbolic::OpenView::Options take_view_options(trace::Options &given)
 {
     symbolic::OpenView::Options options;
@@ -109,6 +155,11 @@ symbolic::OpenView::Options take_view_options(trace::Options &given)
     };
     take("limit", options.view.most);
     take("patience", options.patience);
+    options.fix = [all = given.objects("fixed")](symbolic::Code &code)
+    {
+        for (trace::Options each : all)
+            symbolic::fix_value(code, take_fixed(code, each));
+    };
     options.read = take_read_options(given);
     return options;
 }
@@ -403,6 +454,17 @@ void describe_variable(uint64_t number, trace::Options &given, Value &answer)
             sources.push(std::move(entry));
         }
     answer.set("sources", std::move(sources));
+    if (!is_known || !note->second.input)
+        return;
+    // As somebody has to give it to `chernobog_symbolic_open` for another value.
+    const symbolic::VariableNote::Input &input = *note->second.input;
+    Value place = Value::object();
+    if (input.slot)
+        place.set("slot", Value::number(*input.slot));
+    else
+        place.set("register", Value::text(input.of));
+    place.set("bytes", Value::number(input.size));
+    answer.set("input", std::move(place));
 }
 
 // Those that somebody has named, or all that can be used. `omitted` says why others are missing.
@@ -470,6 +532,9 @@ Value describe_step(const symbolic::RecordedStep &step, const symbolic::Seen &se
 void describe_check(const symbolic::FunctionCheck &check, Value &answer)
 {
     answer.set("calls", Value::number(check.calls));
+    answer.set("calls_with_other_values", Value::number(check.calls_with_others));
+    answer.set("calls_without_values", Value::number(check.calls_without_values));
+    answer.set("has_all_calls", Value::boolean(check.has_all_calls));
     answer.set("followed", Value::number(check.followed));
     answer.set("complete", Value::number(check.complete));
     answer.set("instructions", Value::number(check.instructions));

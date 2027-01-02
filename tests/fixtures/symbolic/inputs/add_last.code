@@ -1,0 +1,133 @@
+chernobog code 1
+name add_last
+architecture x86-64 64
+fixed
+start 2011d0
+stack 40
+registers 4112
+register 0 1 cf
+register 1 1 zf
+register 2 1 sf
+register 3 1 of
+register 4 1 pf
+register 8 8 rax
+register 16 8 rdx
+register 24 8 rcx
+register 32 8 rbx
+register 40 8 rsp
+register 48 8 rbp
+register 56 8 rdi
+register 64 8 rsi
+register 72 8 r8
+register 80 8 r9
+register 88 8 r10
+register 96 8 r11
+register 104 8 r12
+register 112 8 r13
+register 120 8 r14
+register 128 8 r15
+temporary 160 8 t1
+temporary 192 4 t3
+temporary 208 8 off
+temporary 216 2 seg
+register 240 2 cs
+register 248 2 ss
+register 480 32 ymm0
+register 544 32 ymm1
+register 608 32 ymm2
+register 672 32 ymm3
+register 736 32 ymm4
+register 800 32 ymm5
+register 864 32 ymm6
+register 928 32 ymm7
+register 992 32 ymm8
+register 1056 32 ymm9
+register 1120 32 ymm10
+register 1184 32 ymm11
+register 1248 32 ymm12
+register 1312 32 ymm13
+register 1376 32 ymm14
+register 1440 32 ymm15
+register 4096 8 fs_base
+register 4104 8 gs_base
+block 0
+go
+to 1
+block 1
+at 2011d0 4
+%0 read 64 40
+%1 write %0 208
+%2 read 16 248
+%3 write %2 216
+%4 number 64 8
+%5 add 64 %0 %4
+%6 write %5 208
+%7 load 32 %5
+%8 write %7 160
+%9 write %7 8
+%10 zero-extend 64 %7
+%11 write %10 8
+at 2011d4 3
+%12 read 64 8
+%13 write %12 160
+%14 number 64 2
+%15 multiply 64 %14 %12
+%16 write %15 160
+%17 add 64 %12 %15
+%18 write %17 160
+%19 extract 32 %17 0
+%20 write %19 8
+%21 zero-extend 64 %19
+%22 write %21 8
+at 2011d7 4
+%23 read 64 40
+%24 write %23 208
+%25 read 16 248
+%26 write %25 216
+%27 number 64 10
+%28 add 64 %23 %27
+%29 write %28 208
+%30 load 32 %28
+%31 write %30 160
+%32 read 32 8
+%33 add 32 %30 %32
+%34 below 1 %33 %30
+%35 zero-extend 8 %34
+%36 write %35 0
+%37 not 32 %32
+%38 less 1 %37 %30
+%39 add 32 %30 %32
+%40 extract 1 %39 31
+%41 not 1 %38
+%42 xor 1 %40 %41
+%43 zero-extend 8 %42
+%44 write %43 3
+%45 add 32 %30 %32
+%46 write %45 192
+%47 number 32 0
+%48 equal 1 %45 %47
+%49 zero-extend 8 %48
+%50 write %49 1
+%51 number 32 0
+%52 subtract 32 %45 %51
+%53 parity 1 %52
+%54 zero-extend 8 %53
+%55 write %54 4
+%56 extract 1 %45 31
+%57 zero-extend 8 %56
+%58 write %57 2
+%59 write %45 8
+%60 zero-extend 64 %45
+%61 write %60 8
+at 2011db 1
+%62 read 64 40
+%63 load 64 %62
+%64 number 64 8
+%65 add 64 %62 %64
+%66 write %65 40
+%67 write %63 208
+%68 read 16 240
+%69 write %68 216
+computed %63
+block 2
+stop

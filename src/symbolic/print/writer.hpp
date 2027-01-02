@@ -53,10 +53,14 @@ struct Line
 struct Text
 {
     std::vector<Line> lines;
+    // Comments for `Code::fixed`. They belong in front of the others.
+    std::vector<Line> fixed;
     // Lines with `goto`.
     size_t jumps = 0;
     // The names of variables, with the terms of the outline.
     std::map<std::string, Term> variables;
+    // The names of those of the signature, in its order, and nothing for one that is not there.
+    std::vector<std::string> parameters;
     // As the text has them, each one only once.
     Names names;
 };
@@ -67,5 +71,5 @@ Text write_text(const Code &code, Outline &outline, const Signature &signature,
                 const Names &names = {});
 std::string to_text(const Text &text);
 // The addresses of the program whose names a text can need.
-std::vector<uint64_t> list_addresses(const Outline &outline);
+std::vector<uint64_t> list_addresses(const Code &code, const Outline &outline);
 } // namespace chernobog::symbolic

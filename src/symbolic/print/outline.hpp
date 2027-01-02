@@ -201,8 +201,12 @@ struct Outline
 
 // Gives every variable the sources of its values. Call it when they have changed.
 void collect_sources(Outline &outline);
-// Whether a variable is this parameter, or a part of it.
+// Whether a variable is this parameter, or a part of it. No variable is a parameter on the stack.
+// That one is a place in memory.
 bool is_same(const Signature::Parameter &parameter, const Outline::Variable &variable);
+// The value that somebody has given to it in `Code::fixed`, or null. It can have fewer bits than
+// one that is only possible.
+const Fixed *find_fixed(const Code &code, const Signature::Parameter &parameter);
 // All that occur in it, operands first.
 std::vector<Term> list_terms(const Outline &outline);
 // The registers that it shows at the end of the function.

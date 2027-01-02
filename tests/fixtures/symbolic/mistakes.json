@@ -862,7 +862,7 @@
   },
   {
     "name": "an address in the table of an inserted function becomes a number",
-    "file": "src/symbolic/explore/insert.cpp",
+    "file": "src/symbolic/code/code.cpp",
     "old": "            last.pointers.emplace(uint32_t(distance + at), address);",
     "new": "            (void)address;",
     "tests": ["chernobog_symbolic_explore_tests"]
@@ -1472,8 +1472,8 @@
   {
     "name": "parameters that nothing uses are missing in front of others",
     "file": "src/symbolic/print/writer.cpp",
-    "old": "            for (auto &[type, name] : unused)\n                add_parameter(std::move(type), name);",
-    "new": "",
+    "old": "            for (size_t one : unused)",
+    "new": "            for (size_t one : {number})",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -1787,8 +1787,8 @@
   {
     "name": "any argument is the parameter in its register",
     "file": "src/symbolic/print/outline.cpp",
-    "old": "        if (value == model_.start.read(place))",
-    "new": "        if (value)",
+    "old": "        if (value->op != Op::number && value == model_.start.read(place))",
+    "new": "        if (value->op != Op::number)",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -2102,8 +2102,8 @@
   {
     "name": "nobody knows the register of a parameter",
     "file": "src/symbolic/print/variables.cpp",
-    "old": "        if (variable.kind == Outline::Variable::Kind::parameter && variable.place)",
-    "new": "        if (variable.kind == Outline::Variable::Kind::merged && variable.place)",
+    "old": "        note.sources.push_back({code.start, name_recorded(*whole, *place)});",
+    "new": "",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -2613,8 +2613,8 @@
   {
     "name": "a recording that cannot be used makes the start uncertain",
     "file": "src/symbolic/recordings/labels.cpp",
-    "old": "        has_all &= check || !evidence[number].ways;",
-    "new": "        has_all &= check != nullptr;",
+    "old": "        has_all &= check ? check->has_all_calls : !evidence[number].ways;",
+    "new": "        has_all &= check && check->has_all_calls;",
     "tests": ["chernobog_symbolic_function_tests"]
   },
   {
@@ -2697,8 +2697,8 @@
   {
     "name": "calls are chosen without the ways that the recording has",
     "file": "src/symbolic/recordings/view_labels.cpp",
-    "old": "        options.ways = &*ways_[at];\n",
-    "new": "",
+    "old": "        options.ways = ways_[at] ? &*ways_[at] : nullptr;",
+    "new": "        options.ways = nullptr;",
     "tests": ["chernobog_symbolic_function_tests"]
   },
   {
@@ -3113,5 +3113,348 @@
     "old": "is_backward ? --at : ++at",
     "new": "is_backward ? ++at : ++at",
     "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "two values for the same place are possible",
+    "file": "src/symbolic/code/fixed.cpp",
+    "old": "                    [&](const Fixed &each) { return overlap(each, fixed); }))",
+    "new": "                    [&](const Fixed &each) { return overlap(each, fixed) && false; }))",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value at the start is at another place than one for all the time",
+    "file": "src/symbolic/code/fixed.cpp",
+    "old": "    if (a.kind != b.kind && !(is_in_program(a) && is_in_program(b)))",
+    "new": "    if (a.kind != b.kind)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "the stack pointer can have a value",
+    "file": "src/symbolic/code/fixed.cpp",
+    "old": "    if (place.overlaps({code.stack_pointer, code.address_bits / 8}))",
+    "new": "    if (place == Place{code.stack_pointer, code.address_bits / 8} && false)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "the address to which a function returns can have a value",
+    "file": "src/symbolic/code/fixed.cpp",
+    "old": "        if (int64_t(fixed.address) < int64_t(code.address_bits / 8))",
+    "new": "        if (int64_t(fixed.address) < 0)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "what never changes can have another value",
+    "file": "src/symbolic/code/fixed.cpp",
+    "old": "        if (code.find_constant(fixed.address + at, 1))",
+    "new": "        if (code.find_constant(fixed.address + at, 1) && false)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value for all the time is only one for the text",
+    "file": "src/symbolic/code/fixed.cpp",
+    "old": "        code.constants = merge_constants(std::move(code.constants), {constant});",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "an address for all the time is a number",
+    "file": "src/symbolic/code/fixed.cpp",
+    "old": "            constant.pointers.emplace(0, fixed.value.number.low());",
+    "new": "            constant.pointers.clear();",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a register with a value has any value",
+    "file": "src/symbolic/explore/model.cpp",
+    "old": "            start.write(each.place.offset, value);",
+    "new": "            (void)start;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "an address in a register is a number",
+    "file": "src/symbolic/explore/model.cpp",
+    "old": "        const Term value = each.value.is_address ? terms.address(bits, each.value.number.low())",
+    "new": "        const Term value = each.value.is_address && !bits ? terms.address(bits, each.value.number.low())",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value on the stack is somewhere else",
+    "file": "src/symbolic/explore/model.cpp",
+    "old": "                                         ? terms.add(stack, each.address)",
+    "new": "                                         ? terms.add(stack, each.address + 8)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value from the start is still there after something else",
+    "file": "src/symbolic/memory/rules.cpp",
+    "old": "    if (at == t.start)",
+    "new": "    if (at->op != Op::choose)",
+    "tests": ["chernobog_symbolic_expected_tests", "chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "memory has any value at the start although somebody has chosen it",
+    "file": "src/symbolic/memory/rules.cpp",
+    "old": "            if (const Term found = load_around(t, memory, address, bits, value, from))",
+    "new": "            if (const Term found = load_around(t, memory, address, bits, value, from); found && !t.start)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "nobody notices that a function changes a value that should stay",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "        find_overwritten(step, address, size);",
+    "new": "        if (step == ~0u)\n            find_overwritten(step, address, size);",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a store beside a value that should stay changes it",
+    "file": "src/symbolic/explore/explorer.cpp",
+    "old": "each.address < range->last() + size)",
+    "new": "each.address <= range->last() + size)",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a text for a value that changes is there, and wrong",
+    "file": "src/symbolic/print/view.cpp",
+    "old": "    if (!model.overwritten)",
+    "new": "    if (!model.overwritten || model.overwritten->address)",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "an input has other registers than somebody wants",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "                value = Number::from_bytes(bytes.data(), each->place.size);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "an input has other memory than somebody wants",
+    "file": "src/symbolic/explore/witness.cpp",
+    "old": "            witness.memory[address] = byte;",
+    "new": "            (void)byte, (void)address;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a call with another value in a register counts",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            if (found && *found != wanted)",
+    "new": "            if (!found)",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "a call with another value in memory counts",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            if (found && *found != byte_at(distance))",
+    "new": "            if (found && *found != byte_at(distance) && distance > 8)",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "what a call finds after it has called another one was there at the start",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "        if (subject.instructions.at(each.address).changes_memory)\n            break;\n    }\n    const MaybeNumber stack",
+    "new": "    }\n    const MaybeNumber stack",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "a value that changes later is the same all the time",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "                                is_same &= *byte == byte_at(place - first);",
+    "new": "                                is_same &= true;",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "a recording without the value says that it was another one",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            ++(is_same ? check.calls_with_others : check.calls_without_values);",
+    "new": "            ++check.calls_with_others;",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "nobody says that some calls were not looked at",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "    check.has_all_calls = count == all.size();",
+    "new": "",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "the first call is there whatever its values were",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            check.first = event;",
+    "new": "            check.first = all.front();",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "addresses count although a value is not in them",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "        if (!description_.code->fixed.empty())\n            return;",
+    "new": "",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "calls are not followed when inputs have a value",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "            if (ways_[at] || (is_fixed && result_.recordings[at].problem.empty()))",
+    "new": "            if (ways_[at])",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "a part of a register is its beginning",
+    "file": "src/symbolic/recordings/recorded_registers.cpp",
+    "old": "(part.cell - entry.cell) * 8u + part.offset,",
+    "new": "(part.cell - entry.cell) * 8u,",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "a flag is a register with one byte",
+    "file": "src/symbolic/recordings/recorded_registers.cpp",
+    "old": "!each.name.empty() && each.place.size > 1 &&",
+    "new": "!each.name.empty() &&",
+    "tests": ["chernobog_symbolic_fixed_tests"]
+  },
+  {
+    "name": "a text does not say which values it is for",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "    for (Line &line : shown->text.fixed)\n        comments.push_back(std::move(line));",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "an address as a value has no name",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            addresses.insert(each.value.number.low());",
+    "new": "            addresses.insert(each.address);",
+    "tests": ["chernobog_symbolic_expected_tests", "chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a value for all the time is there only at the start",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            if ((each.kind == Fixed::Kind::constant) != is_constant)",
+    "new": "            if (is_constant)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a possible parameter is gone when it has a value",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            if (at == others.end() && each.is_guess && !is_on_stack && !find_fixed(code_, each))",
+    "new": "            if (at == others.end() && each.is_guess && !is_on_stack)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a number in a whole register becomes a part of it",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        if (value->op != Op::number && value == model_.start.read(place))",
+    "new": "        if (value == model_.start.read(place))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a caller gives only the part of a parameter that is used",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "                    note.input = describe_parameter(code, each).input;",
+    "new": "                    note.slot = variable.slot;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "nobody knows a parameter that only the first line has",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "        result.emplace(name, describe_parameter(code, parameter));",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests", "chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a caller gives a whole register to a parameter that is only possible",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "                if (!each.is_guess && is_same(each, variable))",
+    "new": "                if (is_same(each, variable))",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a parameter with a value for a part of it is a whole register for the next one",
+    "file": "src/symbolic/print/variables.cpp",
+    "old": "            parameter.bits = fixed->size() * 8;",
+    "new": "            parameter.bits = std::max(parameter.bits, fixed->size() * 8);",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value belongs to the first parameter",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                ? each.kind == Fixed::Kind::place && each.place.offset == parameter.place->offset",
+    "new": "                ? each.kind == Fixed::Kind::place",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value on the stack belongs to no parameter",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                : each.kind == Fixed::Kind::slot && each.address == parameter.distance;",
+    "new": "                : false;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value for a part of a parameter that is only possible belongs to nobody",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        if (is_there && (bits == parameter.bits || (parameter.is_guess && bits < parameter.bits)))",
+    "new": "        if (is_there && bits == parameter.bits)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a value for a part of a parameter is one for the whole",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "        if (is_there && (bits == parameter.bits || (parameter.is_guess && bits < parameter.bits)))",
+    "new": "        if (is_there && bits <= parameter.bits)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a parameter has a value although the text still uses it",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                             [&](Term term) { return is_same(each, *variables_.at(term)); }))",
+    "new": "                             [&](Term term) { return !is_same(each, *variables_.at(term)) && !term; }))",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "the first line has the whole register although a part of it has a value",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                signature_.parameters[at].bits = fixed->size() * 8;",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a parameter keeps the type of the whole when a part of it has a value",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                signature_.parameters[at].type = Type::none;",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a parameter on the stack has another name than its place",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "        names_.make_unique(used_names_);\n        names_.slots.merge(parameters);",
+    "new": "        names_.slots.merge(parameters);\n        names_.make_unique(used_names_);",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a parameter on the stack is in the next place",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            Names::Item &item = names_.slots[int64_t(each.distance)];",
+    "new": "            Names::Item &item = names_.slots[int64_t(each.distance) + 8];",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a parameter on the stack has the size from the frame",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            item = {each.name, each.bits / 8, each.type};",
+    "new": "            item = {each.name, item.size ? item.size : each.bits / 8, each.type};",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a possible parameter on the stack is not in the first line",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            if (at == others.end() && each.is_guess && !is_on_stack && !find_fixed(code_, each))",
+    "new": "            if (at == others.end() && each.is_guess && !find_fixed(code_, each))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a parameter has the name of a function that is called",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                if (!address || !names_.find(*address))\n                    used_names_.insert(statement.name);",
+    "new": "                if (!address)\n                    used_names_.insert(statement.name);",
+    "tests": ["chernobog_symbolic_explore_tests"]
   }
 ]

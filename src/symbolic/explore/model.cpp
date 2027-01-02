@@ -2,7 +2,7 @@
 
 namespace chernobog::symbolic
 {
-Model::Model(const Code &described) : code(&described), start(terms, described)
+Model::Model(const Code &described) : code(&described), inputs(terms, described), start(inputs)
 {
     nodes.resize(described.blocks.size());
     terms.fix_program(described.is_fixed);
@@ -17,6 +17,19 @@ Model::Model(const Code &described) : code(&described), start(terms, described)
     const uint32_t bits = described.address_bits;
     stack = start.read({described.stack_pointer, bits / 8});
     return_address = terms.load(start.memory, stack, bits);
+    terms.start = start.memory;
+    for (const Fixed &each : described.fixed)
+    {
+        const Term value = each.value.is_address ? terms.address(bits, each.value.number.low())
+                                                 : terms.number(each.value.number);
+        if (each.kind == Fixed::Kind::place)
+            start.write(each.place.offset, value);
+        else if (each.kind != Fixed::Kind::constant)
+            terms.fixed.emplace_back(each.kind == Fixed::Kind::slot
+                                         ? terms.add(stack, each.address)
+                                         : terms.address(bits, each.address),
+                                     value);
+    }
 }
 
 std::string to_text(const Model &model)

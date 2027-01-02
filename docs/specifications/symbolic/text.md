@@ -65,6 +65,9 @@ Without them, parameters are `a1`, `a2` and so on, or have the name of their reg
 addresses are `m_4010` or `f_4010`. Each name stands for one thing: another one with the same
 name gets a number, as in `count_2`.
 
+A parameter that the caller leaves on the stack is a place in the frame. Its name stands for
+what this place has now, which a store or a called function can change.
+
 | Text | Meaning |
 |---|---|
 | `setting` | The value at an address with a name, in the size of its type |
@@ -125,6 +128,7 @@ a mask: `3 * x - 2 * (x & 1)`.
 | `stop;` | The function does not go on |
 | `if`, `while`, `do`, `for`, `break`, `continue`, `goto` | As in C |
 | `// Assumed: ...` | What has to hold for the text, [in words](#proof-and-assumptions) |
+| `// Fixed ...: ...` | [Values](#values-of-inputs) that somebody has given to inputs |
 
 A `for` counts the rounds of its loop from 0. Its variable has the same meaning everywhere in
 the loop.
@@ -142,6 +146,40 @@ there. `add_squares` calls `square(a, b, ...)`, although `square` has one parame
 
 A parameter with fewer bits than its register is written by its name. This says nothing about
 the bits above it. When something uses the whole register, that one has a name of its own.
+
+### Values of inputs
+
+Somebody can give inputs a value, and see what the function does then. Nothing else gives an
+input a value: one that was the same in every recorded call is still an input. This is
+`mixed` of `tests/fixtures/symbolic/obfuscated.c` with two of them:
+
+```text
+// Fixed at the start: kind = 1.
+// Fixed all the time: bias = 0.
+// Assumed: an address of the program does not point into the frame.
+u32 mixed(u32 x, u32 y, u32 kind)
+{
+    return y ^ x;
+}
+```
+
+| Comment | Value |
+|---|---|
+| `// Fixed at the start: ...` | A register, a place on the stack that belongs to the caller, or data of the program has it when the function begins. Afterwards, it can change as always: in a store, a loop, or a called function |
+| `// Fixed all the time: ...` | Data of the program has it for as long as the function runs. Nobody checks whether a called function or a store through a pointer changes it |
+
+The comment has the name of a parameter when the value is for the whole parameter. Without a
+prototype, nobody knows how large it is. Then the name also stands for a part of its register,
+unless the text still uses another part. In all other cases, the comment has the register with
+the bytes, as in `rsi[0,4] = 3`, or the place in memory.
+
+A store of the function to an address of the program that can have a byte of such data is a
+contradiction. There is no text then, but the address of the instruction. Three more values
+are refused: one for the stack pointer, one for data that never changes, and a second one
+for the same place.
+
+[Recorded calls](models.md#comparison-with-recorded-calls) with other values do not count
+for labels, and nothing is compared with them.
 
 ## What is left out
 
@@ -346,7 +384,10 @@ each of its values, and each one that is a range has to become one. Guesses that
 one value of 2<sup>32</sup> have to fail in the proof.
 
 The texts of 48 functions with a known source are stored. Each new one has to be equal to it,
-and a variable with another name changes nothing but this name.
+and a variable with another name changes nothing but this name. Eleven more have values for
+some inputs. A thousand random functions get random values for registers, the stack and data.
+Every execution with these values has to be the same as that of the model, the text and the
+inputs that are found for its ways.
 
 ## Limits
 
@@ -374,4 +415,4 @@ and a variable with another name changes nothing but this name.
 | Views | `src/symbolic/print/view.cpp` |
 | Views in the background | `src/symbolic/work/view_job.cpp`, and `src/symbolic/ida/views.cpp` in IDA |
 | Labels of lines | `src/symbolic/work/label_job.cpp`, `src/symbolic/recordings/results.cpp`, `src/symbolic/recordings/view_labels.cpp` |
-| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp`. `chernobog.symbolic_jobs` and `chernobog.symbolic_functions`, and `tests/ida_symbolic_views.py` and `tests/ida_symbolic_labels.py` in IDA |
+| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp`. `chernobog.symbolic_jobs`, `chernobog.symbolic_functions` and `chernobog.symbolic_fixed`, and `tests/ida_symbolic_views.py` and `tests/ida_symbolic_labels.py` in IDA |

@@ -60,6 +60,10 @@ STAGES = {
 }
 
 
+# Recorded calls in a comparison: those with the values that somebody has fixed, and the others.
+CALLS = ("calls", "calls_with_other_values", "calls_without_values")
+
+
 def line_text(line):
     return INDENT * line["indent"] + "".join(token[1] for token in line["tokens"])
 
@@ -124,6 +128,27 @@ def explain_variable(answer):
     return text
 
 
+def read_value(text, size, address_size, find_name):
+    """What somebody wrote as the value of an input with `size` bytes, as an option of a view.
+
+    Throws ValueError with a sentence when it cannot be one. `find_name` makes an address of a
+    name, or nothing.
+    """
+    bits = size * 8
+    try:
+        number = int(text, 0)
+    except ValueError:
+        address = find_name(text)
+        if address is None:
+            raise ValueError("%s is neither a number nor a name." % text) from None
+        if size != address_size:
+            raise ValueError("%s is no place for an address." % count_text(size, "byte")) from None
+        return {"points_to": address}
+    if not -(1 << bits - 1) <= number < 1 << bits:
+        raise ValueError("%s does not fit into %s." % (text, count_text(size, "byte")))
+    return {"value": number % (1 << bits)}
+
+
 def variable_places(answer, line=None):
     """Where recordings can have the values of a variable, for the window that shows them.
 
@@ -154,17 +179,31 @@ def problem_text(status):
     return " ".join("%s%s." % (text[:1].upper(), text[1:].rstrip(".")) for text in problems if text)
 
 
+def calls_text(evidence):
+    """How many calls were recorded, and how many of them had the values that somebody fixed."""
+    rows = [(each, sum(each.get(name, 0) for name in CALLS)) for each in evidence["recordings"]]
+    rows = [(each, count) for each, count in rows if count]
+    if not rows:
+        return ""
+    calls, total = sum(each["calls"] for each, _ in rows), sum(count for _, count in rows)
+    is_checked = all(each.get("has_all_calls", True) for each, _ in rows)
+    text = count_text(total, "recorded call")
+    if len(rows) > 1:
+        text += " in %s" % count_text(len(rows), "recording")
+    if calls == total and is_checked:
+        return text
+    text = "%s of %s with these values" % (number_text(calls), text)
+    return text if is_checked else text + ", and there are more calls"
+
+
 def summary_text(status, evidence):
     """The view and its labels in one line. `evidence` is missing without labels."""
     parts = [status["name"]]
     if status["detail"]:
         parts.append(DETAILS[status["detail"]])
     if evidence and "ways" in evidence:
-        recordings = [each for each in evidence["recordings"] if each.get("calls")]
-        if recordings:
-            calls = count_text(sum(each["calls"] for each in recordings), "recorded call")
-            if len(recordings) > 1:
-                calls += " in %s" % count_text(len(recordings), "recording")
+        calls = calls_text(evidence)
+        if calls:
             parts.append(calls)
         ways = evidence["ways"]
         counts = ["%s %s" % (number_text(ways[name]), name) for name, _ in LABELS if ways[name]]
@@ -217,9 +256,16 @@ def omission_texts(answer):
 
 def compared_text(evidence):
     """How much of the recordings was compared with the view, or an empty text."""
-    recordings = [each for each in (evidence or {}).get("recordings", ()) if each.get("followed")]
+    recordings = (evidence or {}).get("recordings", ())
+    silent = sum(each.get("calls_without_values", 0) for each in recordings)
+    unseen = ""
+    if silent:
+        unseen = "The recordings do not show all of these values for %s." % (
+            count_text(silent, "call")
+        )
+    recordings = [each for each in recordings if each.get("followed")]
     if not recordings:
-        return ""
+        return unseen
     total = {
         name: sum(each[name] for each in recordings)
         for name in ("calls", "followed", "complete", "equal")
@@ -241,4 +287,4 @@ def compared_text(evidence):
             count_text(sum(skipped.values()), "value"),
             shown,
         )
-    return text
+    return "%s %s" % (text, unseen) if unseen else text

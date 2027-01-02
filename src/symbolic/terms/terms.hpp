@@ -145,6 +145,9 @@ class Terms
     std::function<Term(Term memory, Term address, uint32_t size)> find_older;
     // For memory that never changes, at an address of the database: a number, or an address.
     std::function<Term(uint64_t address, uint32_t bits)> read_constant;
+    // Values that somebody has given to places in one memory, by their addresses.
+    Term start = nullptr;
+    std::vector<std::pair<Term, Term>> fixed;
     // Whether nothing is simplified.
     bool is_plain = false;
     // For the work that makes these terms. When it is over, a new term can throw `OutOfTime`.

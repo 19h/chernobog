@@ -21,14 +21,7 @@ class TextWriter
     {
         for (const Outline::Variable &variable : outline.variables)
             variables_.emplace(variable.term, &variable);
-        for (size_t at = 0; at < signature_.parameters.size(); ++at)
-        {
-            std::string &name = signature_.parameters[at].name;
-            std::replace(name.begin(), name.end(), '.', '_');
-            name = symbolic::choose_name(name.empty() ? "a" + std::to_string(at + 1) : name,
-                                         std::to_string(at + 1), used_names_);
-        }
-        // Names that come from the code alone.
+        // Names that come from the code alone. Nothing else can have them.
         for (const Outline::Node &node : outline.nodes)
             for (const Outline::Statement &statement : node.statements)
             {
@@ -37,8 +30,28 @@ class TextWriter
                 if (!address || !names_.find(*address))
                     used_names_.insert(statement.name);
             }
+        for (size_t at = 0; at < signature_.parameters.size(); ++at)
+        {
+            std::string &name = signature_.parameters[at].name;
+            std::replace(name.begin(), name.end(), '.', '_');
+            name = symbolic::choose_name(name.empty() ? "a" + std::to_string(at + 1) : name,
+                                         std::to_string(at + 1), used_names_);
+            // All that is known of it.
+            const Fixed *const fixed = find_fixed(code, signature_.parameters[at]);
+            if (fixed && fixed->size() * 8 != signature_.parameters[at].bits)
+            {
+                signature_.parameters[at].bits = fixed->size() * 8;
+                signature_.parameters[at].type = Type::none;
+            }
+        }
+        const std::set<int64_t> own = add_parameter_slots();
         leave_out_slots();
+        std::map<int64_t, Names::Item> parameters;
+        for (const int64_t distance : own)
+            if (auto slot = names_.slots.extract(distance))
+                parameters.insert(std::move(slot));
         names_.make_unique(used_names_);
+        names_.slots.merge(parameters);
     }
 
     Text run()
@@ -59,6 +72,8 @@ class TextWriter
         result_.lines = std::move(lines_);
         for (const auto &[term, name] : given_names_)
             result_.variables.emplace(name, term);
+        write_fixed("at the start", false);
+        write_fixed("all the time", true);
         result_.names = std::move(names_);
         return std::move(result_);
     }
@@ -80,6 +95,27 @@ class TextWriter
     }
 
     // Names.
+
+    // A parameter on the stack is its place in the frame, with one name for both. Returns these
+    // places.
+    std::set<int64_t> add_parameter_slots()
+    {
+        std::set<int64_t> added;
+        for (const Signature::Parameter &each : signature_.parameters)
+        {
+            if (each.place)
+                continue;
+            Names::Item &item = names_.slots[int64_t(each.distance)];
+            item = {each.name, each.bits / 8, each.type};
+            if (item.type == Type::none)
+            {
+                item.type = uint32_t(names_.types.size());
+                names_.types.push_back({Type::Kind::value, "", item.size, Type::none, {}});
+            }
+            added.insert(int64_t(each.distance));
+        }
+        return added;
+    }
 
     // A place in the frame that nothing has to find in memory gives its name to a variable.
     void leave_out_slots()
@@ -175,6 +211,49 @@ class TextWriter
         return nullptr;
     }
 
+    // What somebody has said about inputs: `// Fixed at the start: a2 = 5, limit = 10.`
+    void write_fixed(const char *when, bool is_constant)
+    {
+        std::string text;
+        for (const Fixed &each : code_.fixed)
+        {
+            if ((each.kind == Fixed::Kind::constant) != is_constant)
+                continue;
+            const uint32_t bits = code_.address_bits;
+            std::vector<Token> tokens;
+            if (const std::string *const name = find_parameter(each))
+                tokens.push_back(plain(*name));
+            else if (each.kind == Fixed::Kind::place)
+                tokens.push_back(plain(name_part(*code_.find_register(each.place), each.place)));
+            else
+                tokens = expressions_.write_store(each.kind == Fixed::Kind::slot
+                                                      ? t_.add(outline_.stack, each.address)
+                                                      : t_.address(bits, each.address),
+                                                  each.size() * 8);
+            tokens.push_back(plain(" = "));
+            append(tokens, expressions_.write(each.value.is_address
+                                                  ? t_.address(bits, each.value.number.low())
+                                                  : t_.number(each.value.number)));
+            text += text.empty() ? "" : ", ";
+            for (const Token &token : tokens)
+                text += token.text;
+        }
+        if (!text.empty())
+            result_.fixed.emplace_back().tokens.push_back(
+                {Token::Kind::comment, std::string("// Fixed ") + when + ": " + text + "."});
+    }
+    // The name of the parameter that has this value, or null. Another part of it can still be in the
+    // text, and has the name then.
+    const std::string *find_parameter(const Fixed &fixed) const
+    {
+        for (const Signature::Parameter &each : signature_.parameters)
+            if (find_fixed(code_, each) == &fixed &&
+                std::none_of(parameters_.begin(), parameters_.end(),
+                             [&](Term term) { return is_same(each, *variables_.at(term)); }))
+                return &each.name;
+        return nullptr;
+    }
+
     void write_header()
     {
         std::vector<Token> tokens;
@@ -213,22 +292,26 @@ class TextWriter
         };
         std::vector<Term> others = parameters_;
         // Those that are only possible end with the last one that something uses.
-        std::vector<std::pair<std::string, std::string>> unused;
-        for (const Signature::Parameter &each : signature_.parameters)
+        std::vector<size_t> unused;
+        result_.parameters.resize(signature_.parameters.size());
+        for (size_t number = 0; number < signature_.parameters.size(); ++number)
         {
+            const Signature::Parameter &each = signature_.parameters[number];
             const auto at = std::find_if(others.begin(), others.end(), [&](Term term)
                                          { return is_same(each, *variables_.at(term)); });
-            if (at == others.end() && each.is_guess)
-            {
-                unused.emplace_back(type_of(each.type, each.bits), each.name);
+            unused.push_back(number);
+            const bool is_on_stack = !each.place && names_.slots.count(int64_t(each.distance)) != 0;
+            if (at == others.end() && each.is_guess && !is_on_stack && !find_fixed(code_, each))
                 continue;
+            for (size_t one : unused)
+            {
+                const Signature::Parameter &added = signature_.parameters[one];
+                const bool is_used = one == number && at != others.end();
+                add_parameter(is_used ? expressions_.type_of(*at) : type_of(added.type, added.bits),
+                              added.name);
+                result_.parameters[one] = added.name;
             }
-            for (auto &[type, name] : unused)
-                add_parameter(std::move(type), name);
             unused.clear();
-            add_parameter(at == others.end() ? type_of(each.type, each.bits)
-                                             : expressions_.type_of(*at),
-                          each.name);
             if (at != others.end())
                 others.erase(at);
         }
@@ -831,9 +914,16 @@ Text write_text(const Code &code, Outline &outline, const Signature &signature, 
     return TextWriter(code, outline, signature, names).run();
 }
 
-std::vector<uint64_t> list_addresses(const Outline &outline)
+std::vector<uint64_t> list_addresses(const Code &code, const Outline &outline)
 {
     std::set<uint64_t> addresses;
+    for (const Fixed &each : code.fixed)
+    {
+        if (is_in_program(each))
+            addresses.insert(each.address);
+        if (each.value.is_address)
+            addresses.insert(each.value.number.low());
+    }
     for (Term term : list_terms(outline))
         if (term->op == Op::address)
             addresses.insert(term->value);

@@ -68,6 +68,45 @@ RegisterLinks find_register_links(const trace::rxt::Architecture &architecture, 
     return links;
 }
 
+Place find_place(const Code &code, const std::string &name)
+{
+    using trace::rxt::Isa;
+    // As a recording that has the registers of the code.
+    trace::rxt::Architecture architecture;
+    architecture.isa = code.architecture == "aarch64"   ? Isa::aarch64
+                       : code.architecture == "aarch32" ? Isa::aarch32
+                       : code.architecture == "riscv64" ? Isa::riscv64
+                                                        : Isa::x86_64;
+    std::vector<Place> places;
+    for (const Register &each : code.registers)
+        // The small ones are flags.
+        if (!each.is_temporary && !each.name.empty() && each.place.size > 1 &&
+            each.place.size <= Number::most_bits / 8)
+        {
+            architecture.add(each.name, trace::rxt::RegisterClass::scalar,
+                             uint16_t(each.place.size * 8));
+            places.push_back(each.place);
+        }
+    try
+    {
+        const trace::RegisterPart part = trace::find_register(architecture, name);
+        for (size_t at = 0; at < places.size(); ++at)
+        {
+            const trace::rxt::Register &entry = architecture.registers[at];
+            if (part.cell < entry.cell || part.cell >= entry.cell + entry.cells())
+                continue;
+            const Place found{places[at].offset + (part.cell - entry.cell) * 8u + part.offset,
+                              part.size};
+            if (places[at].contains(found))
+                return found;
+        }
+    }
+    catch (const trace::UnavailableError &)
+    {
+    }
+    throw std::invalid_argument("the function has no register \"" + name + "\"");
+}
+
 MaybeNumber read_register(const RegisterLink &link, const Cells &cells)
 {
     if (link.bit)

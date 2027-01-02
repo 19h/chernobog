@@ -3,6 +3,7 @@
 #include "reader.hpp"
 #include "symbolic/work/label_job.hpp"
 #include "symbolic/work/view_job.hpp"
+#include <functional>
 
 // The views of functions that somebody has opened in the databases of this process. Only the main
 // thread can use them.
@@ -17,6 +18,9 @@ class OpenView
         ReadOptions read;
         ViewOptions view;
         std::chrono::milliseconds patience = ViewJob::Order().patience;
+        // Gives inputs a value before the work begins. What it throws comes out of the
+        // constructor.
+        std::function<void(Code &)> fix;
     };
     // Reads the function, and nobody can do anything else meanwhile. Throws std::runtime_error
     // when that is not possible.

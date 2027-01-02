@@ -90,8 +90,11 @@ class TextReader
         for (const auto &[address, item] : names_.items)
             add_item(item, "m_", address);
         for (const auto &[distance, item] : names_.slots)
+        {
             add_item(item, distance < 0 ? "local_" : "stack_",
                      distance < 0 ? uint64_t(0) - uint64_t(distance) : uint64_t(distance));
+            items_.at(item.name).is_slot = true;
+        }
         for (const auto &[name, known] : items_)
             check_points(name);
         read_header();
@@ -190,6 +193,8 @@ class TextReader
         uint32_t type = Type::none;
         // In bytes.
         uint64_t size = 0;
+        // In the frame.
+        bool is_slot = false;
     };
 
     void add_item(const Names::Item &item, const char *kind, uint64_t number)
@@ -438,7 +443,15 @@ class TextReader
             if (!type)
                 fail("a type is missing");
             parameters.push_back(read_word());
-            declare(parameters.back(), type->first, type->second);
+            const std::string &name = parameters.back();
+            // One on the stack is a place in the frame, and no variable.
+            const auto found = items_.find(name);
+            if (found == items_.end() || !found->second.is_slot)
+                declare(name, type->first, type->second);
+            else if (std::count(parameters.begin(), parameters.end(), name) != 1)
+                fail(name + " is declared twice");
+            else if (found->second.size * 8 != type->first)
+                fail(name + " has another size on the stack");
         }
         expect("{");
     }
@@ -1058,7 +1071,8 @@ struct TextSubject
                 const std::string &written_text, const Text &written)
         : subject(function), outline(std::move(made)), signature(its_signature), text(written_text),
           program(text, function.code.address_bits, written.names),
-          notes(list_variables(function.code, outline, written))
+          notes(list_variables(function.code, outline, its_signature, written)),
+          slots(written.names.slots)
     {
         for (const Outline::Variable &each : outline.variables)
             for (const auto &[name, term] : written.variables)
@@ -1101,6 +1115,28 @@ struct TextSubject
                 count = number + 1;
         if (program.parameters.size() < count)
             throw std::runtime_error("parameters are missing");
+        for (size_t number = 0; number < std::min(known.size(), program.parameters.size());
+             ++number)
+            for (const auto &[distance, item] : slots)
+                if (item.name == program.parameters[number] &&
+                    (known[number].place || uint64_t(distance) != known[number].distance))
+                    throw std::runtime_error(item.name + " is at another place in the frame");
+        // One that is only possible is in the first line, too, when something uses it.
+        for (const auto &[distance, item] : slots)
+            for (const Signature::Parameter &each : known)
+                if (!each.place && each.distance == uint64_t(distance) &&
+                    std::count(program.parameters.begin(), program.parameters.end(), item.name) ==
+                        0)
+                    throw std::runtime_error("the first line does not have " + item.name);
+        // Also those that only the first line has.
+        for (const std::string &each : program.parameters)
+            if (const auto note = notes.find(each);
+                note == notes.end() || note->second.kind != Outline::Variable::Kind::parameter)
+                throw std::runtime_error("nobody knows what the parameter " + each + " is");
+        for (const auto &[name, note] : notes)
+            if ((note.kind == Outline::Variable::Kind::parameter) !=
+                (std::count(program.parameters.begin(), program.parameters.end(), name) != 0))
+                throw std::runtime_error(name + " is a parameter that is not there");
     }
 
     const Subject &subject;
@@ -1109,6 +1145,8 @@ struct TextSubject
     std::string text;
     TextReader program;
     std::map<std::string, VariableNote> notes;
+    // Places in the frame with a name.
+    std::map<int64_t, Names::Item> slots;
     std::map<std::string, const Outline::Variable *> variables;
     // By the number of the line. They tell which registers have the results of a call, and which
     // step gets something from elsewhere.
@@ -1325,6 +1363,11 @@ class Texts
                         signature.parameters.push_back(
                             {"", Place{each.place.offset, size}, 0, size * 8});
                     }
+                // Behind the address to which the function returns.
+                for (uint64_t distance = 8; is_empty && distance < 40; distance += 8)
+                    if (random.random.happens(2))
+                        signature.parameters.push_back(
+                            {"", std::nullopt, distance, random.random.happens(3) ? 32u : 64u});
                 random.change(signature);
             }
             // The last resort for values from before is rare, unless nothing else is allowed.
@@ -1339,7 +1382,7 @@ class Texts
             numbers_.older_memories += outline.older_memories;
             if (has_names)
             {
-                random.add_items(list_addresses(outline));
+                random.add_items(list_addresses(subject.code, outline));
                 random.add_slots(-200, 100);
                 for (const Block &block : subject.code.blocks)
                     for (const Mark &mark : block.marks)
@@ -1919,6 +1962,37 @@ class TextRun : private TextValues
                 return inputs_.registers[at];
         return std::nullopt;
     }
+    // How many bits of a possible argument the text tells. A parameter stands for the whole
+    // register, and so does the value that somebody has given to it, or to a part of it.
+    uint32_t find_known_bits(const Expression &value, const Place &place, uint32_t bits) const
+    {
+        if (value.bits >= bits)
+            return bits;
+        const std::vector<std::string> &all = text_.program.parameters;
+        if (value.kind == Expression::Kind::variable &&
+            std::find(all.begin(), all.end(), value.name) != all.end())
+            return value.bits;
+        const auto fits = [&](uint32_t size)
+        {
+            return value.kind == Expression::Kind::number
+                       ? zero_extend(extract(value.value, 0, size), Number::most_bits) ==
+                             value.value
+                       : value.bits <= size;
+        };
+        const std::vector<Fixed> &fixed = subject_.code.fixed;
+        for (const Signature::Parameter &each : text_.signature.parameters)
+            if (!each.is_guess && each.place && each.place->offset == place.offset &&
+                each.place->size * 8 < bits && fits(each.place->size * 8) &&
+                std::any_of(fixed.begin(), fixed.end(),
+                            [&](const Fixed &given)
+                            {
+                                return given.kind == Fixed::Kind::place &&
+                                       given.place.overlaps(*each.place) &&
+                                       !given.place.contains(place);
+                            }))
+                return each.place->size * 8;
+        return bits;
+    }
     // The registers in which a function without a type can have arguments. Those that are not
     // in the text have what the caller or one of the calls before this one has left there.
     void check_more(const std::vector<Expression> &values, bool has_more,
@@ -1933,13 +2007,7 @@ class TextRun : private TextValues
                 continue;
             if (at < values.size())
             {
-                // A parameter stands for the whole register then.
-                const std::vector<std::string> &all = text_.program.parameters;
-                const bool is_narrow =
-                    values[at].kind == Expression::Kind::variable &&
-                    values[at].bits < expected->bits() &&
-                    std::find(all.begin(), all.end(), values[at].name) != all.end();
-                const uint32_t bits = is_narrow ? values[at].bits : expected->bits();
+                const uint32_t bits = find_known_bits(values[at], places[at], expected->bits());
                 if (evaluate(values[at], bits) != resize(*expected, bits))
                     fail("possible argument " + std::to_string(at + 1) + " is wrong");
                 continue;
@@ -2265,20 +2333,39 @@ class PlacesOfValues
 
     std::string check_parameter(const std::string &name, const VariableNote &note)
     {
-        const Outline::Variable &variable = *text_.variables.at(name);
-        if (variable.place.has_value() == note.sources.empty())
+        const std::optional<Place> place = find_parameter(name);
+        if (place.has_value() == note.sources.empty())
             return "nobody knows whether it is in a register";
         for (const VariableNote::Source &source : note.sources)
         {
             if (source.address != text_.subject.code.start ||
                 source.of.find(':') != std::string::npos)
                 return "the caller does not give it at " + std::to_string(source.address);
-            if (find_place(source.of).offset != variable.place->offset ||
-                find_place(source.of).size != variable.place->size)
+            if (find_place(source.of).offset != place->offset ||
+                find_place(source.of).size != place->size)
                 return source.of + " is another register";
             count(source);
         }
         return "";
+    }
+    // The register of a parameter, or nothing for one in the frame.
+    std::optional<Place> find_parameter(const std::string &name) const
+    {
+        if (const auto found = text_.variables.find(name); found != text_.variables.end())
+            return found->second->place;
+        // Only the first line has it.
+        const std::vector<std::string> &names = text_.program.parameters;
+        const Signature::Parameter &parameter = text_.signature.parameters.at(
+            size_t(std::find(names.begin(), names.end(), name) - names.begin()));
+        if (!parameter.place)
+            return std::nullopt;
+        // Somebody can have chosen a value for a part of it.
+        uint32_t size = parameter.bits / 8;
+        for (const Fixed &fixed : text_.subject.code.fixed)
+            if (parameter.is_guess && fixed.kind == Fixed::Kind::place &&
+                fixed.place.offset == parameter.place->offset)
+                size = std::min(size, fixed.size());
+        return Place{parameter.place->offset, size};
     }
 
     // On a way, it gets its value from the last place, as long as there is only one way from

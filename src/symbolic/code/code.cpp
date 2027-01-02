@@ -310,6 +310,32 @@ size_t count_operands(Op op) { return operations[size_t(op)].operands; }
 
 const char *name_of(Block::End end) { return ends[size_t(end)]; }
 
+std::vector<Constant> merge_constants(std::vector<Constant> all,
+                                      const std::vector<Constant> &others)
+{
+    all.insert(all.end(), others.begin(), others.end());
+    std::stable_sort(all.begin(), all.end(),
+                     [](const Constant &a, const Constant &b) { return a.address < b.address; });
+    std::vector<Constant> merged;
+    for (Constant &each : all)
+    {
+        if (merged.empty() || each.address > merged.back().end())
+        {
+            merged.push_back(std::move(each));
+            continue;
+        }
+        Constant &last = merged.back();
+        const uint64_t distance = each.address - last.address;
+        for (const auto &[at, address] : each.pointers)
+            last.pointers.emplace(uint32_t(distance + at), address);
+        if (each.end() > last.end())
+            last.bytes.insert(last.bytes.end(),
+                              each.bytes.end() - ptrdiff_t(each.end() - last.end()),
+                              each.bytes.end());
+    }
+    return merged;
+}
+
 Number Code::number_of(const Step &step) const
 {
     return step.bits <= 64 ? Number(step.bits, step.value) : numbers.at(size_t(step.value));
@@ -332,6 +358,24 @@ std::string Code::name_of(const Place &place) const
         if (each.place == place)
             return each.name;
     return "register" + std::to_string(place.offset);
+}
+
+const Register *Code::find_register(const Place &place) const
+{
+    const Register *found = nullptr;
+    for (const Register &each : registers)
+        if (!each.is_temporary && each.place.contains(place) &&
+            (!found || each.place.size > found->place.size))
+            found = &each;
+    return found;
+}
+
+std::string name_part(const Register &whole, const Place &place)
+{
+    if (whole.place == place)
+        return whole.name;
+    return whole.name + "[" + std::to_string(place.offset - whole.place.offset) + "," +
+           std::to_string(place.size) + "]";
 }
 
 const Mark *find_mark(const Block &block, uint32_t step)

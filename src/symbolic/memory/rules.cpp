@@ -30,6 +30,42 @@ Term find_constant(Terms &t, Term address, uint32_t bits)
         return nullptr;
     return t.read_constant(address->of[1]->value, bits);
 }
+
+// What a place has when memory got a value at this distance before it, or nothing when that is
+// no part of it. The rest comes from memory.
+Term load_around(Terms &t, Term memory, Term address, uint32_t bits, Term value,
+                 const Distance &from)
+{
+    const uint32_t size = bits / 8u, stored = value->bits / 8u;
+    if (from.forward < stored)
+    {
+        const uint32_t first = uint32_t(from.forward);
+        if (first + size <= stored)
+            return t.extract(value, first * 8, bits);
+        // The end comes from somewhere else.
+        const uint32_t here = stored - first;
+        return t.join(t.load(memory, t.add(address, here), (size - here) * 8),
+                      t.extract(value, first * 8, here * 8));
+    }
+    if (from.back < size)
+    {
+        // The start comes from somewhere else.
+        const uint32_t before = uint32_t(from.back);
+        return t.join(t.load(memory, t.add(address, before), (size - before) * 8),
+                      t.load(memory, address, before * 8));
+    }
+    return nullptr;
+}
+
+// From what somebody has said about memory at the start.
+Term find_fixed(Terms &t, Term memory, Term address, uint32_t bits)
+{
+    for (const auto &[place, value] : t.fixed)
+        if (const Distance from = measure(t, address, place); from.is_known)
+            if (const Term found = load_around(t, memory, address, bits, value, from))
+                return found;
+    return nullptr;
+}
 } // namespace
 
 // Goes back from store to store until one of them can have the bytes.
@@ -51,32 +87,19 @@ Term simplify_load(Terms &t, Term n)
         if (at->op != Op::store)
             break;
         const Term place = at->of[1], value = at->of[2];
-        const uint32_t stored = value->bits / 8u;
         const Distance from = measure(t, address, place);
         if (!from.is_known)
         {
-            if (!t.are_apart || !t.are_apart(address, size, place, stored))
+            if (!t.are_apart || !t.are_apart(address, size, place, value->bits / 8u))
                 break;
         }
-        else if (from.forward < stored)
-        {
-            const uint32_t first = uint32_t(from.forward);
-            if (first + size <= stored)
-                return t.extract(value, first * 8, n->bits);
-            // The end comes from somewhere else.
-            const uint32_t here = stored - first;
-            return t.join(t.load(at, t.add(address, here), (size - here) * 8),
-                          t.extract(value, first * 8, here * 8));
-        }
-        else if (from.back < size)
-        {
-            // The start comes from somewhere else.
-            const uint32_t before = uint32_t(from.back);
-            return t.join(t.load(at, t.add(address, before), (size - before) * 8),
-                          t.load(at, address, before * 8));
-        }
+        else if (const Term found = load_around(t, at, address, n->bits, value, from))
+            return found;
         at = at->of[0];
     }
+    if (at == t.start)
+        if (const Term found = find_fixed(t, at, address, n->bits))
+            return found;
     if (at->op == Op::choose)
         return choose_loaded(t, at, address, t.load(at->of[1], address, n->bits),
                              t.load(at->of[2], address, n->bits));

@@ -152,6 +152,13 @@ def item_range(address):
     return "%#x:%#x" % (address, address + max(ida_bytes.get_item_size(address), 1))
 
 
+def number_size(address):
+    """The size of the data at an address when a number can have it, or nothing."""
+    size = ida_bytes.get_item_size(address)
+    is_number = ida_bytes.is_data(ida_bytes.get_flags(address)) and size in (1, 2, 4, 8)
+    return size if is_number else None
+
+
 def kept_in(address):
     """A title and the options for texts that the data at an address had."""
     return location_text(address) or "%#x" % address, {"memory": item_range(address)}

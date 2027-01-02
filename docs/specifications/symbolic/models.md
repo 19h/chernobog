@@ -313,6 +313,19 @@ A return into code that is left out ends the call.
 No part of a model depends on a recording. The comparison can only show that a model is
 wrong. It cannot remove a way that no recorded call took.
 
+A model for [some values of inputs](text.md#values-of-inputs) is only compared with calls
+that had them:
+
+| Input | What the call had |
+|---|---|
+| A register, or the stack | The recorded registers at the start, and memory below |
+| Data at the start | What the call read there before anybody could change it. Otherwise what was there before the call, when the [state of memory](../../guides/recordings/state.md) in the recording is certain |
+| Data for all the time | The same, and every later access of the call itself has the value, too |
+
+A call where the recording does not tell is counted, and not used. Of more than 2,000 calls,
+as many are asked, with the same distance between them. Labels then say that there can be
+more.
+
 ### Recorded ways
 
 Not every call can be followed when there are millions. The addresses of all executed

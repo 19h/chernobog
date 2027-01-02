@@ -219,6 +219,65 @@ class StatusTests(unittest.TestCase):
             text(status(), both), "inspect · complete · 2,002 recorded calls in 2 recordings"
         )
 
+    def test_calls(self):
+        """Values that somebody has fixed leave some calls out."""
+        text = symbolic.calls_text
+        some = compared(calls=3, calls_with_other_values=4)
+        self.assertEqual(text(evidence(some)), "3 of 7 recorded calls with these values")
+        none = compared(calls=0, calls_with_other_values=0, calls_without_values=1)
+        self.assertEqual(text(evidence(none)), "0 of 1 recorded call with these values")
+        self.assertEqual(
+            text(evidence(some, none, compared(calls=0))),
+            "3 of 8 recorded calls in 2 recordings with these values",
+        )
+        # Nobody has looked at all of them.
+        part = compared(calls=5, calls_with_other_values=1995, has_all_calls=False)
+        self.assertEqual(
+            text(evidence(part)),
+            "5 of 2,000 recorded calls with these values, and there are more calls",
+        )
+        self.assertIn(
+            "5 of 5 recorded calls with these values, and there",
+            text(evidence(compared(calls=5, has_all_calls=False))),
+        )
+        self.assertEqual(text(evidence({"recording": 1, "problem": "no registers"})), "")
+        self.assertIn(" · 3 of 7 recorded calls", symbolic.summary_text(status(), evidence(some)))
+
+
+class ValueTests(unittest.TestCase):
+    """Values that somebody writes for inputs."""
+
+    names = {"setting": 0x404010}
+
+    def read(self, text, size=4):
+        return symbolic.read_value(text, size, 8, self.names.get)
+
+    def test_numbers(self):
+        for text, size, number in (
+            ("0", 1, 0),
+            ("5", 4, 5),
+            ("0x1F", 4, 31),
+            ("-1", 4, 0xFFFFFFFF),
+            ("-128", 1, 0x80),
+            ("255", 1, 255),
+            ("0xffffffffffffffff", 8, (1 << 64) - 1),
+            ("-0x8000000000000000", 8, 1 << 63),
+        ):
+            self.assertEqual(self.read(text, size), {"value": number}, text)
+
+    def test_names(self):
+        self.assertEqual(self.read("setting", 8), {"points_to": 0x404010})
+        with self.assertRaisesRegex(ValueError, "^4 bytes is no place for an address\\.$"):
+            self.read("setting")
+
+    def test_problems(self):
+        for text, size in (("256", 1), ("-129", 1), ("0x100000000", 4), ("-0x80000001", 4)):
+            with self.assertRaisesRegex(ValueError, "^%s does not fit into %d byte" % (text, size)):
+                self.read(text, size)
+        for text in ("other", "1.5", "5 apples"):
+            with self.assertRaisesRegex(ValueError, "^%s is neither a number nor a name" % text):
+                self.read(text, 8)
+
 
 class EvidenceTests(unittest.TestCase):
     def texts(self, *recordings):
@@ -270,6 +329,14 @@ class EvidenceTests(unittest.TestCase):
                 " 23 values could not be compared, because of fadd, fdiv, und and others."
             )
         )
+
+    def test_calls_without_values(self):
+        silent = compared(calls=0, followed=0, calls_without_values=2)
+        text = "The recordings do not show all of these values for 2 calls."
+        self.assertEqual(symbolic.compared_text(evidence(silent)), text)
+        both = symbolic.compared_text(evidence(compared(), silent))
+        self.assertTrue(both.startswith("3 of 3 calls followed"), both)
+        self.assertTrue(both.endswith(" " + text), both)
 
     def test_omissions(self):
         answer = {"recordings": [1], "omitted": ["recording 2 is not loaded"]}

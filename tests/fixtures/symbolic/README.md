@@ -11,6 +11,7 @@ function says what it calculates, and the head of each file has the command that
 | `limits.c` | `large`: more code than Hex-Rays accepts. `deep`: a larger frame than it accepts |
 | `samples.c` | 23 functions for what a model has to show: a setting that is always zero in the recordings, a result for one input of 2^64, a condition that never holds, loops in loops, recursion, functions that never return, and values from the processor and the system |
 | `x87.c` | 8 functions with numbers of 80 bits, the status word of x87, and a result in ST(0), which no recording has |
+| `inputs.c` | 4 functions: one with parameters on the stack, and two that read a setting before or after another function changes it |
 
 [`tests/symbolic_corpus.py`](../../symbolic_corpus.py) builds and records `obfuscated.c`:
 
@@ -46,12 +47,14 @@ env -i rax-user --record o0-b.rxt ./samples-o0 another text
 ```
 
 `obfuscated/` has the steps of the three functions of `obfuscated.c`, from the program that
-`tests/symbolic_corpus.py` builds.
+`tests/symbolic_corpus.py` builds. `inputs/` has those of `inputs.c`, and a recording.
 
-`obfuscated.txt`, `samples/o0.txt` and `samples/o2.txt` have the
-[text](../../../docs/specifications/symbolic/text.md) of each function. Somebody has read them
-next to the source. `chernobog.symbolic_expected` compares them with the texts of now, and
-writes those into a directory when it gets one:
+`obfuscated.txt`, `inputs.txt`, `samples/o0.txt` and `samples/o2.txt` have the
+[text](../../../docs/specifications/symbolic/text.md) of each function, and `fixed.txt` that
+of some functions with
+[values for inputs](../../../docs/specifications/symbolic/text.md#values-of-inputs).
+Somebody has read them next to the source. `chernobog.symbolic_expected` compares them with
+the texts of now, and writes those into a directory when it gets one:
 
 ```sh
 chernobog_symbolic_expected_tests tests/fixtures/symbolic DIRECTORY

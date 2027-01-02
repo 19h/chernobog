@@ -40,6 +40,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.symbolic_print` | [Structure of the text](../specifications/symbolic/text.md#from-the-model-to-the-text): random graphs, where execution has to pass the same nodes in the same order, and where most regular ones need no `goto`. Random terms of all operations are written, read and calculated |
 | `chernobog.symbolic_simplify` | [Sums and ranges](../specifications/symbolic/text.md#sums-and-ranges): hidden sums that the search has to find, conditions about 8 bits for every value, and wrong guesses that the proof has to refuse |
 | `chernobog.symbolic_expected` | Texts of functions with a known source, which have to be equal to the [stored ones](../../tests/fixtures/symbolic/README.md), names of variables, and [assumptions in words](../specifications/symbolic/text.md#proof-and-assumptions) |
+| `chernobog.symbolic_fixed` | Functions with [values for some inputs](../specifications/symbolic/text.md#values-of-inputs), against recordings: only calls that had the values count, for every register and every place in memory whose values the recordings show |
 | `chernobog.symbolic_functions` | [Models against recordings](../specifications/symbolic/models.md#comparison-with-recorded-calls): recorded calls, also when a part was left out or when the database has the program somewhere else, and models with mistakes. [Labels](../specifications/symbolic/text.md#labels-of-lines) of ways, blocks and lines |
 | `chernobog.symbolic_jobs` | [Views](../specifications/symbolic/text.md#views) that are made in the background: the same text as without threads, the order of quick and full ones, and work that is cancelled, fails or is closed. The same for the work on labels |
 | `chernobog.symbolic_profiles` | Recordings that lack registers, memory or vectors, and a program that uses x87, which no recording has: the same counts and [labels](../specifications/symbolic/models.md#labels), nothing that contradicts a model, and a reason for each value that was not compared |
@@ -102,7 +103,7 @@ executes it, and starts the probe.
 | `ida_symbolic_code.py` | Steps and texts of functions, [below](#steps-of-functions-against-recordings) |
 | `ida_symbolic_names.py` | Names and types in the text of functions. The input is a program of [`samples.c`](../../tests/fixtures/symbolic/README.md) |
 | `ida_symbolic_views.py` | Views in the background: every function of a program has the same text as without them, and how long each call keeps IDA busy |
-| `ida_symbolic_labels.py` | Labels of views from attached recordings: each function that was called has the same calls and instructions as in the functions for recordings. The input is a program that ran in the recordings of `CHERNOBOG_SYMBOLIC_RECORDINGS` |
+| `ida_symbolic_labels.py` | Labels of views from attached recordings: each function that was called has the same calls and instructions as in the functions for recordings, also with a value for a parameter. The input is a program that ran in the recordings of `CHERNOBOG_SYMBOLIC_RECORDINGS` |
 | `ida_idc_smoke.py` | All IDC functions |
 | `ida_decompile_probe.py`, `ida_interr_scan.py` | Decompile one function, or a whole program, and look for internal errors |
 

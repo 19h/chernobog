@@ -12,6 +12,7 @@ companion. With CHERNOBOG_VIEW_PICTURES, pictures of the window are stored there
 import os
 import sys
 import time
+from contextlib import contextmanager
 
 import ida_funcs
 import ida_hexrays
@@ -39,7 +40,8 @@ from trace_view_tools import (
     wait_until,
 )
 
-from chernobog_trace import ask, symbolic_view
+from chernobog_trace import ask, fixed_values, symbolic_view
+from chernobog_trace.places import number_size
 from chernobog_trace.question import TraceError, ask_view, call
 from chernobog_trace.symbolic import (
     LABEL_TINT,
@@ -434,6 +436,163 @@ def check_variables(user):
     check_looks(user, "variable")
 
 
+@contextmanager
+def answering(text):
+    """Somebody writes this when IDA asks for a text. The questions come back."""
+    questions = []
+
+    def answer(default, _history, prompt):
+        questions.append((default, prompt))
+        return text
+
+    original = fixed_values.ida_kernwin.ask_str
+    fixed_values.ida_kernwin.ask_str = answer
+    try:
+        yield questions
+    finally:
+        fixed_values.ida_kernwin.ask_str = original
+
+
+def choose_fixed(user, text):
+    """An entry of the menu below the button for fixed values."""
+    require(user.window.fixed_button.isVisible(), "the button for fixed values")
+    for action in user.window.make_fixed_menu().actions():
+        if action.text() == text:
+            action.trigger()
+            user.settle()
+            return
+    raise AssertionError("no %s in the menu" % text)
+
+
+def heads(user):
+    """What the text says about fixed values."""
+    return [text for text in user.text() if text.startswith("// Fixed ")]
+
+
+def check_fixed(user):
+    """Somebody gives a parameter a value, another one, and none."""
+    window, before = user.window, user.text()
+    answers = (
+        ask_view("variable", window.view, variable=token[1])
+        for line in user.lines()
+        for token in line["tokens"]
+        if token[0] == "variable"
+    )
+    wanted = next(each for each in answers if "input" in each and each["used"])
+    name, size = wanted["variable"], wanted["input"]["bytes"]
+    token, entry = ["variable", name], "Fix the value of %s…" % name
+    for text in ("", "   ", None):
+        with answering(text) as questions:
+            user.choose(entry, token)
+        unit = "byte" if size == 1 else "bytes"
+        require(
+            questions == [("", "%s at the start (%d %s)" % (name, size, unit))],
+            "a question: %s" % questions,
+        )
+    with answering("no such name"):
+        user.choose(entry, token)
+    require("neither a number nor a name" in window.message.text(), window.message.text())
+    require(not window.fixed_button.isVisible() and user.text() == before, "nothing has changed")
+
+    with answering(" 5 "):
+        user.choose(entry, token)
+    user.settle()
+    require(heads(user) == ["// Fixed at the start: %s = 5." % name], "%s" % heads(user))
+    require("recorded call" in window.summary.text(), window.summary.text())
+    require("with these values" in window.summary.text(), window.summary.text())
+    require(not window.message.text(), window.message.text())
+    require(not window.notes.isVisible(), "a note: " + window.notes.text())
+    check_looks(user, "fixed")
+    # The same function with another value, from the first line and from the menu of the button.
+    with answering("6") as questions:
+        user.choose(entry, token)
+    user.settle()
+    require(questions[0][0] == "5", "the value from before: %s" % questions)
+    require(heads(user) == ["// Fixed at the start: %s = 6." % name], "%s" % heads(user))
+    with answering("-1") as questions:
+        choose_fixed(user, "Change %s = 6…" % name)
+    require(questions[0][0] == "6", "the value from before: %s" % questions)
+    found = user.text()
+    require(
+        len(heads(user)) == 1 and heads(user)[0].startswith("// Fixed at the start: "), found[0]
+    )
+
+    # Nothing changes when somebody wants something that is not possible.
+    start, values = window.start, window.fixed.list(window.start)
+    nothing = fixed_values.Fixed("x", {"register": "nothing"}, 8, "1", {"value": 1})
+    window.change_fixed(start, [*values, nothing])
+    require("nothing" in window.message.text(), window.message.text())
+    user.settle()
+    require(user.text() == found and window.fixed.list(start) == values, "the text from before")
+
+    # Other functions do not have it, and this one still has it afterwards.
+    other = next(each for each in idautils.Functions() if each != start)
+    window.show_function(other)
+    user.settle()
+    require(not heads(user) and not window.fixed_button.isVisible(), "a value for all functions")
+    window.show_function(start)
+    user.settle()
+    require(user.text() == found and window.fixed_button.isVisible(), "the value is still there")
+    choose_fixed(user, "Let %s have any value" % name)
+    require(user.text() == before and not window.fixed_button.isVisible(), "the first text again")
+    require("with these values" not in window.summary.text(), window.summary.text())
+
+
+def check_fixed_data(user):
+    """Data of the program can have a value at the start, or all the time."""
+    window, start = user.window, user.window.start
+    seen = set()
+    for function in idautils.Functions():
+        window.show_function(function)
+        user.settle()
+        data = next(
+            (
+                token
+                for line in user.lines()
+                for token in line["tokens"]
+                if len(token) > 2 and token[2] and number_size(int(token[2], 16))
+            ),
+            None,
+        )
+        if data is None:
+            continue
+        before = user.text()
+        for when in ("at the start", "all the time"):
+            with answering("1") as questions:
+                user.choose(
+                    "Fix the value of %s %s…" % (data[1].replace("&", "&&"), when), list(data)
+                )
+            require(when in questions[0][1], "a question: %s" % questions)
+            user.settle()
+            problem = window.notes.text() if window.status.get("problem") else ""
+            if problem or window.message.text():
+                # The function writes to it, or only reads what never changes.
+                text = problem or window.message.text()
+                require("only be fixed at the start" in text or "never changes" in text, text)
+                seen.add("refused")
+            else:
+                require(
+                    len(heads(user)) == 1 and heads(user)[0].startswith("// Fixed %s: " % when),
+                    "%s: %s" % (data, user.text()[:3]),
+                )
+                seen.add(when)
+            if problem:
+                require(not user.text(), "a text in spite of a problem")
+                check_looks(user, "fixed-problem")
+        if window.fixed_button.isVisible():
+            # Both of them have the same place, so there is only one.
+            require(len(window.fixed.list(function)) == 1, "%s" % window.fixed.list(function))
+            choose_fixed(user, "Let %s have any value" % data[1].replace("&", "&&"))
+        require(user.text() == before, "the first text again")
+        if len(seen) == 3:
+            break
+    tell("values for data: %s" % (", ".join(sorted(seen)) or "no function has any"))
+    # A small program can have no data of this kind.
+    require(not seen or {"at the start", "all the time"} <= seen, "some data: %s" % seen)
+    window.show_function(start)
+    user.settle()
+
+
 def check_copies(user):
     window, table = user.window, user.table
     clipboard = QtWidgets.QApplication.clipboard()
@@ -599,6 +758,8 @@ def use_window():
     check_recorded(user)
     check_marks(user)
     check_variables(user)
+    check_fixed(user)
+    check_fixed_data(user)
     check_places(user, callee)
     check_events(user)
     check_following(user, functions)

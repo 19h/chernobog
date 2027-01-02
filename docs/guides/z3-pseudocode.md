@@ -93,9 +93,10 @@ what the recordings do not have.
 | *Stop* | Ends the work and keeps what is there |
 | *Find in the text* | `Enter` goes to the next line with these words. In the text, `F3` does the same, and `Shift+F3` goes to the line before |
 | *Save…* | Writes the whole text to a file |
+| *Fixed values…* | Changes or removes [values](#values-that-you-choose) that you have given to inputs of this function. The button is only there when there are any |
 | Click on a variable | Marks it everywhere. The line below the text tells what it is, and how many lines set and use it |
 | Double click | On the name of a function, shows that function here. Anywhere else, goes to the code |
-| Context menu | The disassembly, the pseudocode, the first execution, all executions and the values at this line. For a variable, also the lines that set it, and [the values that it had](#values-of-a-variable) |
+| Context menu | The disassembly, the pseudocode, the first execution, all executions and the values at this line. For a variable, also the lines that set it, and [the values that it had](#values-of-a-variable). For a parameter or data, [a value that you choose](#values-that-you-choose) |
 
 A function that takes longer than two seconds gets a quick text first. The full one
 replaces it. The work goes on in the background, except for the microcode, which
@@ -117,6 +118,53 @@ can list places with different registers. Counters of loops and distances to an 
 are in no register. The entry is gray for them, and without a recording.
 [Where values come from](../specifications/symbolic/text.md#where-values-come-from) has
 the rules.
+
+## Values that you choose
+
+What does a function do when `a2` is 3? *Fix the value of a2…* in the context menu of a
+parameter asks for a number, or for the name of something in the program. Then the text only
+tells what the function does with this value, and its first line says so. This is `process`
+of `tests/fixtures/trace/pair.c`, with the recording `tests/fixtures/trace/pair-a.rxt` and
+without the lines about assumptions:
+
+```text
+        // Fixed at the start: a2 = 3.
+1×      u64 process(u64 a1, u32 a2, u64 a3)
+        {
+            u64 v1, v2, i, v3, v4;
+1×          v1 = 0;
+1×          v2 = a3;
+1×          i = 0;
+3×          do {
+3×              v3 = &m_0 + ((u8[a1 + i] & 1) != 0 ? 0x2011d0 : 0x2011d8);
+3×              v1, v4 = (*v3)(u32(v1), s32(u8[a1 + i]), v2, v3, ...);
+3×              v2 = v4;
+3×              i = i + 1;
+2×          } while (i != 3);
+1×          return v1;
+        }
+```
+
+Without the value, the text also has the way for an `a2` below 1, and the loop ends with
+`while (i != a2)`.
+
+When the database does not know the prototype, the value is for the part of the register that
+the text uses, here the lower half of `rsi`. What a caller leaves in the rest does not matter
+then.
+
+Data of the program has two entries in the menu:
+
+| Entry | Meaning |
+|---|---|
+| *Fix the value of setting at the start…* | The data has this value when the function begins. The function itself, and those that it calls, can change it |
+| *Fix the value of setting all the time…* | It never changes while the function runs. When the function itself writes there, the window shows the address of that instruction, and no text |
+
+Only recorded calls with these values count for the labels. The line above the text tells
+how many there are, such as `1 of 2 recorded calls with these values`. The window keeps the
+values for each function until you remove them with *Fixed values…*, or close the window.
+
+Nothing else gives an input a value. A setting that was 0 in every recorded call is still
+an input in the text.
 
 ## From a script
 

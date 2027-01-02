@@ -1,0 +1,74 @@
+// Fixed at the start: kind = 0xffffff97.
+// Assumed: an address of the program does not point into the frame.
+u32 mixed(u32 x, u32 y, u32 kind)
+{
+    return y + x;
+}
+// Fixed at the start: kind = 1.
+// Fixed all the time: bias = 0.
+// Assumed: an address of the program does not point into the frame.
+u32 mixed(u32 x, u32 y, u32 kind)
+{
+    return y ^ x;
+}
+// Fixed at the start: y = 0, bias = 3.
+// Assumed: an address of the program does not point into the frame.
+u32 mixed(u32 x, u32 y, u32 kind)
+{
+    if (kind != 0xffffff97) {
+        if ((kind | 0x80000000) == 0xdeadbeef) {
+            return 3 * x - 2 * (x & 1) + 2;
+        }
+        return x + 3;
+    }
+    return x;
+}
+// Fixed at the start: a = 0.
+u32 flat(u32 a, u32 b)
+{
+    return 2 * b + 5;
+}
+// Fixed at the start: size = 0.
+u32 digest(u8 *data, u32 size)
+{
+    return 0x811c9dc5;
+}
+// Fixed at the start: x = 0x5555556790a72e34.
+u32 find_secret(u64 x)
+{
+    return 7;
+}
+// Fixed at the start: value = 7.
+u32 check(u32 value)
+{
+    return 14;
+}
+// Fixed all the time: setting = 0.
+u32 add_setting(u32 x)
+{
+    return x;
+}
+// Fixed at the start: size = 3.
+// Assumed: to does not point into the frame.
+void copy(u8 *to, u8 *from, u64 size)
+{
+    u64 i;
+    i = 0;
+    do {
+        to[i] = from[i];
+        i = i + 1;
+    } while (i != 3);
+    return;
+}
+// Fixed at the start: size = 4.
+u32 digest(u8 *data, u32 size)
+{
+    return 0x1000193 * ((0x1000193 * ((0x1000193 * ((0x1000193 * (u32(*data) ^ 0x811c9dc5)) ^ data[1])) ^ data[2])) ^ data[3]);
+}
+// Fixed at the start: place = &setting.
+// Assumed: an address of the program does not point into the frame.
+void store(u32 *place, u32 value)
+{
+    setting = value;
+    return;
+}

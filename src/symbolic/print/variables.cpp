@@ -6,27 +6,10 @@ namespace chernobog::symbolic
 {
 namespace
 {
-// The largest register with these bytes. Null when they have no meaning behind the instruction.
-const Register *find_register(const Code &code, const Place &place)
+// Recordings have names for whole registers, and none for a single flag.
+std::string name_recorded(const Register &found, const Place &place)
 {
-    const Register *found = nullptr;
-    for (const Register &each : code.registers)
-        if (!each.is_temporary && each.place.contains(place) &&
-            (!found || each.place.size > found->place.size))
-            found = &each;
-    return found;
-}
-
-// `rax`, or `rax[0,4]` for a part of it: four bytes, after the first 0. Recordings have names for
-// whole registers, and none for a single flag.
-std::string name_part(const Register &found, const Place &place)
-{
-    if (found.name.empty() || found.place.size == 1)
-        return std::string();
-    if (found.place == place)
-        return found.name;
-    return found.name + "[" + std::to_string(place.offset - found.place.offset) + "," +
-           std::to_string(place.size) + "]";
+    return found.name.empty() || found.place.size == 1 ? std::string() : name_part(found, place);
 }
 
 // Where a recording can have a value of this size. Nothing when nobody sees it.
@@ -35,16 +18,49 @@ std::optional<VariableNote::Source> describe(const Code &code, const Outline::So
 {
     if (!source.place)
         return VariableNote::Source{source.address, "write"};
-    const Register *const found = find_register(code, *source.place);
+    // Null when the bytes have no meaning behind the instruction.
+    const Register *const found = code.find_register(*source.place);
     if (!found)
         return std::nullopt;
     // Nothing uses the other bits of it.
     Place place = *source.place;
     place.size = std::min(place.size, (bits + 7u) / 8u);
-    std::string name = name_part(*found, place);
+    std::string name = name_recorded(*found, place);
     if (!name.empty())
         name += source.returned ? ":returned" : ":after";
     return VariableNote::Source{source.returned.value_or(source.address), std::move(name)};
+}
+
+// A register or a place in the frame with a value from the caller.
+VariableNote describe_parameter(const Code &code, const std::optional<Place> &place,
+                                const std::optional<int64_t> &slot, uint32_t bits)
+{
+    VariableNote note;
+    note.kind = Outline::Variable::Kind::parameter;
+    note.slot = slot;
+    VariableNote::Input input;
+    input.size = bits / 8;
+    if (place)
+    {
+        const Register *const whole = code.find_register(*place);
+        if (!whole)
+            return note;
+        note.sources.push_back({code.start, name_recorded(*whole, *place)});
+        input.of = name_part(*whole, *place);
+    }
+    else if (slot)
+        input.slot = uint64_t(*slot);
+    if (place ? place->size == input.size : slot.has_value())
+        note.input = std::move(input);
+    return note;
+}
+
+VariableNote describe_parameter(const Code &code, const Signature::Parameter &parameter)
+{
+    if (!parameter.place)
+        return describe_parameter(code, std::nullopt, int64_t(parameter.distance), parameter.bits);
+    return describe_parameter(code, Place{parameter.place->offset, parameter.bits / 8},
+                              std::nullopt, parameter.bits);
 }
 } // namespace
 
@@ -67,7 +83,7 @@ const char *name_of(Outline::Variable::Kind kind)
 }
 
 std::map<std::string, VariableNote> list_variables(const Code &code, const Outline &outline,
-                                                   const Text &text)
+                                                   const Signature &signature, const Text &text)
 {
     std::unordered_map<Term, const Outline::Variable *> by_term;
     for (const Outline::Variable &each : outline.variables)
@@ -97,14 +113,33 @@ std::map<std::string, VariableNote> list_variables(const Code &code, const Outli
             continue;
         const Outline::Variable &variable = *found->second;
         VariableNote note;
-        note.kind = variable.kind;
-        note.slot = variable.slot;
-        note.sources = std::move(sources[term]);
-        // The caller has left it there.
-        if (variable.kind == Outline::Variable::Kind::parameter && variable.place)
-            if (const Register *const whole = find_register(code, *variable.place))
-                note.sources.push_back({code.start, name_part(*whole, *variable.place)});
+        if (variable.kind == Outline::Variable::Kind::parameter)
+        {
+            note = describe_parameter(code, variable.place, variable.slot, term->bits);
+            // The caller gives the whole parameter, also when the function uses a part of it. Nobody
+            // knows what is in the rest of one that is only possible.
+            for (const Signature::Parameter &each : signature.parameters)
+                if (!each.is_guess && is_same(each, variable))
+                    note.input = describe_parameter(code, each).input;
+        }
+        else
+        {
+            note.kind = variable.kind;
+            note.slot = variable.slot;
+            note.sources = std::move(sources[term]);
+        }
         result.emplace(name, std::move(note));
+    }
+    // Those that only the first line has.
+    for (size_t at = 0; at < signature.parameters.size(); ++at)
+    {
+        const std::string &name = text.parameters.at(at);
+        if (name.empty() || result.count(name) != 0)
+            continue;
+        Signature::Parameter parameter = signature.parameters[at];
+        if (const Fixed *const fixed = find_fixed(code, parameter))
+            parameter.bits = fixed->size() * 8;
+        result.emplace(name, describe_parameter(code, parameter));
     }
     return result;
 }

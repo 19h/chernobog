@@ -49,6 +49,11 @@ struct FunctionCheck
 {
     // Recorded calls, how many of them were followed, and how many of these to their end.
     uint64_t calls = 0, followed = 0, complete = 0;
+    // When inputs have a value from somebody, `calls` are only those that had it. These had
+    // another one, or the recording does not tell.
+    uint64_t calls_with_others = 0, calls_without_values = 0;
+    // Whether somebody has looked at each call.
+    bool has_all_calls = true;
     // The first instruction of the first call.
     uint64_t first = 0;
     uint64_t instructions = 0;

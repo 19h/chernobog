@@ -141,7 +141,9 @@ struct Model
     Changes changes{terms, regions};
     // One for each block of the code.
     std::vector<ModelNode> nodes;
-    // The registers and memory at the start.
+    // The registers and memory at the start, each register with its name, and the same with the
+    // values that somebody has given to some of them.
+    const State inputs;
     State start;
     // The stack pointer at the start, and the address to which the function returns.
     Term stack = nullptr, return_address = nullptr;
@@ -151,6 +153,14 @@ struct Model
     uint32_t passes = 0;
     // Each node where ways meet begins anew, as the start of a loop does.
     bool is_quick = false;
+    // A store that can change a place that should always have the same value. The model is wrong
+    // then.
+    struct Overwritten
+    {
+        uint32_t node = 0, step = 0;
+        uint64_t address = 0;
+    };
+    std::optional<Overwritten> overwritten;
 };
 
 // For tests and messages.

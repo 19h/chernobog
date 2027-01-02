@@ -1,0 +1,27 @@
+u32 add_last(u64 a, u64 b, u64 c, u64 d, u64 e, u64 f, u32 g, u32 h)
+{
+    return h + 3 * g;
+}
+// Assumed: an address of the program does not point into the frame.
+void change(u32 value)
+{
+    setting = value;
+    return;
+}
+// Assumed: an address of the program does not point into the frame.
+// Assumed: change changes the frame only where it has an address of it.
+// Assumed: called functions keep rbx.
+u32 exchange(u32 value)
+{
+    u32 v1;
+    v1 = setting;
+    change(value, ...);
+    return 2 * v1;
+}
+// Assumed: an address of the program does not point into the frame.
+// Assumed: change changes the frame only where it has an address of it.
+u32 read_later(u32 value)
+{
+    change(value, ...);
+    return setting + 1;
+}

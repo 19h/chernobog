@@ -156,6 +156,8 @@ class Inputs : public RandomInputs
         }
         if (pointers_.empty())
             pointers_.push_back(pointer());
+        for (const Fixed &each : subject.code.fixed)
+            fix(each);
     }
 
     uint64_t pointer()
@@ -179,6 +181,9 @@ class Inputs : public RandomInputs
     {
         if (const std::optional<uint8_t> constant = find_constant(address))
             return *constant;
+        // Calls can change it afterwards.
+        if (const auto found = fixed_.find(address); found != fixed_.end() && memory == "memory")
+            return found->second;
         const uint64_t place = hash(memory) + address / 8;
         if (mix(place) % 2 == 0)
             return mix(place) % 4 == 0 ? uint8_t(address % 8 == 0 ? mix(place + 1) % 20 : 0)
@@ -221,9 +226,38 @@ class Inputs : public RandomInputs
     std::vector<Number> registers;
 
   private:
+    // Somebody has given this value to the function.
+    void fix(const Fixed &fixed)
+    {
+        const Number value = fixed.value.at(moved);
+        for (uint32_t at = 0; at < fixed.size(); ++at)
+        {
+            const uint8_t byte = uint8_t(extract(value, at * 8, 8).low());
+            if (fixed.kind != Fixed::Kind::place)
+            {
+                const uint64_t start = fixed.kind == Fixed::Kind::slot ? stack : moved;
+                fixed_[(start + fixed.address + at) & mask_of(subject_.code.address_bits)] = byte;
+                continue;
+            }
+            const uint32_t place = fixed.place.offset + at;
+            for (size_t number = 0; number < registers.size(); ++number)
+            {
+                const Place &whole = subject_.registers[number]->place;
+                if (!whole.contains({place, 1}))
+                    continue;
+                uint8_t bytes[Number::most_bits / 8];
+                registers[number].to_bytes(bytes);
+                bytes[place - whole.offset] = byte;
+                registers[number] = Number::from_bytes(bytes, whole.size);
+            }
+        }
+    }
+
     const Subject &subject_;
     Random random_;
     std::vector<uint64_t> pointers_;
+    // Memory at the start, by the address in the running program.
+    std::map<uint64_t, uint8_t> fixed_;
 };
 
 class FirstMemory : public Snapshot
@@ -819,7 +853,7 @@ inline void check_run(const Subject &subject, Model &model, const std::string &n
     ModelMachine machine(model, follower, std::make_shared<FirstMemory>(inputs));
     for (size_t at = 0; at < subject.registers.size(); ++at)
     {
-        const Term input = model.start.read(subject.registers[at]->place);
+        const Term input = model.inputs.read(subject.registers[at]->place);
         machine.set_input(model.terms.name_of(input), input->bits, inputs.registers[at]);
     }
     const ModelMachine::Outcome outcome = machine.run(trace.visits.size());

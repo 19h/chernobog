@@ -1,6 +1,7 @@
 // Models of whole functions: random ones with loops, a frame, pointers and calls, and those in
 // files with code. See symbolic_runs.hpp for what is compared.
 #include "symbolic/code/builder.hpp"
+#include "symbolic/code/fixed.hpp"
 #include "symbolic/code/text.hpp"
 #include "symbolic/explore/insert.hpp"
 #include "symbolic/explore/witness.hpp"
@@ -680,6 +681,20 @@ void for_each(size_t count, const std::function<void(size_t)> &run)
             });
     for (std::thread &thread : threads)
         thread.join();
+}
+
+std::set<Ways::Way> list_ways(const Model &model)
+{
+    std::set<Ways::Way> ways;
+    for (uint32_t node = 0; node < model.nodes.size(); ++node)
+        if (model.nodes[node].is_reached)
+        {
+            for (const ModelEdge &edge : model.nodes[node].edges)
+                ways.insert({node, edge.way});
+            if (model.nodes[node].leave != ModelNode::Leave::no)
+                ways.insert({node, Ways::Way::leaves});
+        }
+    return ways;
 }
 
 // Functions for what random ones hardly reach.
@@ -2005,6 +2020,116 @@ void test_random(size_t count)
     print(numbers);
 }
 
+// Gives some inputs of a random function a value. Whether one of them is for all the time.
+bool fix_some(Code &code, Random &random, bool has_constants)
+{
+    bool is_constant = false;
+    for (uint32_t count = 1 + random.below(4); count != 0; --count)
+    {
+        using Kind = Fixed::Kind;
+        Fixed fixed;
+        const uint32_t size = random.happens(3) ? 1u << random.below(3) : 8;
+        const uint32_t offset = random.happens(4) ? random.below(9 - size) : 0;
+        fixed.value.is_address = size == 8 && random.happens(8);
+        fixed.value.number = fixed.value.is_address ? Number(64, 0x8000 + random.below(4) * 8)
+                             : random.happens(3)    ? random.number(size * 8)
+                                                    : Number(size * 8, random.below(6));
+        fixed.kind = std::array{Kind::place, Kind::place, Kind::slot, Kind::memory,
+                                Kind::constant}[random.below(has_constants ? 5 : 4)];
+        if (fixed.kind == Kind::place)
+            fixed.place = {random.below(general_registers) * 8 + offset, size};
+        else
+            fixed.address = (fixed.kind == Kind::slot ? 8 : 0x8000) + random.below(4) * 8 + offset;
+        try
+        {
+            fix_value(code, fixed);
+            is_constant |= fixed.kind == Kind::constant;
+        }
+        catch (const std::invalid_argument &)
+        {
+            // Two of them have a byte in common.
+        }
+    }
+    return is_constant;
+}
+
+// Nobody reads an input from a register that has a value from somebody.
+void check_fixed(const Code &code, const std::string &name)
+{
+    Signature signature = make_signature(code, false);
+    View view = make_view(code, signature);
+    check(view.description.code->fixed.size() == code.fixed.size(), name + " has lost a value");
+    const Text text = write_text(*view.description.code, view.outline, signature);
+    size_t values = 0;
+    for (const Line &line : text.fixed)
+        for (const Token &token : line.tokens)
+            values += size_t(std::count(token.text.begin(), token.text.end(), '='));
+    check(values == code.fixed.size(), name + ": the text does not tell all values");
+    for (const Outline::Variable &each : view.outline.variables)
+        for (const Fixed &fixed : code.fixed)
+            check(each.kind != Outline::Variable::Kind::parameter ||
+                      (fixed.kind == Fixed::Kind::place
+                           ? !each.place || !fixed.place.contains(*each.place)
+                       : fixed.kind == Fixed::Kind::slot
+                           ? !each.slot || uint64_t(*each.slot) - fixed.address >= fixed.size()
+                           : true),
+                  name + ": a value is an input, too");
+}
+
+// Functions with values for some inputs, which only get inputs with these values.
+void test_fixed(size_t count)
+{
+    Numbers numbers;
+    std::atomic<size_t> constant{0}, refused{0}, shorter{0}, different{0};
+    for_each(count,
+             [&](size_t at)
+             {
+                 const uint64_t seed = at + 1;
+                 const std::string name = "function " + std::to_string(seed) + " with values";
+                 const Code original = Writer(seed).write();
+                 Random random{mix(seed + 31)};
+                 Code code = original;
+                 const bool is_constant = fix_some(code, random, true);
+                 if (is_constant && explore(code)->overwritten)
+                 {
+                     // The text would be wrong, and nobody could see it.
+                     bool is_refused = false;
+                     try
+                     {
+                         make_view(code, make_signature(code, false));
+                     }
+                     catch (const std::invalid_argument &)
+                     {
+                         is_refused = true;
+                     }
+                     check(is_refused, name + ": it writes to one of them");
+                     ++refused;
+                     code = original;
+                     fix_some(code, random, false);
+                 }
+                 else
+                     constant += is_constant;
+                 check_fixed(code, name);
+                 const Subject subject(std::move(code));
+                 const Description with = test_function(subject, name, seed, 12, 60, numbers);
+                 const Description without = describe(original);
+                 if (!with.model)
+                     return;
+                 shorter += list_ways(*with.model).size() < list_ways(*without.model).size();
+                 const Signature signature = make_signature(original, false);
+                 different += Texts::write(original, *without.model, signature) !=
+                              Texts::write(original, *with.model, signature);
+             });
+    print(numbers);
+    std::printf("%zu of %zu functions have another text with values for some inputs, and %zu have "
+                "fewer ways; %zu have a value that never changes, and %zu would change one\n",
+                different.load(), count, shorter.load(), constant.load(), refused.load());
+    // Many of these functions never read the inputs that were chosen.
+    check(different * 5 > count && shorter * 50 > count && constant * 5 > count &&
+              refused * 50 > count,
+          "values for inputs hardly ever matter");
+}
+
 // Each function gets its order back, unless calls and stores can reach the number.
 void test_flattened(size_t count)
 {
@@ -2708,18 +2833,30 @@ struct WitnessNumbers
     bool is_explained = false;
 };
 
-std::set<Ways::Way> list_ways(const Model &model)
+// Whoever tries an input has to begin with these values.
+void check_values(const Code &code, const Witness &witness, uint64_t stack, const std::string &name)
 {
-    std::set<Ways::Way> ways;
-    for (uint32_t node = 0; node < model.nodes.size(); ++node)
-        if (model.nodes[node].is_reached)
+    for (const Fixed &fixed : code.fixed)
+    {
+        const Number value = fixed.value.at(witness.distance);
+        if (fixed.kind == Fixed::Kind::place)
         {
-            for (const ModelEdge &edge : model.nodes[node].edges)
-                ways.insert({node, edge.way});
-            if (model.nodes[node].leave != ModelNode::Leave::no)
-                ways.insert({node, Ways::Way::leaves});
+            const Register &whole = *code.find_register(fixed.place);
+            const auto found = witness.registers.find(whole.name);
+            check(found != witness.registers.end() &&
+                      extract(found->second, (fixed.place.offset - whole.place.offset) * 8,
+                              value.bits()) == value,
+                  name + " has another value in " + whole.name);
+            continue;
         }
-    return ways;
+        for (uint32_t at = 0; at < fixed.size(); ++at)
+        {
+            const auto found = witness.memory.find(
+                fixed.address + at + (fixed.kind == Fixed::Kind::slot ? stack : witness.distance));
+            check(found != witness.memory.end() && found->second == extract(value, at * 8, 8).low(),
+                  name + " has another value in memory");
+        }
+    }
 }
 
 // Searches inputs for all ways of a model, and executes the code with them.
@@ -2765,6 +2902,7 @@ Witnesses check_witnesses(const Description &description, const std::string &nam
         numbers.alone += witness->given.empty();
         if (!checked.insert(witness.get()).second)
             continue;
+        check_values(*description.code, *witness, options.stack, title);
         for (uint64_t seed : {1, 2})
         {
             const std::string problem = Promised(subject, *witness, options.stack, seed).run();
@@ -2800,13 +2938,18 @@ Witnesses check_witnesses(const Description &description, const std::string &nam
     return result;
 }
 
-// A random function with operations that only have a name. Some are flattened.
+// A random function with operations that only have a name. Some are flattened, and some have values
+// for inputs.
 Code write_with_names(uint64_t seed)
 {
     Random random{mix(seed + 11)};
     Code code = Writer(seed).write();
     add_names(code, random);
-    return random.happens(4) ? Flattener(code, seed).run() : code;
+    if (random.happens(4))
+        code = Flattener(code, seed).run();
+    if (random.happens(3))
+        fix_some(code, random, false);
+    return code;
 }
 
 void show_witnesses(uint64_t seed)
@@ -3128,6 +3271,7 @@ int main(int count, char **arguments)
     {
         test_shapes();
         test_random(all.empty() ? 5000 : 100000);
+        test_fixed(all.empty() ? 1000 : 20000);
         test_flattened(all.empty() ? 1000 : 20000);
         test_not_inserted();
         test_kept_registers(all.empty() ? 5000 : 100000);

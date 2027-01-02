@@ -267,6 +267,8 @@ class Pass : public Effects
         effect.after = state.memory;
         model_->nodes[node_].effects.push_back(std::move(effect));
 
+        find_overwritten(step, address, size);
+
         Write write;
         write.place = {address, size};
         use_frame(address);
@@ -423,22 +425,38 @@ class Pass : public Effects
     }
     Term address_in(Term object, int64_t distance) { return t_.add(object, uint64_t(distance)); }
 
-    // Whether all bytes that an address can reach never change.
-    bool is_constant_place(Term address, uint32_t size)
+    // The addresses of the database that one in the program can be, when something limits them.
+    std::optional<Range> find_in_program(Term address)
     {
-        if (code_.constants.empty())
-            return false;
         Sum distance(address->bits);
         distance.add(t_, address);
         const auto base =
             std::find_if(distance.factors.begin(), distance.factors.end(),
                          [](const auto &each) { return each.first->op == Op::address; });
         if (base == distance.factors.end() || base->second != Number(address->bits, 1))
-            return false;
+            return std::nullopt;
         distance.factors.erase(base);
         const Range range = ranges().range_of(distance);
-        return !range.wraps() && range.length < mask_of(32) &&
-               code_.find_constant(range.start, range.length + size);
+        return range.wraps() || range.length >= mask_of(32) ? std::nullopt : std::optional(range);
+    }
+    // Whether all bytes that an address can reach never change.
+    bool is_constant_place(Term address, uint32_t size)
+    {
+        if (code_.constants.empty())
+            return false;
+        const std::optional<Range> range = find_in_program(address);
+        return range && code_.find_constant(range->start, range->length + size);
+    }
+    // Somebody has said that a place always has the same value, and the function can change it.
+    void find_overwritten(uint32_t step, Term address, uint32_t size)
+    {
+        if (code_.fixed.empty() || model_->overwritten)
+            return;
+        const std::optional<Range> range = find_in_program(address);
+        for (const Fixed &each : code_.fixed)
+            if (each.kind == Fixed::Kind::constant && range &&
+                range->start < each.address + each.size() && each.address < range->last() + size)
+                model_->overwritten = Model::Overwritten{node_, step, each.address};
     }
 
     // Memory that belongs to the function alone.

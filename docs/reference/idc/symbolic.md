@@ -31,11 +31,40 @@ this address`.
 |---|---|
 | `limit` | Not for the steps: after how many milliseconds a [simpler view](../../specifications/symbolic/text.md#views) takes the place of one that is not ready. 20,000 when it is missing |
 | `patience` | Not for the steps: after how many milliseconds another thread begins with a quick view. 2,000 when it is missing |
+| `fixed` | Not for the steps: a list of inputs with [a value](#values-of-inputs) |
 | `part_size` | Reads the function in parts of about as many bytes |
 | `without_microcode` | `true` translates the instructions without Hex-Rays |
 
 The last two are for tests. They make chernobog do what it otherwise does only when Hex-Rays
 [refuses](../../specifications/symbolic/steps.md#functions-that-hex-rays-refuses) a function.
+
+### Values of inputs
+
+With the option `fixed`, the text only tells what the function does for
+[some values](../../specifications/symbolic/text.md#values-of-inputs) of its inputs. Each
+item of the list has one place and one value:
+
+| Member | Meaning |
+|---|---|
+| `register` | A register at the start of the function, or a part of it, by a name that [recordings](../../guides/recordings/state.md#values) understand: `rdi`, `edi`, `rdi[0,4]` |
+| `slot` | Something on the stack at the start, by its distance to the stack pointer. At `0` is the address to which the function returns |
+| `address` | Data of the program at the start |
+| `always` | `true` together with `address`: the data has this value for as long as the function runs |
+| `value` | A number without a sign |
+| `points_to` | Instead of `value`: an address of the database |
+| `bytes` | The size of the value, from 1 to 8. A register has one already, and an address has that of a pointer when it is missing |
+
+A value that is not possible is an error with the code `invalid`, and the message says why.
+Whether the function itself changes data with `always` is only known later. Then the view
+has a `problem` and no text.
+
+```python
+import json, idc
+
+fixed = [{"register": "esi", "value": 3}, {"address": 0x404010, "bytes": 4, "value": 0}]
+options = json.dumps(json.dumps({"fixed": fixed}))
+print(json.loads(idc.eval_idc("chernobog_symbolic(here(), %s)" % options))["text"])
+```
 
 ## What a function does
 
@@ -133,6 +162,7 @@ with the code `invalid`.
 | `kind` | `parameter`, `merged`: it gets its value on several ways. `rounds`: it counts those of a loop. `held`: it has the value of an expression. `result`: of a call, or of an instruction that is only known by name. `frame`: a place in the frame with a name |
 | `set`, `used` | The numbers of the lines that give it a value, and of those that read it |
 | `sources` | The [instructions](../../specifications/symbolic/text.md#where-values-come-from) that give it a value |
+| `input` | Only for a parameter: its place, with `register` or `slot`, and its size in `bytes`. This is the whole parameter when the database has the prototype, and otherwise the part that the text uses. Together with a value, it is an item for the option [`fixed`](#values-of-inputs) |
 
 Each source has an `address`, and [`of`](../../guides/recordings/state.md#values).
 Together, they are a place for [`chernobog_trace_values`](recordings.md#contents), which
@@ -174,7 +204,7 @@ for each one that is not. A number in the option that cannot be used is an error
 |---|---|
 | `working` | Whether other labels can still come |
 | `version` | How often there were others. `label_version` in the answer of `chernobog_symbolic_lines` is the same number |
-| `stage` | `counted`: the addresses in the recordings were compared. `followed`: recorded calls were followed, too. `searched`: everything is there. Null before the first one |
+| `stage` | `counted`: the addresses in the recordings were compared. `followed`: recorded calls were followed, too. `searched`: everything is there. Null before the first one. A view with values of inputs has no stage `counted`, because addresses do not tell them |
 | `problem` | Only when something went wrong |
 
 Each line that execution can come to has a `label` then. A bracket has none. For a condition, it
@@ -197,6 +227,8 @@ the function before its calls were followed.
 | Name | Contents |
 |---|---|
 | `calls`, `followed`, `complete` | Recorded calls, how many of them were followed, and how many to their end |
+| `calls_with_other_values`, `calls_without_values` | When inputs have [a value](#values-of-inputs): calls that had another one, and those where the recording does not tell. `calls` has only the others |
+| `has_all_calls` | `false` when there are more than 2,000 calls, and so only some of them were asked for the values of their inputs |
 | `instructions`, `left_out` | Of the followed calls. The steps from one instruction to another that none of them shows |
 | `equal`, `wrong` | How many values are equal to those of the view, and how many calls contradict it |
 | `problems` | The first contradictions, with `event`, `place`, and the values `recorded` and `calculated` |

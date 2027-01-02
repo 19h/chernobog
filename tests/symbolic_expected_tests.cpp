@@ -5,6 +5,7 @@
 //
 // writes the texts of now into the directory OUTPUT.
 #include "symbolic/code/builder.hpp"
+#include "symbolic/code/fixed.hpp"
 #include "symbolic/code/text.hpp"
 #include "symbolic/explore/describe.hpp"
 #include "symbolic/print/assumed.hpp"
@@ -46,13 +47,25 @@ struct Prototype
 const std::map<std::string, Prototype> &prototypes()
 {
     static const std::map<std::string, Prototype> all = {
+        {"add_last",
+         {32,
+          {{"a", 64},
+           {"b", 64},
+           {"c", 64},
+           {"d", 64},
+           {"e", 64},
+           {"f", 64},
+           {"g", 32},
+           {"h", 32}}}},
         {"add_opaque", {32, {{"a", 32}, {"b", 32}}}},
         {"add_setting", {32, {{"x", 32}}}},
         {"add_squares", {32, {{"a", 32}, {"b", 32}}}},
         {"call_system", {64, {{"number", 64}, {"first", 64}, {"second", 64}, {"third", 64}}}},
+        {"change", {0, {{"value", 32}}}},
         {"check", {32, {{"value", 32}}}},
         {"copy", {0, {{"to", 64, 8}, {"from", 64, 8}, {"size", 64}}}},
         {"digest", {32, {{"data", 64, 8}, {"size", 32}}}},
+        {"exchange", {32, {{"value", 32}}}},
         {"factorial", {64, {{"n", 64}}}},
         {"find_model", {32, {{"leaf", 32}}}},
         {"find_process", {64, {}}},
@@ -63,6 +76,7 @@ const std::map<std::string, Prototype> &prototypes()
         {"multiply", {0, {{"to", 64, 32}, {"a", 64, 32}, {"b", 64, 32}, {"size", 32}}}},
         {"next_factorial", {64, {{"n", 64}}}},
         {"read_clock", {64, {}}},
+        {"read_later", {32, {{"value", 32}}}},
         {"seven", {32, {}}},
         {"sort", {0, {{"values", 64, 32}, {"count", 32}}}},
         {"square", {32, {{"x", 32}}}},
@@ -105,8 +119,12 @@ Signature make_signature(const Code &code, const Prototype &prototype)
     for (const Prototype::Argument &each : prototype.arguments)
     {
         Signature::Parameter &parameter = signature.parameters.emplace_back();
+        const size_t number = signature.parameters.size() - 1;
         parameter.name = each.name;
-        parameter.place = find(registers[signature.parameters.size() - 1], each.bits);
+        if (number < std::size(registers))
+            parameter.place = find(registers[number], each.bits);
+        else
+            parameter.distance = (number - std::size(registers) + 1) * 8;
         parameter.bits = each.bits;
         for (uint32_t at = 0; at < 4; ++at)
             if (each.target_bits == 8u << at)
@@ -147,8 +165,10 @@ Written write(const Code &code, const Signature &signature, const Names &names)
     written.outline = make_outline(*description.model, written.signature, options);
     tidy(written.outline);
     written.text = write_text(*description.code, written.outline, written.signature, names);
-    std::vector<Line> lines =
-        write_assumptions(list_assumptions(*description.model, written.outline, written.text));
+    std::vector<Line> lines = std::move(written.text.fixed);
+    for (Line &line :
+         write_assumptions(list_assumptions(*description.model, written.outline, written.text)))
+        lines.push_back(std::move(line));
     lines.insert(lines.end(), written.text.lines.begin(), written.text.lines.end());
     written.text.lines = std::move(lines);
     written.content = to_text(written.text);
@@ -219,10 +239,113 @@ std::map<std::string, std::string> split(const std::string &content)
     return functions;
 }
 
+// The place with a name such as `rsi[0,4]`.
+Place find_named(const Code &code, const std::string &name)
+{
+    const std::regex part("(\\w+)(?:\\[(\\d+),(\\d+)\\])?");
+    std::smatch found;
+    if (std::regex_match(name, found, part))
+        for (const Register &each : code.registers)
+            if (each.name == found[1])
+                return found[2].matched ? Place{each.place.offset + uint32_t(std::stoul(found[2])),
+                                                uint32_t(std::stoul(found[3]))}
+                                        : each.place;
+    throw std::runtime_error("no register " + name);
+}
+
+std::string find_type(const Text &text, const std::string &name)
+{
+    const auto lines = find_variable(text, name);
+    return lines ? lines->type : std::string();
+}
+
+// Whoever gives a parameter a value, at the place where the caller leaves it, does not find it in
+// the text anymore.
+size_t test_inputs(const Code &code, const Written &written, const Names &names)
+{
+    const std::map<std::string, VariableNote> notes =
+        list_variables(*written.code, written.outline, written.signature, written.text);
+    size_t count = 0;
+    for (const auto &[name, note] : notes)
+    {
+        const bool is_parameter = note.kind == Outline::Variable::Kind::parameter;
+        if (!check(note.input.has_value() == is_parameter,
+                   code.name + ", " + name + ": whether the caller gives it") ||
+            !is_parameter)
+            continue;
+        Fixed fixed;
+        if (note.input->slot)
+        {
+            fixed.kind = Fixed::Kind::slot;
+            fixed.address = *note.input->slot;
+        }
+        else
+            fixed.place = find_named(code, note.input->of);
+        fixed.value.number = Number(note.input->size * 8, 3);
+        // Nobody knows more about one that is only possible than the text.
+        const auto used = written.text.variables.find(name);
+        for (const Signature::Parameter &each : written.signature.parameters)
+            check(each.name != name ||
+                      note.input->size * 8 == (each.is_guess && used != written.text.variables.end()
+                                                   ? used->second->bits
+                                                   : each.bits),
+                  code.name + ", " + name + " has another size");
+        Code changed = code;
+        fix_value(changed, fixed);
+        const Written without = write(changed, written.signature, names);
+        check(without.text.variables.count(name) == 0 &&
+                  without.content.find("// Fixed at the start: " + name + " = 3.") !=
+                      std::string::npos,
+              code.name + ", " + name + " has a value, and is still there:\n" + without.content);
+        // Somebody can want another value for it.
+        const std::map<std::string, VariableNote> others =
+            list_variables(*without.code, without.outline, without.signature, without.text);
+        const auto same = others.find(name);
+        const bool is_declared =
+            std::any_of(written.signature.parameters.begin(), written.signature.parameters.end(),
+                        [&, &the_name = name](const Signature::Parameter &each)
+                        { return each.name == the_name; });
+        // The value is for the whole parameter, also when the text only has a part of it.
+        const bool is_part =
+            used != written.text.variables.end() && used->second->bits < note.input->size * 8;
+        check(is_declared
+                  ? same != others.end() && same->second.kind == note.kind && same->second.input &&
+                        same->second.input->of == note.input->of &&
+                        same->second.input->slot == note.input->slot &&
+                        same->second.input->size == note.input->size &&
+                        (is_part || find_type(without.text, name) == find_type(written.text, name))
+                  : same == others.end(),
+              code.name + ", " + name + " has a value, and is another parameter now:\n" +
+                  written.content + without.content);
+        // A value for a part of it is no value for the parameter. Of one that is only possible, the
+        // part can be all there is.
+        const auto declared =
+            std::find_if(written.signature.parameters.begin(), written.signature.parameters.end(),
+                         [&, &the_name = name](const Signature::Parameter &each)
+                         { return each.name == the_name; });
+        if (is_declared && note.input->size > 1)
+        {
+            const uint32_t half = note.input->size / 2;
+            fixed.place.size = half;
+            fixed.value.number = Number(half * 8, 3);
+            changed = code;
+            fix_value(changed, fixed);
+            const Written other = write(changed, written.signature, names);
+            const bool is_named =
+                other.content.find("// Fixed at the start: " + name + " = 3.") != std::string::npos;
+            check(is_named == (declared->is_guess && other.text.variables.count(name) == 0),
+                  code.name + ", a part of " + name + " has a value:\n" + other.content);
+        }
+        ++count;
+    }
+    return count;
+}
+
 // Where variables get their values.
 struct Counts
 {
-    size_t variables = 0, registers = 0, results = 0, stores = 0, parameters = 0;
+    size_t variables = 0, registers = 0, results = 0, stores = 0, parameters = 0, inputs = 0,
+           guessed = 0;
 };
 void test_variables(const Written &written, Counts &counts);
 void test_list(const std::filesystem::path &root, const std::string &list,
@@ -244,6 +367,19 @@ void test_list(const std::filesystem::path &root, const std::string &list,
         {
             const Code code = parse_code(read(file));
             const Written written = write(code, make_names(settings));
+            counts.inputs += test_inputs(code, written, make_names(settings));
+            // Nobody knows the prototype. Then there can be a parameter in each register.
+            Signature guessed = written.signature;
+            for (Signature::Parameter &each : guessed.parameters)
+            {
+                each.is_guess = true;
+                each.type = Type::none;
+                if (each.place)
+                    each.place->size = each.bits / 8 <= 8 ? 8 : each.bits / 8;
+                each.bits = each.place ? each.place->size * 8 : each.bits;
+            }
+            counts.guessed +=
+                test_inputs(code, write(code, guessed, make_names(settings)), make_names(settings));
             all += written.content;
             check(written.content == expected[code.name],
                   name + ":\n" + written.content + "instead of\n" + expected[code.name]);
@@ -336,7 +472,7 @@ void test_variables(const Written &written, Counts &counts)
 {
     const std::string &function = written.code->name;
     const std::map<std::string, VariableNote> notes =
-        list_variables(*written.code, written.outline, written.text);
+        list_variables(*written.code, written.outline, written.signature, written.text);
     for (const auto &[name, term] : written.text.variables)
     {
         ++counts.variables;
@@ -439,6 +575,201 @@ void test_ways_in_a_line()
     check(addresses == std::set<uint64_t>{code.start + 16, code.start + 32} &&
               to_text(text).find("v1 = r1 < 5 ? 11 : 22;") != std::string::npos,
           "two ways in a line:\n" + to_text(text));
+}
+
+// Functions with values for some of their inputs. `fixed.txt` has their texts in this order.
+struct FixedExample
+{
+    struct Input
+    {
+        // A parameter, or a place in the program.
+        std::string name;
+        uint64_t value;
+        bool is_address = false, is_constant = false;
+    };
+    const char *file;
+    std::map<uint64_t, std::string> items;
+    std::vector<Input> inputs;
+};
+const std::vector<FixedExample> &fixed_examples()
+{
+    const std::map<uint64_t, std::string> bias{{0x4b6a90, "bias"}}, setting{{0x202b20, "setting"}};
+    static const std::vector<FixedExample> all{
+        {"obfuscated/mixed", bias, {{"kind", 0xffffff97}}},
+        {"obfuscated/mixed", bias, {{"kind", 1}, {"bias", 0, false, true}}},
+        {"obfuscated/mixed", bias, {{"y", 0}, {"bias", 3}}},
+        {"obfuscated/flat", {}, {{"a", 0}}},
+        {"obfuscated/digest", {}, {{"size", 0}}},
+        {"samples/o0/find_secret", {}, {{"x", 0x5555556790a72e34}}},
+        {"samples/o0/check", {}, {{"value", 7}}},
+        {"samples/o2/add_setting", setting, {{"setting", 0, false, true}}},
+        {"samples/o2/copy", {}, {{"size", 3}}},
+        {"samples/o2/digest", {}, {{"size", 4}}},
+        {"samples/o2/store", setting, {{"place", 0x202b20, true}}},
+    };
+    return all;
+}
+void test_fixed(const std::filesystem::path &root, const std::filesystem::path &output,
+                Counts &counts)
+{
+    const std::string expected = read(root / "fixed.txt");
+    std::string all;
+    for (const FixedExample &example : fixed_examples())
+    {
+        const std::string name = std::string(example.file) + " with values";
+        try
+        {
+            Code code = parse_code(read(root / (std::string(example.file) + ".code")));
+            const Signature signature = make_signature(code, prototypes().at(code.name));
+            for (const FixedExample::Input &input : example.inputs)
+            {
+                Fixed fixed;
+                uint32_t bits = 32;
+                for (const Signature::Parameter &each : signature.parameters)
+                    if (each.name == input.name)
+                    {
+                        fixed.place = *each.place;
+                        bits = each.bits;
+                    }
+                for (const auto &[address, item] : example.items)
+                    if (item == input.name)
+                    {
+                        fixed.kind =
+                            input.is_constant ? Fixed::Kind::constant : Fixed::Kind::memory;
+                        fixed.address = address;
+                    }
+                fixed.value = {Number(bits, input.value), input.is_address};
+                fix_value(code, fixed);
+            }
+            const Written written = write(code, signature, make_names(example.items));
+            check(all.size() <= expected.size() &&
+                      expected.compare(all.size(), written.content.size(), written.content) == 0,
+                  name + ":\n" + written.content);
+            all += written.content;
+            TextReader(written.content, 64, written.text.names);
+            test_variables(written, counts);
+        }
+        catch (const std::exception &problem)
+        {
+            check(false, name + ": " + problem.what());
+        }
+    }
+    check(all.size() == expected.size(), "fixed.txt has other functions");
+    if (!output.empty())
+        std::ofstream(output / "fixed.txt", std::ios::binary) << all;
+}
+
+// A value at the start is gone when another function can have changed it, and one for all the time
+// is not.
+void test_fixed_times()
+{
+    Code code = make_example(1);
+    {
+        Builder b(code, code.blocks[0]);
+        const uint32_t slot = b.move(b.read({stack_offset, 8}), 16);
+        const auto copy = [&](uint64_t to)
+        {
+            b.store(b.address(to), b.load(slot, 64));
+            b.store(b.address(to + 8), b.load(b.address(0x6000), 32));
+            b.store(b.address(to + 16), b.load(b.address(0x7000), 32));
+            b.store(b.address(to + 24), b.load(b.address(0x7010), 64));
+        };
+        copy(0x5000);
+        Call call;
+        call.name = "ask";
+        call.target = b.address(0x9000);
+        b.call(std::move(call));
+        copy(0x5100);
+    }
+    leave(code, 0);
+    const auto fix =
+        [&](Fixed::Kind kind, uint64_t address, const Number &value, bool is_address = false)
+    {
+        Fixed fixed;
+        fixed.kind = kind;
+        fixed.address = address;
+        fixed.value = {value, is_address};
+        fix_value(code, fixed);
+    };
+    fix(Fixed::Kind::slot, 16, Number(64, 5));
+    fix(Fixed::Kind::memory, 0x6000, Number(32, 6));
+    fix(Fixed::Kind::constant, 0x7000, Number(32, 7));
+    fix(Fixed::Kind::constant, 0x7010, Number(64, 0x8888), true);
+    // Nothing reads this one.
+    fix(Fixed::Kind::slot, 24, Number(64, 0x9999), true);
+    const Written written = write(code, Signature(), make_names({}));
+    // Somebody has to look up the names of all addresses in the text.
+    const std::vector<uint64_t> addresses = list_addresses(*written.code, written.outline);
+    for (const uint64_t address : {0x6000, 0x7000, 0x7010, 0x8888, 0x9999})
+        check(std::count(addresses.begin(), addresses.end(), address) == 1,
+              "the text has an address without a name, " + to_hexadecimal(address));
+    const std::string expected =
+        "// Fixed at the start: u64[&stack_10] = 5, u32[&m_6000] = 6, u64[&stack_18] = &m_9999.\n"
+        "// Fixed all the time: u32[&m_7000] = 7, u64[&m_7010] = &m_8888.\n"
+        "// Assumed: an address of the program does not point into the frame.\n"
+        "// Assumed: ask changes the frame only where it has an address of it.\n"
+        "void example()\n"
+        "{\n"
+        "    u64[&m_5000] = 5;\n"
+        "    u32[&m_5008] = 6;\n"
+        "    u32[&m_5010] = 7;\n"
+        "    u64[&m_5018] = &m_8888;\n"
+        "    ask();\n"
+        "    u64[&m_5100] = u64[&stack_10];\n"
+        "    u32[&m_5108] = u32[&m_6000];\n"
+        "    u32[&m_5110] = 7;\n"
+        "    u64[&m_5118] = &m_8888;\n"
+        "    return;\n"
+        "}\n";
+    check(written.content == expected,
+          "values at the start and all the time:\n" + written.content + "instead of\n" + expected);
+}
+
+// Values that nobody can give to an input.
+void test_refused()
+{
+    const auto refuse = [](const Fixed &fixed, const std::string &what, const std::string &why)
+    {
+        Code code = make_example(1);
+        code.constants = {{0x8000, {1, 2, 3, 4}, {}}};
+        code.registers.push_back({{stack_offset + 8, 8}, "t", true});
+        code.register_bytes += 8;
+        Fixed first;
+        first.place = {8, 4};
+        first.value.number = Number(32, 1);
+        fix_value(code, first);
+        first.kind = Fixed::Kind::memory;
+        first.address = 0x9000;
+        fix_value(code, first);
+        try
+        {
+            fix_value(code, fixed);
+            check(false, what + " gets a value");
+        }
+        catch (const std::invalid_argument &problem)
+        {
+            check(std::string(problem.what()).find(why) != std::string::npos,
+                  what + ": " + problem.what());
+        }
+        check(code.fixed.size() == 2 && code.constants.size() == 1, what + " changes the code");
+    };
+    using Kind = Fixed::Kind;
+    const ConstantValue word{Number(32, 5)}, wide{Number(64, 5)};
+    refuse({Kind::place, {0, 8}, 0, word}, "a larger register", "another size");
+    refuse({Kind::place, {stack_offset + 8, 8}, 0, wide}, "a temporary register", "no such");
+    refuse({Kind::place, {4, 8}, 0, wide}, "halves of two registers", "no such");
+    refuse({Kind::place, {stack_offset, 8}, 0, wide}, "the stack pointer", "stack pointer");
+    refuse({Kind::place, {8, 8}, 0, wide}, "a register with a value", "already");
+    refuse({Kind::place, {0, 4}, 0, {Number(32, 5), true}}, "half an address", "64 bits");
+    refuse({Kind::place, {0, 1}, 0, {Number(1, 1)}}, "a bit", "whole bytes");
+    refuse({Kind::slot, {}, 0, word}, "the address to return to", "only the caller");
+    refuse({Kind::slot, {}, 7, word}, "a part of it", "only the caller");
+    refuse({Kind::slot, {}, uint64_t(0) - 8, word}, "the frame", "only the caller");
+    refuse({Kind::memory, {}, 0x8003, word}, "memory that is half constant", "never changes");
+    refuse({Kind::constant, {}, 0x7ffd, word}, "memory in front of it", "never changes");
+    refuse({Kind::memory, {}, 0x8ffd, word}, "memory with a value behind it", "already");
+    refuse({Kind::constant, {}, 0x9003, word}, "memory with a value in front", "already");
+    refuse({Kind::memory, {}, uint64_t(0) - 2, word}, "the end of memory", "no such address");
 }
 
 // What a function assumes when it uses pointers of a kind, and still returns to its caller.
@@ -803,14 +1134,19 @@ int main(int count, char **arguments)
     const std::filesystem::path root = arguments[1], output = count > 2 ? arguments[2] : "";
     Counts counts;
     test_list(root, "obfuscated", {{0x4b50d0, "opaque_x"}, {0x4b6a90, "bias"}}, output, counts);
+    test_list(root, "inputs", {{0x2022c8, "setting"}}, output, counts);
     test_list(root, "samples/o0", {{0x202af0, "setting"}}, output, counts);
     test_list(root, "samples/o2", {{0x202b20, "setting"}}, output, counts);
     std::cout << counts.variables << " variables, with values from " << counts.registers
               << " registers, " << counts.results << " calls, " << counts.stores << " stores and "
-              << counts.parameters << " callers\n";
+              << counts.parameters << " callers, and " << counts.inputs
+              << " parameters with a value, and " << counts.guessed << " without a prototype\n";
     check(counts.registers >= 20 && counts.results >= 5 && counts.stores >= 8 &&
-              counts.parameters >= 30,
+              counts.parameters >= 30 && counts.inputs >= 30 && counts.guessed >= 30,
           "too few instructions that give a variable a value");
+    test_fixed(root, output, counts);
+    test_fixed_times();
+    test_refused();
     test_results(counts);
     test_ways_in_a_line();
     test_assumptions();

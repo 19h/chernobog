@@ -24,6 +24,10 @@ struct RegisterLinks
 };
 RegisterLinks find_register_links(const trace::rxt::Architecture &architecture, const Code &code);
 
+// A register of the code or a part of it, by any name that recordings understand, such as `edi` and
+// `rdi[0,4]`. Throws std::invalid_argument when there is none.
+Place find_place(const Code &code, const std::string &name);
+
 // Of a recording, by their position in it.
 using Cells = std::vector<std::optional<uint64_t>>;
 // Nothing when a part is not known.

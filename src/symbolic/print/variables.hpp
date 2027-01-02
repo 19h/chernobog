@@ -25,10 +25,22 @@ struct VariableNote
     // Its place in the frame, as the distance to the stack pointer at the start.
     std::optional<int64_t> slot;
     std::vector<Source> sources;
+
+    // Where the caller leaves a parameter.
+    struct Input
+    {
+        // A register or a part of it, as for `Source`. Otherwise empty.
+        std::string of;
+        // The distance to the stack pointer at the start.
+        std::optional<uint64_t> slot;
+        // In bytes.
+        uint32_t size = 0;
+    };
+    std::optional<Input> input;
 };
 const char *name_of(Outline::Variable::Kind kind);
 
 // By the names in the text.
 std::map<std::string, VariableNote> list_variables(const Code &code, const Outline &outline,
-                                                   const Text &text);
+                                                   const Signature &signature, const Text &text);
 } // namespace chernobog::symbolic

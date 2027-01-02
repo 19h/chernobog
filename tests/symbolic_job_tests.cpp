@@ -4,6 +4,8 @@
 //     chernobog_symbolic_job_tests tests/fixtures/symbolic [FILE.code...]
 //
 // also takes other functions.
+#include "symbolic/code/builder.hpp"
+#include "symbolic/code/fixed.hpp"
 #include "symbolic/code/text.hpp"
 #include "symbolic/print/find.hpp"
 #include "symbolic/work/label_job.hpp"
@@ -45,6 +47,24 @@ Function read_function(const std::filesystem::path &path)
     return function;
 }
 
+// The same function, called with its own address and with a number that somebody has chosen.
+Function fix_inputs(const Function &function)
+{
+    Code code = *function.code;
+    code.name += " with values";
+    for (const char *name : {"rdi", "rsi"})
+        for (const Register &each : function.code->registers)
+            if (each.name == name)
+            {
+                Fixed fixed;
+                fixed.place = each.place;
+                fixed.value.is_address = each.name == "rdi";
+                fixed.value.number = Number(64, fixed.value.is_address ? code.start : 2);
+                fix_value(code, fixed);
+            }
+    return {std::make_shared<const Code>(std::move(code)), function.signature};
+}
+
 // Every address has a name, so that a text shows whether it got them.
 Names name_all(const std::vector<uint64_t> &addresses)
 {
@@ -66,10 +86,13 @@ using Make = View (*)(const Code &, const Signature &, const ViewOptions &);
 Expected write(const Function &function, const ViewOptions &options, Make make = make_view)
 {
     View view = make(*function.code, function.signature, options);
-    Expected expected{view.detail, {}, list_addresses(view.outline)};
+    Expected expected{view.detail, {}, list_addresses(*function.code, view.outline)};
     Text text = write_text(*view.description.code, view.outline, function.signature,
                            name_all(expected.addresses));
     std::vector<Line> lines = write_detail(view.detail);
+    check(text.fixed.size() == (function.code->fixed.empty() ? 0 : 1),
+          function.code->name + ": the text tells nothing about fixed values");
+    lines.insert(lines.end(), text.fixed.begin(), text.fixed.end());
     for (Line &line :
          write_assumptions(list_assumptions(*view.description.model, view.outline, text)))
         lines.push_back(std::move(line));
@@ -283,6 +306,53 @@ bool test_problem(const Function &function, uint32_t passes)
     return !problem.empty() && shown;
 }
 
+// A function that writes to a place whose value somebody wants to be always the same.
+void test_overwritten()
+{
+    Code code;
+    code.name = "overwrites";
+    code.architecture = "test";
+    code.start = 0x1000;
+    code.register_bytes = 8;
+    code.registers.push_back({{0, 8}, "rsp", false});
+    Block &block = code.blocks.emplace_back();
+    block.marks = {{0x1000, 8, 0}};
+    Builder b(code, block);
+    b.store(b.address(0x5000), b.number(32, 1));
+    block.marks.push_back({0x1008, 8, uint32_t(b.count())});
+    b.store(b.address(0x5010), b.load(b.address(0x5004), 32));
+    b.write(0, b.move(b.read({0, 8}), 8));
+    block.end = Block::End::computed;
+    block.value = b.load(b.read({0, 8}), 64);
+    check_code(code);
+    // The first place is written to, and the next one is only close to it.
+    for (const uint64_t address : {0x5000, 0x5003, 0x5004, 0x500d, 0x5014, 0x4ffc})
+        for (const bool is_constant : {true, false})
+        {
+            Function function{nullptr, {}};
+            Code changed = code;
+            Fixed fixed;
+            fixed.kind = is_constant ? Fixed::Kind::constant : Fixed::Kind::memory;
+            fixed.address = address;
+            fixed.value.number = Number(32, 1);
+            fix_value(changed, fixed);
+            function.code = std::make_shared<const Code>(std::move(changed));
+            ViewJob job(make_order(function, {}, milliseconds(0)));
+            const std::string name = "a value at " + std::to_string(address);
+            if (!check(finish(job), name + " has no end"))
+                continue;
+            const uint64_t place = address < 0x5004 ? 0x1000 : 0x1008;
+            const bool is_written =
+                is_constant && address != 0x5004 && address != 0x5014 && address != 0x4ffc;
+            std::ostringstream problem;
+            if (is_written)
+                problem << "the function itself can change the value at 0x" << std::hex << address
+                        << ", at 0x" << place << ", so it can only be fixed at the start";
+            check(job.problem() == problem.str() && (job.shown() != nullptr) == !is_written,
+                  name + " has another problem: " + job.problem());
+        }
+}
+
 // Everything ends soon after somebody has cancelled it, whatever the work does at that moment.
 void test_end(const Function &function, Random random)
 {
@@ -347,7 +417,7 @@ std::unique_ptr<View> take_source(const Function &function)
     if (!check(view != nullptr && !job.take_source(), name + ": a view is there once"))
         return nullptr;
     const Text text = write_text(*view->description.code, view->outline, function.signature,
-                                 name_all(list_addresses(view->outline)));
+                                 name_all(list_addresses(*function.code, view->outline)));
     const std::string shown = to_text(job.shown()->text);
     const std::string again = to_text(text);
     check(shown.size() >= again.size() &&
@@ -539,7 +609,12 @@ int main(int argc, char **argv)
     test_stack();
     std::vector<Function> functions;
     for (const std::filesystem::path &path : paths)
+    {
         functions.push_back(read_function(path));
+        if (path.parent_path().filename() == "o2")
+            functions.push_back(fix_inputs(functions.back()));
+    }
+    test_overwritten();
     check(functions.size() >= 50,
           "there are only " + std::to_string(functions.size()) + " functions");
 

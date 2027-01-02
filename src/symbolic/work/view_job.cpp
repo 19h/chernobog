@@ -199,7 +199,7 @@ void ViewJob::make(Kind kind)
         if (view)
         {
             std::unique_ptr<const Shown> shown =
-                write(*view, ask(kind, list_addresses(view->outline)));
+                write(*view, ask(kind, list_addresses(*view->description.code, view->outline)));
             if (kind == full)
                 deadlines_[quick].cancel();
             const std::lock_guard<std::mutex> lock(mutex_);
@@ -248,11 +248,15 @@ std::unique_ptr<ViewJob::Shown> ViewJob::write(View &view, const Names &names) c
     shown->assumed = list_assumptions(*view.description.model, view.outline, shown->text);
     shown->counts = count_parts(view, shown->text);
     std::vector<Line> comments = write_detail(view.detail);
+    for (Line &line : shown->text.fixed)
+        comments.push_back(std::move(line));
+    shown->text.fixed.clear();
     for (Line &line : write_assumptions(shown->assumed))
         comments.push_back(std::move(line));
     shown->text.lines.insert(shown->text.lines.begin(), std::make_move_iterator(comments.begin()),
                              std::make_move_iterator(comments.end()));
-    shown->variables = list_variables(*view.description.code, view.outline, shown->text);
+    shown->variables =
+        list_variables(*view.description.code, view.outline, order_.signature, shown->text);
     // The outline is gone when somebody looks at the text.
     shown->text.variables.clear();
     for (Line &line : shown->text.lines)

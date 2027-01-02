@@ -6,32 +6,6 @@ namespace chernobog::symbolic
 {
 namespace
 {
-// Ranges with the same bytes can be in both.
-std::vector<Constant> merge(std::vector<Constant> all, const std::vector<Constant> &others)
-{
-    all.insert(all.end(), others.begin(), others.end());
-    std::stable_sort(all.begin(), all.end(),
-                     [](const Constant &a, const Constant &b) { return a.address < b.address; });
-    std::vector<Constant> merged;
-    for (Constant &each : all)
-    {
-        if (merged.empty() || each.address > merged.back().end())
-        {
-            merged.push_back(std::move(each));
-            continue;
-        }
-        Constant &last = merged.back();
-        const uint64_t distance = each.address - last.address;
-        for (const auto &[at, address] : each.pointers)
-            last.pointers.emplace(uint32_t(distance + at), address);
-        if (each.end() > last.end())
-            last.bytes.insert(last.bytes.end(),
-                              each.bytes.end() - ptrdiff_t(each.end() - last.end()),
-                              each.bytes.end());
-    }
-    return merged;
-}
-
 // The other function returns to the caller, which a copy could not show.
 bool ends_with_another(const Code &code)
 {
@@ -56,7 +30,7 @@ class Insertion
                              [&](const Register &known) { return known.place == each.place; }))
                 code_.registers.push_back(each);
         code_.register_bytes = std::max(code_.register_bytes, callee_.register_bytes);
-        code_.constants = merge(std::move(code_.constants), callee_.constants);
+        code_.constants = merge_constants(std::move(code_.constants), callee_.constants);
     }
 
     // Whether the call could be replaced.

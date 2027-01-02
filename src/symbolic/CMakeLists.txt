@@ -1,6 +1,13 @@
 # Formulas that describe a whole function. The library needs neither IDA nor its SDK.
-add_library(chernobog_symbolic_core STATIC code/builder.cpp code/code.cpp code/helpers.cpp
-                                           code/machine.cpp code/number.cpp code/text.cpp)
+add_library(
+    chernobog_symbolic_core STATIC
+    code/builder.cpp
+    code/code.cpp
+    code/fixed.cpp
+    code/helpers.cpp
+    code/machine.cpp
+    code/number.cpp
+    code/text.cpp)
 add_library(chernobog::symbolic ALIAS chernobog_symbolic_core)
 target_include_directories(chernobog_symbolic_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
@@ -101,6 +108,11 @@ if(BUILD_TESTING)
     target_link_libraries(chernobog_symbolic_explore_tests PRIVATE chernobog_symbolic_terms
                                                                    Threads::Threads)
     add_test(NAME chernobog.symbolic_explore COMMAND chernobog_symbolic_explore_tests)
+    add_executable(chernobog_symbolic_fixed_tests "${_symbolic_tests}/symbolic_fixed_tests.cpp")
+    target_link_libraries(chernobog_symbolic_fixed_tests PRIVATE chernobog_symbolic_recordings)
+    add_test(NAME chernobog.symbolic_fixed
+             COMMAND chernobog_symbolic_fixed_tests "${_symbolic_tests}/fixtures/symbolic"
+                     "${_symbolic_tests}/fixtures/trace")
     add_executable(chernobog_symbolic_function_tests
                    "${_symbolic_tests}/symbolic_function_tests.cpp")
     target_link_libraries(chernobog_symbolic_function_tests PRIVATE chernobog_symbolic_recordings)

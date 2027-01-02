@@ -68,7 +68,10 @@ class WaitBox
 OpenView::OpenView(ea_t address, const Options &options)
 {
     Watch watch;
-    code_ = std::make_shared<const Code>(read_function(address, &notes_, options.read));
+    Code code = read_function(address, &notes_, options.read);
+    if (options.fix)
+        options.fix(code);
+    code_ = std::make_shared<const Code>(std::move(code));
     times_.code = watch.take();
     reader_.emplace(ea_t(code_->start), *code_);
     ViewJob::Order order;

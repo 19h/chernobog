@@ -1,5 +1,6 @@
 #include "view.hpp"
 #include "tidy.hpp"
+#include <stdexcept>
 
 namespace chernobog::symbolic
 {
@@ -17,6 +18,19 @@ Description describe_quickly(const Code &code, const ViewOptions &options)
         result.origins.push_back(block);
     result.is_complete = false;
     return result;
+}
+
+// Nothing would show that the text is wrong.
+void check_fixed(const Model &model)
+{
+    if (!model.overwritten)
+        return;
+    const auto &[node, step, place] = *model.overwritten;
+    const auto at = find_instruction(model.code->blocks[node], step);
+    throw std::invalid_argument("the function itself can change the value at 0x" +
+                                to_hexadecimal(place) +
+                                (at ? ", at 0x" + to_hexadecimal(*at) : std::string()) +
+                                ", so it can only be fixed at the start");
 }
 
 // The text of a large function has half as many lines after that, so it gets this time even when
@@ -74,6 +88,7 @@ std::optional<View> make_full_view(const Code &code, const Signature &signature,
     {
         View view;
         view.description = symbolic::describe(code, describe);
+        check_fixed(*view.description.model);
         view.outline = make_outline(*view.description.model, signature, outline);
         const bool is_complete = tidy_up(view, options) && view.description.is_complete;
         return finish(std::move(view), is_complete ? View::Detail::complete : View::Detail::partial,
@@ -91,6 +106,7 @@ View make_quick_view(const Code &code, const Signature &signature, const ViewOpt
 {
     View view;
     view.description = describe_quickly(code, options);
+    check_fixed(*view.description.model);
     OutlineOptions outline = options.outline;
     outline.patience = 0;
     outline.deadline = options.deadline.without_end();

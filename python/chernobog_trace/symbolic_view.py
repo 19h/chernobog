@@ -6,11 +6,13 @@ import ida_funcs
 import ida_kernwin
 from PySide6 import QtCore, QtWidgets
 
+from .fixed_values import FixedValues, data_inputs, variable_input
 from .places import (
     database_address,
     find_address,
     function_at,
     location_text,
+    number_size,
     show_in_disassembly,
     show_in_pseudocode,
 )
@@ -69,6 +71,7 @@ class SymbolicWindow(TraceWindow):
     def __init__(self, hub, windows):
         super().__init__(hub)
         self.windows = windows
+        self.fixed = FixedValues(self.change_fixed, lambda text: self.message.setText(text))
         self.forget()
         # The functions that were shown, each with an address in it, and which one it is now.
         self.steps = []
@@ -110,6 +113,10 @@ class SymbolicWindow(TraceWindow):
             "Update", self.load_again, "The database has changed. Make the text again"
         )
         self.stop_button = make_button("Stop", self.stop, "End the work, and keep what is there")
+        # A text with nothing but a problem has no lines, and so no menu.
+        self.fixed_button = make_button(
+            "Fixed values…", self.show_fixed, "Change the values that you have given to inputs"
+        )
         self.notes = make_label()
         self.notes.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextBrowserInteraction)
         self.notes.linkActivated.connect(self.open_link)
@@ -137,7 +144,9 @@ class SymbolicWindow(TraceWindow):
         row = make_row(self.walks, self.place, self.make_follow_box())
         row.setStretch(1, 1)
         layout.addLayout(row)
-        row = make_row(self.summary, self.more_time, self.update_button, self.stop_button)
+        row = make_row(
+            self.summary, self.fixed_button, self.more_time, self.update_button, self.stop_button
+        )
         row.setStretch(0, 1)
         layout.addLayout(row)
         layout.addWidget(self.notes)
@@ -237,17 +246,34 @@ class SymbolicWindow(TraceWindow):
         self.edits, self.revision = self.hub.edits, self.hub.revision
         self.table.show_lines(0)
         self.place.setText(location_text(start) or "%#x" % start)
-        answer = self.asking(lambda: ask_view("open", start, limit=limit))
+        options = self.fixed.options(start)
+        answer = self.asking(lambda: ask_view("open", start, limit=limit, **options))
         if answer is not None:
             self.view = answer["view"]
             self.label()
             self.poll()
         self.show_state()
 
-    def load_again(self, limit=None):
+    def current_address(self):
+        """The address of the current line, or the start of the function."""
         line = self.table.current_line()
-        address = self.start if line is None or not line["address"] else int(line["address"], 16)
-        self.load(self.start, address, limit or self.limit)
+        return self.start if line is None or not line["address"] else int(line["address"], 16)
+
+    def load_again(self, limit=None):
+        self.load(self.start, self.current_address(), limit or self.limit)
+
+    def change_fixed(self, start, values):
+        """Makes the text for other values of inputs. Nothing changes when one is not possible."""
+        if self.is_asking or start != self.start:
+            return
+        address, limit, before = self.current_address(), self.limit, self.fixed.list(start)
+        self.fixed.keep(start, values)
+        self.load(start, address, limit)
+        if self.view is None:
+            problem = self.message.text()
+            self.fixed.keep(start, before)
+            self.load(start, address, limit)
+            self.message.setText(problem)
 
     def take_more_time(self):
         self.load_again(self.limit * MORE)
@@ -366,6 +392,7 @@ class SymbolicWindow(TraceWindow):
         )
         self.stop_button.setVisible(is_working)
         self.update_button.setVisible(self.is_old)
+        self.fixed_button.setVisible(bool(self.fixed.list(self.start)))
         has_text = bool(self.table.lines.count)
         is_partial = status is not None and status["detail"] in ("quick", "partial")
         self.more_time.setVisible(is_partial and not status["working"])
@@ -449,6 +476,15 @@ class SymbolicWindow(TraceWindow):
     def show_menu(self, token, point):
         show_menu(self.make_menu(token), point)
 
+    def make_fixed_menu(self):
+        menu = QtWidgets.QMenu(self.parent)
+        self.fixed.add_list(menu, self.start)
+        return menu
+
+    def show_fixed(self):
+        button = self.fixed_button
+        show_menu(self.make_fixed_menu(), button.mapToGlobal(button.rect().bottomLeft()))
+
     def make_menu(self, token):
         line = self.table.current_line()
         menu = QtWidgets.QMenu(self.table)
@@ -461,6 +497,11 @@ class SymbolicWindow(TraceWindow):
                 add_action(menu, text, lambda: self.show_function(target))
             text = "Show %s in the disassembly" % token[1]
             add_action(menu, text, lambda: show_in_disassembly(target, True))
+            size = number_size(target)
+            if size:
+                at_start, always = data_inputs(token[1], target, size)
+                self.fixed.add_choice(menu, self.start, at_start, " at the start")
+                self.fixed.add_choice(menu, self.start, always, " all the time")
             menu.addSeparator()
         variable = self.find_variable(token)
         if variable:
@@ -531,6 +572,9 @@ class SymbolicWindow(TraceWindow):
                 lambda chosen=chosen: self.windows.show_values_at(title, chosen, self.start),
                 is_enabled=bool(chosen) and self.hub.current_event() is not None,
             )
+        wanted = variable_input(variable)
+        if wanted:
+            self.fixed.add_choice(menu, self.start, wanted)
 
     def search(self, is_forward):
         """Goes to the next line with the text, or to the one before."""

@@ -13,6 +13,8 @@ struct FunctionCheckOptions
     // calls, others are followed, too.
     const RecordedWays *ways = nullptr;
     size_t most_more_calls = 64;
+    // When inputs have a value from somebody: how many calls can show whether they had it.
+    size_t most_tried_calls = 2000;
     // Of each call, without those that it called.
     size_t most_instructions = 4000;
     // Of the model. An instruction that repeats itself has many.

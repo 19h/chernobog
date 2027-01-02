@@ -162,6 +162,12 @@ class FoundMemory : public Snapshot
                 return uint8_t((pointer->second + distance_) >> (at - pointer->first) * 8);
         return constant->bytes[at];
     }
+    // Only what the recording has, and not what the code says.
+    std::optional<uint8_t> read_recorded(uint64_t address) const
+    {
+        const auto found = bytes_.find(address);
+        return found != bytes_.end() && found->second ? found->second : look_up(address);
+    }
     // The first byte that is known for an address counts, or that it is not known.
     void find(uint64_t address, std::optional<uint8_t> byte) { bytes_.emplace(address, byte); }
 
@@ -191,6 +197,79 @@ class FoundMemory : public Snapshot
     std::unordered_map<uint64_t, std::optional<uint8_t>> bytes_;
     mutable std::unordered_map<uint64_t, std::array<std::optional<uint8_t>, line>> lines_;
 };
+
+template <typename Visit>
+void visit_bytes(const RecordedRun &run, const RecordedRun::Access &access, Visit visit)
+{
+    for (uint64_t at = 0; at < access.size; ++at)
+        visit(access.address + at,
+              access.bytes ? std::optional(run.bytes[*access.bytes + at]) : std::nullopt);
+}
+
+// Whether a call had the values that somebody has given to inputs. Nothing when the recording does
+// not tell. `run` can have only the first instructions of the call.
+std::optional<bool> had_fixed_values(const Subject &subject, const RecordedRun &run,
+                                     const trace::Store &store)
+{
+    const Code &code = subject.code;
+    const RegisterFile start = read_registers(subject.links, run.start, code.register_bytes);
+    FoundMemory memory(code, run.distance, store,
+                       run.instructions.empty() ? std::nullopt
+                                                : std::optional(run.instructions[0].event));
+    // Until somebody else can change memory, the first access shows what was there.
+    size_t at = 0;
+    for (const RecordedRun::Instruction &each : run.instructions)
+    {
+        for (; at < each.accesses; ++at)
+            visit_bytes(run, run.accesses[at], [&](uint64_t place, std::optional<uint8_t> byte)
+                        { memory.find(place, run.accesses[at].is_write ? std::nullopt : byte); });
+        if (subject.instructions.at(each.address).changes_memory)
+            break;
+    }
+    const MaybeNumber stack = start.read({code.stack_pointer, code.address_bits / 8});
+    bool is_known = true;
+    for (const Fixed &fixed : code.fixed)
+    {
+        const Number wanted = fixed.value.at(run.distance);
+        if (fixed.kind == Fixed::Kind::place)
+        {
+            const MaybeNumber found = start.read(fixed.place);
+            if (found && *found != wanted)
+                return false;
+            is_known &= found.has_value();
+            continue;
+        }
+        if (fixed.kind == Fixed::Kind::slot && !stack)
+        {
+            is_known = false;
+            continue;
+        }
+        const uint64_t first =
+            fixed.address + (fixed.kind == Fixed::Kind::slot ? stack->low() : run.distance);
+        const auto byte_at = [&](uint64_t distance)
+        { return uint8_t(extract(wanted, uint32_t(distance) * 8, 8).low()); };
+        for (uint64_t distance = 0; distance < fixed.size(); ++distance)
+        {
+            const std::optional<uint8_t> found = memory.read_recorded(first + distance);
+            if (found && *found != byte_at(distance))
+                return false;
+            is_known &= found.has_value();
+        }
+        if (fixed.kind != Fixed::Kind::constant)
+            continue;
+        bool is_same = true;
+        for (const RecordedRun::Access &access : run.accesses)
+            visit_bytes(run, access,
+                        [&](uint64_t place, std::optional<uint8_t> byte)
+                        {
+                            if (byte && place - first < fixed.size())
+                                is_same &= *byte == byte_at(place - first);
+                        });
+        if (!is_same)
+            return false;
+    }
+    return is_known ? std::optional(true) : std::nullopt;
+}
 
 // Gives the model what the recording has, and compares the rest.
 class RunFollower : public Outside
@@ -430,7 +509,7 @@ class RunFollower : public Outside
             const size_t first = at;
             // What was there before the function wrote to a place does not follow from that.
             for (; at < each.accesses; ++at)
-                visit_bytes(run_.accesses[at],
+                visit_bytes(run_, run_.accesses[at],
                             [&](uint64_t place, std::optional<uint8_t> byte)
                             {
                                 memories_.back()->find(
@@ -442,16 +521,10 @@ class RunFollower : public Outside
             // An instruction without a model has written that itself.
             for (size_t access = first; access < each.accesses && !calls.has_function; ++access)
                 if (run_.accesses[access].is_write)
-                    visit_bytes(run_.accesses[access],
+                    visit_bytes(run_, run_.accesses[access],
                                 [&](uint64_t place, std::optional<uint8_t> byte)
                                 { memories_.back()->find(place, byte); });
         }
-    }
-    template <typename Visit> void visit_bytes(const RecordedRun::Access &access, Visit visit) const
-    {
-        for (uint64_t at = 0; at < access.size; ++at)
-            visit(access.address + at,
-                  access.bytes ? std::optional(run_.bytes[*access.bytes + at]) : std::nullopt);
     }
 
     // Execution is in another node.
@@ -500,7 +573,7 @@ class RunFollower : public Outside
             if (access.is_write && calls.has_function)
                 continue;
             auto &bytes = !access.is_write ? read_ : calls.count ? written_by_calls_ : written_;
-            visit_bytes(access,
+            visit_bytes(run_, access,
                         [&](uint64_t place, std::optional<uint8_t> byte) { bytes[place] = byte; });
         }
         memory_ += calls.changes_memory;
@@ -831,7 +904,7 @@ void follow(Subject &subject, const RecordedRun &run, const trace::Store &store,
     const RegisterFile start =
         read_registers(subject.links, run.start, subject.code.register_bytes);
     for (const Register *each : list_large_registers(subject.code))
-        machine.set_input(subject.model.terms.name_of(subject.model.start.read(each->place)),
+        machine.set_input(subject.model.terms.name_of(subject.model.inputs.read(each->place)),
                           each->place.size * 8, start.read(each->place));
     try
     {
@@ -842,6 +915,34 @@ void follow(Subject &subject, const RecordedRun &run, const trace::Store &store,
         ++check.ends[done.why];
     }
 }
+
+// Follows only calls with the values that somebody has given to inputs, and counts them.
+void follow_fixed(Subject &subject, const RecordedCalls &calls, size_t function,
+                  const FunctionCheckOptions &options, FunctionCheck &check)
+{
+    const std::vector<uint64_t> &all = calls.list(function);
+    const size_t count = std::min(all.size(), options.most_tried_calls);
+    check.has_all_calls = count == all.size();
+    for (size_t at = 0; at < count; ++at)
+    {
+        options.deadline.check();
+        const uint64_t event = all[at * all.size() / count];
+        // Mostly the registers tell it, and the first instruction is enough for these.
+        std::optional<bool> is_same =
+            had_fixed_values(subject, calls.read(function, event, 1), calls.store());
+        if (is_same != false && check.followed < options.most_calls + options.most_more_calls)
+        {
+            const RecordedRun run = calls.read(function, event, options.most_instructions);
+            is_same = had_fixed_values(subject, run, calls.store());
+            if (is_same == true && !run.instructions.empty())
+                follow(subject, run, calls.store(), options.most_nodes, check);
+        }
+        if (is_same != true)
+            ++(is_same ? check.calls_with_others : check.calls_without_values);
+        else if (check.calls++ == 0)
+            check.first = event;
+    }
+}
 } // namespace
 
 FunctionCheck check_function(const Description &description, const RecordedCalls &calls,
@@ -849,11 +950,16 @@ FunctionCheck check_function(const Description &description, const RecordedCalls
 {
     FunctionCheck check;
     const std::vector<uint64_t> &all = calls.list(function);
-    check.calls = all.size();
     if (all.empty())
         return check;
-    check.first = all.front();
     Subject subject(description, calls.store().recording().config().architecture, options.results);
+    if (!description.code->fixed.empty())
+    {
+        follow_fixed(subject, calls, function, options, check);
+        return check;
+    }
+    check.calls = all.size();
+    check.first = all.front();
     std::set<uint64_t> known;
     std::set<RecordedStep> seen;
     const auto follow_call = [&](uint64_t event)
