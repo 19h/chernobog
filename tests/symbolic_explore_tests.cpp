@@ -6,7 +6,7 @@
 #include "symbolic/explore/insert.hpp"
 #include "symbolic/explore/witness.hpp"
 #include "symbolic/print/view.hpp"
-#include "symbolic_text.hpp"
+#include "symbolic_formulas.hpp"
 
 #include <array>
 #include <chrono>
@@ -493,6 +493,9 @@ class Flattener
 };
 
 Texts::Numbers text_numbers;
+FormulaCheck::Numbers formula_numbers;
+// One of so many texts is compared with its formulas, too.
+uint32_t formulas_one_in = 4;
 // Of views that were stopped, and how many of them had each detail.
 Numbers stopped_numbers;
 std::array<std::atomic<size_t>, 3> view_numbers{};
@@ -644,6 +647,8 @@ Description test_function(const Subject &subject, const std::string &name, uint6
         const auto run_all = [&](const Subject &tested, Model &model, const std::string &title)
         {
             Texts texts(tested, model, title, text_numbers, wanted);
+            FormulaChecks formulas(formula_numbers, mix(seed), formulas_one_in);
+            texts.also = std::ref(formulas);
             run_texts(tested, model, texts, title, seed, runs, most_visits, numbers);
         };
         test_stopped(subject, name, seed, runs, most_visits);
@@ -3279,6 +3284,7 @@ int main(int count, char **arguments)
         test_witnesses(all.empty() ? 200 : 5000);
         test_cancelled(all.empty() ? 1000 : 20000);
         print(text_numbers);
+        print(formula_numbers);
         print(stopped_numbers);
         std::printf("views that were stopped at any time: %zu complete, %zu partial, %zu quick\n",
                     view_numbers[0].load(), view_numbers[1].load(), view_numbers[2].load());

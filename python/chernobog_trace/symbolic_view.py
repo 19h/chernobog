@@ -543,6 +543,14 @@ class SymbolicWindow(TraceWindow):
         add_action(menu, "Copy", self.table.copy, "Ctrl+C")
         add_action(menu, "Copy the whole text", self.copy_all)
         add_action(menu, "Save the text…", self.save)
+        add_action(menu, "Save as formulas for solvers…", self.save_formulas)
+        row, version = self.table.current_row(), self.version
+        add_action(
+            menu,
+            "Save with the question how to get to this line…",
+            lambda: self.save_formulas(row, version),
+            is_enabled=address is not None or bool(label),
+        )
         return menu
 
     def add_variable(self, menu, variable):
@@ -619,12 +627,29 @@ class SymbolicWindow(TraceWindow):
             copy_text(text)
 
     def save(self):
+        self.write_file(".txt", "Save the text of the function", self.whole_text())
+
+    def save_formulas(self, line=None, version=None):
+        """The text for solvers. With a line of a version, they have to find an input that leads
+        there."""
+        options = {} if line is None else {"line": line}
+        answer = self.asking(lambda: ask_view("formulas", self.view, **options))
+        if not answer:
+            return
+        if line is not None and answer["version"] != version:
+            self.message.setText("There is a newer text. Choose the line again.")
+            return
+        title = "Save the formulas" if line is None else "Save the question about this line"
+        self.write_file(".smt2", title, answer["formulas"])
+
+    def write_file(self, ending, title, text):
+        if not text:
+            return
         name = ida_funcs.get_func_name(self.start) or "function"
         # Names can have characters that files cannot have.
         name = "".join(each if each.isalnum() or each in "_-." else "_" for each in name)[:80]
-        path = ida_kernwin.ask_file(True, name + ".txt", "Save the text of the function")
-        text = self.whole_text() if path else None
-        if not text:
+        path = ida_kernwin.ask_file(True, name + ending, title)
+        if not path:
             return
         try:
             with open(path, "w", encoding="utf-8") as file:

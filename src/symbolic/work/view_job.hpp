@@ -1,5 +1,6 @@
 #pragma once
 #include "symbolic/print/assumed.hpp"
+#include "symbolic/print/formulas.hpp"
 #include "symbolic/print/variables.hpp"
 #include "symbolic/print/view.hpp"
 #include "thread.hpp"
@@ -36,6 +37,8 @@ class ViewJob
         std::vector<Assumed> assumed;
         // By the names of the variables in the text.
         std::map<std::string, VariableNote> variables;
+        // For solvers, without the terms of the symbols.
+        Formulas formulas;
         std::vector<std::pair<const char *, size_t>> counts;
         // Since the job began.
         std::chrono::microseconds time{0};

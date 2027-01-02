@@ -14,7 +14,7 @@ Where to find the code of a feature, and which parts may use IDA.
 | `src/hybrid/` | Program snapshot, rax runs, evidence, sessions | `session`, `program_model`, `static_analysis` and others. The runs themselves do not |
 | `src/vm/` | VM regions, summaries, captures, transitions; WARBIRD in `src/vm/warbird/` | Only the units with `ida` in their name, and some glue |
 | `src/trace/` | Recordings: format, queries, reports, command line | Only `src/trace/ida/` |
-| `src/symbolic/` | [Steps of functions](../specifications/symbolic/steps.md), their comparison with recordings, [terms](../specifications/symbolic/terms.md), [models of functions](../specifications/symbolic/models.md), and their [text](../specifications/symbolic/text.md) | Only `src/symbolic/ida/` |
+| `src/symbolic/` | [Steps of functions](../specifications/symbolic/steps.md), their comparison with recordings, [terms](../specifications/symbolic/terms.md), [models of functions](../specifications/symbolic/models.md), and their [text](../specifications/symbolic/text.md), also as [formulas for solvers](../specifications/symbolic/formulas.md) | Only `src/symbolic/ida/` |
 | `src/common/` | Header-only parts: abstract x86, AArch64 encodings, finite domains, memory access | Partly |
 | `python/` | Windows and [scripts](../reference/scripts.md) | IDAPython |
 | `tests/` | Test programs, IDA probes, fixtures | [Testing](../development/testing.md) |

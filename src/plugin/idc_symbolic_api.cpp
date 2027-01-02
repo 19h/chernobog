@@ -287,6 +287,7 @@ void describe_code(uint64_t address, trace::Options &given, Value &answer)
 
 void write_function(uint64_t address, trace::Options &given, Value &answer)
 {
+    const bool has_formulas = given.flag("formulas");
     symbolic::OpenView view(ea_t(address), take_view_options(given));
     view.finish();
     if (view.job().is_cancelled())
@@ -301,6 +302,8 @@ void write_function(uint64_t address, trace::Options &given, Value &answer)
     if (!problem.empty())
         answer.set("problem", Value::text(problem));
     answer.set("text", Value::text(symbolic::to_text(shown->text)));
+    if (has_formulas)
+        answer.set("formulas", Value::text(shown->formulas.text));
     Value addresses = Value::list();
     for (const symbolic::Line &line : shown->text.lines)
         addresses.push(line.address ? Value::address(*line.address) : Value());
@@ -412,6 +415,23 @@ void find_place(uint64_t number, trace::Options &given, Value &answer)
             is_backward);
     answer.set("version", Value::number(view.version()));
     answer.set("line", line ? Value::number(*line) : Value());
+}
+
+// The newest text for solvers, and with a line, the question whether execution can come there.
+void write_formulas(uint64_t number, trace::Options &given, Value &answer)
+{
+    const std::optional<uint64_t> line = given.number("line");
+    given.finish();
+    symbolic::OpenView &view = symbolic::find_view(number);
+    const symbolic::ViewJob::Shown *shown = view.job().shown();
+    if (line && !shown)
+        throw std::invalid_argument("there is no text with this line yet");
+    answer.set("version", Value::number(view.version()));
+    answer.set("formulas", !shown ? Value()
+                           : line ? Value::text(shown->formulas.text +
+                                                symbolic::write_question(
+                                                    shown->formulas, shown->text, size_t(*line)))
+                                  : Value::text(shown->formulas.text));
 }
 
 Value list_numbers(const std::vector<size_t> &numbers)
@@ -654,6 +674,9 @@ const idc_entry_t symbolic_entries[] = {
     {"chernobog_symbolic_find", answer_with<find_place>, args_number_options,
      "chernobog_symbolic_find(view, options)",
      "The line of a view for an address, or the next one with some words", true},
+    {"chernobog_symbolic_formulas", answer_with<write_formulas>, args_number_options,
+     "chernobog_symbolic_formulas(view, options)",
+     "What a view says, as a text in SMT-LIB 2 for solvers", true},
     {"chernobog_symbolic_label", answer_with<label_view>, args_number_options,
      "chernobog_symbolic_label(view, options)",
      "Find out which lines of a view were recorded, and which are only possible", true},

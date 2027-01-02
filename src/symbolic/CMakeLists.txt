@@ -31,9 +31,11 @@ add_library(
     print/assumed.cpp
     print/expression.cpp
     print/find.cpp
+    print/formulas.cpp
     print/names.cpp
     print/outline.cpp
     print/paths.cpp
+    print/solver_text.cpp
     print/structure.cpp
     print/tidy.cpp
     print/variables.cpp
@@ -105,8 +107,10 @@ if(BUILD_TESTING)
     add_test(NAME chernobog.symbolic_expected COMMAND chernobog_symbolic_expected_tests
                                                       "${_symbolic_tests}/fixtures/symbolic")
     add_executable(chernobog_symbolic_explore_tests "${_symbolic_tests}/symbolic_explore_tests.cpp")
-    target_link_libraries(chernobog_symbolic_explore_tests PRIVATE chernobog_symbolic_terms
+    target_link_libraries(chernobog_symbolic_explore_tests PRIVATE chernobog_symbolic_terms libz3
                                                                    Threads::Threads)
+    target_include_directories(chernobog_symbolic_explore_tests SYSTEM
+                               PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
     add_test(NAME chernobog.symbolic_explore COMMAND chernobog_symbolic_explore_tests)
     add_executable(chernobog_symbolic_fixed_tests "${_symbolic_tests}/symbolic_fixed_tests.cpp")
     target_link_libraries(chernobog_symbolic_fixed_tests PRIVATE chernobog_symbolic_recordings)
@@ -144,6 +148,13 @@ if(BUILD_TESTING)
                    "${_symbolic_tests}/symbolic_simplify_tests.cpp")
     target_link_libraries(chernobog_symbolic_simplify_tests PRIVATE chernobog_symbolic_terms)
     add_test(NAME chernobog.symbolic_simplify COMMAND chernobog_symbolic_simplify_tests)
+    add_executable(chernobog_symbolic_solver_text_tests
+                   "${_symbolic_tests}/symbolic_solver_text_tests.cpp")
+    target_link_libraries(chernobog_symbolic_solver_text_tests PRIVATE chernobog_symbolic_terms
+                                                                       libz3 Threads::Threads)
+    target_include_directories(chernobog_symbolic_solver_text_tests SYSTEM
+                               PRIVATE ${CHERNOBOG_Z3_INCLUDE_DIRS})
+    add_test(NAME chernobog.symbolic_solver_text COMMAND chernobog_symbolic_solver_text_tests)
     add_executable(chernobog_symbolic_term_tests "${_symbolic_tests}/symbolic_term_tests.cpp")
     target_link_libraries(chernobog_symbolic_term_tests PRIVATE chernobog_symbolic_terms
                                                                 Threads::Threads)

@@ -53,6 +53,10 @@ env -i rax-user --record o0-b.rxt ./samples-o0 another text
 [text](../../../docs/specifications/symbolic/text.md) of each function, and `fixed.txt` that
 of some functions with
 [values for inputs](../../../docs/specifications/symbolic/text.md#values-of-inputs).
+`formulas.txt` has four of them as
+[formulas for solvers](../../../docs/specifications/symbolic/formulas.md): a loop, a
+value in memory, calls, and a table in a program that can be anywhere. Each one ends
+with a question.
 Somebody has read them next to the source. `chernobog.symbolic_expected` compares them with
 the texts of now, and writes those into a directory when it gets one:
 

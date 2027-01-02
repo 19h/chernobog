@@ -257,7 +257,11 @@ std::unique_ptr<ViewJob::Shown> ViewJob::write(View &view, const Names &names) c
                              std::make_move_iterator(comments.end()));
     shown->variables =
         list_variables(*view.description.code, view.outline, order_.signature, shown->text);
+    shown->formulas =
+        write_formulas(*view.description.code, view.outline, order_.signature, shown->text);
     // The outline is gone when somebody looks at the text.
+    for (Formulas::Symbol &symbol : shown->formulas.symbols)
+        symbol.term = nullptr;
     shown->text.variables.clear();
     for (Line &line : shown->text.lines)
         line.given.clear();

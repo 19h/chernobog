@@ -77,7 +77,7 @@ Names name_all(const std::vector<uint64_t> &addresses)
 struct Expected
 {
     View::Detail detail = View::Detail::complete;
-    std::string text;
+    std::string text, formulas;
     std::vector<uint64_t> addresses;
 };
 
@@ -86,7 +86,7 @@ using Make = View (*)(const Code &, const Signature &, const ViewOptions &);
 Expected write(const Function &function, const ViewOptions &options, Make make = make_view)
 {
     View view = make(*function.code, function.signature, options);
-    Expected expected{view.detail, {}, list_addresses(*function.code, view.outline)};
+    Expected expected{view.detail, {}, {}, list_addresses(*function.code, view.outline)};
     Text text = write_text(*view.description.code, view.outline, function.signature,
                            name_all(expected.addresses));
     std::vector<Line> lines = write_detail(view.detail);
@@ -98,7 +98,10 @@ Expected write(const Function &function, const ViewOptions &options, Make make =
         lines.push_back(std::move(line));
     lines.insert(lines.end(), text.lines.begin(), text.lines.end());
     text.lines = std::move(lines);
+    text.fixed.clear();
     expected.text = to_text(text);
+    expected.formulas =
+        write_formulas(*view.description.code, view.outline, function.signature, text).text;
     return expected;
 }
 
@@ -156,9 +159,14 @@ bool is_same(const ViewJob &job, const Expected &expected, const std::string &na
            check(to_text(shown->text) == expected.text, name + ": the text is another one:\n" +
                                                             expected.text + "\n" +
                                                             to_text(shown->text)) &&
+           check(shown->formulas.text == expected.formulas, name + ": it has other formulas") &&
+           check(shown->formulas.conditions.size() == shown->text.lines.size(),
+                 name + ": the formulas belong to other lines") &&
            check(shown->text.variables.empty() &&
                      std::all_of(shown->text.lines.begin(), shown->text.lines.end(),
-                                 [](const Line &line) { return line.given.empty(); }),
+                                 [](const Line &line) { return line.given.empty(); }) &&
+                     std::all_of(shown->formulas.symbols.begin(), shown->formulas.symbols.end(),
+                                 [](const Formulas::Symbol &symbol) { return !symbol.term; }),
                  name + ": it has terms that are gone") &&
            check(has_variables(*shown), name + ": a variable gets its value in other lines");
 }

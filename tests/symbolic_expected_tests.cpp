@@ -10,6 +10,7 @@
 #include "symbolic/explore/describe.hpp"
 #include "symbolic/print/assumed.hpp"
 #include "symbolic/print/find.hpp"
+#include "symbolic/print/formulas.hpp"
 #include "symbolic/print/tidy.hpp"
 #include "symbolic/print/variables.hpp"
 #include "symbolic_text.hpp"
@@ -77,6 +78,7 @@ const std::map<std::string, Prototype> &prototypes()
         {"next_factorial", {64, {{"n", 64}}}},
         {"read_clock", {64, {}}},
         {"read_later", {32, {{"value", 32}}}},
+        {"report", {0, {{"text", 64, 8}, {"digit", 8}}}},
         {"seven", {32, {}}},
         {"sort", {0, {{"values", 64, 32}, {"count", 32}}}},
         {"square", {32, {{"x", 32}}}},
@@ -577,8 +579,8 @@ void test_ways_in_a_line()
           "two ways in a line:\n" + to_text(text));
 }
 
-// Functions with values for some of their inputs. `fixed.txt` has their texts in this order.
-struct FixedExample
+// A function with values for some of its inputs.
+struct Example
 {
     struct Input
     {
@@ -591,10 +593,38 @@ struct FixedExample
     std::map<uint64_t, std::string> items;
     std::vector<Input> inputs;
 };
-const std::vector<FixedExample> &fixed_examples()
+Written write(const std::filesystem::path &root, const Example &example, bool is_fixed = true)
+{
+    Code code = parse_code(read(root / (std::string(example.file) + ".code")));
+    code.is_fixed = is_fixed;
+    const Signature signature = make_signature(code, prototypes().at(code.name));
+    for (const Example::Input &input : example.inputs)
+    {
+        Fixed fixed;
+        uint32_t bits = 32;
+        for (const Signature::Parameter &each : signature.parameters)
+            if (each.name == input.name)
+            {
+                fixed.place = *each.place;
+                bits = each.bits;
+            }
+        for (const auto &[address, item] : example.items)
+            if (item == input.name)
+            {
+                fixed.kind = input.is_constant ? Fixed::Kind::constant : Fixed::Kind::memory;
+                fixed.address = address;
+            }
+        fixed.value = {Number(bits, input.value), input.is_address};
+        fix_value(code, fixed);
+    }
+    return write(code, signature, make_names(example.items));
+}
+
+// `fixed.txt` has their texts in this order.
+const std::vector<Example> &fixed_examples()
 {
     const std::map<uint64_t, std::string> bias{{0x4b6a90, "bias"}}, setting{{0x202b20, "setting"}};
-    static const std::vector<FixedExample> all{
+    static const std::vector<Example> all{
         {"obfuscated/mixed", bias, {{"kind", 0xffffff97}}},
         {"obfuscated/mixed", bias, {{"kind", 1}, {"bias", 0, false, true}}},
         {"obfuscated/mixed", bias, {{"y", 0}, {"bias", 3}}},
@@ -614,34 +644,12 @@ void test_fixed(const std::filesystem::path &root, const std::filesystem::path &
 {
     const std::string expected = read(root / "fixed.txt");
     std::string all;
-    for (const FixedExample &example : fixed_examples())
+    for (const Example &example : fixed_examples())
     {
         const std::string name = std::string(example.file) + " with values";
         try
         {
-            Code code = parse_code(read(root / (std::string(example.file) + ".code")));
-            const Signature signature = make_signature(code, prototypes().at(code.name));
-            for (const FixedExample::Input &input : example.inputs)
-            {
-                Fixed fixed;
-                uint32_t bits = 32;
-                for (const Signature::Parameter &each : signature.parameters)
-                    if (each.name == input.name)
-                    {
-                        fixed.place = *each.place;
-                        bits = each.bits;
-                    }
-                for (const auto &[address, item] : example.items)
-                    if (item == input.name)
-                    {
-                        fixed.kind =
-                            input.is_constant ? Fixed::Kind::constant : Fixed::Kind::memory;
-                        fixed.address = address;
-                    }
-                fixed.value = {Number(bits, input.value), input.is_address};
-                fix_value(code, fixed);
-            }
-            const Written written = write(code, signature, make_names(example.items));
+            const Written written = write(root, example);
             check(all.size() <= expected.size() &&
                       expected.compare(all.size(), written.content.size(), written.content) == 0,
                   name + ":\n" + written.content);
@@ -657,6 +665,110 @@ void test_fixed(const std::filesystem::path &root, const std::filesystem::path &
     check(all.size() == expected.size(), "fixed.txt has other functions");
     if (!output.empty())
         std::ofstream(output / "fixed.txt", std::ios::binary) << all;
+}
+
+// The same functions for solvers, in `formulas.txt`. Each one ends with the question for a line.
+struct FormulaExample
+{
+    Example example;
+    bool is_fixed;
+    // What the line has.
+    const char *words;
+};
+const std::vector<FormulaExample> &formula_examples()
+{
+    static const std::vector<FormulaExample> all{
+        // A loop.
+        {{"obfuscated/digest", {}, {}}, true, "i = i + 1"},
+        // A value in memory.
+        {{"obfuscated/mixed", {{0x4b6a90, "bias"}}, {{"bias", 3}}}, true, "return"},
+        // Results and arguments of calls, and memory that they change.
+        {{"samples/o0/add_squares", {}, {}}, true, "return"},
+        // A program that can be anywhere with data that never changes, a counter with bits that
+        // are always 0, and no result.
+        {{"pair/report", {}, {}}, false, "sys_write(1"},
+    };
+    return all;
+}
+void test_formulas(const std::filesystem::path &root, const std::filesystem::path &output)
+{
+    const std::string expected = read(root / "formulas.txt");
+    std::string all;
+    for (const auto &[example, is_fixed, words] : formula_examples())
+    {
+        const Written written = write(root, example, is_fixed);
+        Text text = written.text;
+        text.fixed.clear();
+        const Formulas formulas =
+            write_formulas(*written.code, written.outline, written.signature, text);
+        const auto line = find_line(text, words, 0, false);
+        if (!check(line.has_value(), std::string(example.file) + " has no line with " + words +
+                                         "\n" + written.content))
+            continue;
+        const std::string now =
+            (all.empty() ? "" : "\n") + formulas.text + write_question(formulas, text, *line);
+        check(expected.compare(std::min(all.size(), expected.size()), now.size(), now) == 0,
+              std::string(example.file) + " has other formulas:\n" + now);
+        all += now;
+        for (size_t number = text.lines.size(); number < text.lines.size() + 2; ++number)
+            try
+            {
+                write_question(formulas, text, number);
+                check(false, "a question for a line that is not there");
+            }
+            catch (const std::invalid_argument &)
+            {
+            }
+    }
+    check(all.size() == expected.size(), "formulas.txt has other functions");
+    if (!output.empty())
+        std::ofstream(output / "formulas.txt", std::ios::binary) << all;
+}
+
+// Bits of a variable that are always 1, and others that are always 0.
+void test_known_bits()
+{
+    Code code = make_example(1);
+    {
+        Builder b(code, code.blocks[0]);
+        b.store(b.read({8, 8}), b.number(64, 7));
+    }
+    leave(code, 0);
+    const std::unique_ptr<Model> model = explore(code);
+    const Signature signature;
+    Outline outline = make_outline(*model, signature);
+    // No function of the tests gives a variable bits that are 1.
+    Outline::Variable odd;
+    odd.term = outline.terms->input("odd", 64, 2, 5);
+    odd.kind = Outline::Variable::Kind::parameter;
+    odd.name = "odd";
+    outline.nodes.at(0).statements.at(0).address = odd.term;
+    outline.variables.push_back(std::move(odd));
+    const Text text = write_text(code, outline, signature);
+    const std::string formulas = write_formulas(code, outline, signature, text).text;
+    check(formulas.find("(assert (= (bvand odd.0 #x0000000000000007) #x0000000000000005))") !=
+              std::string::npos,
+          "the bits of a variable are not known:\n" + formulas);
+}
+
+// A parameter can have the name of something else in the formulas.
+void test_same_names(const std::filesystem::path &file)
+{
+    Code code = parse_code(read(file));
+    code.is_fixed = false;
+    for (const char *name : {"stack", "program"})
+    {
+        const Written written =
+            write(code, make_signature(code, {32, {{"a", 32}, {name, 32}}}), make_names({}));
+        const std::string formulas =
+            write_formulas(*written.code, written.outline, written.signature, written.text).text;
+        const std::string declared = "(declare-const " + std::string(name);
+        const size_t first = formulas.find(declared + ".0 (_ BitVec 32))");
+        check(first != std::string::npos &&
+                  formulas.find(declared + ".0 ", first + 1) == std::string::npos &&
+                  formulas.find(declared + "_.0 ") != std::string::npos,
+              "two things are called " + std::string(name) + ":\n" + formulas);
+    }
 }
 
 // A value at the start is gone when another function can have changed it, and one for all the time
@@ -1145,6 +1257,9 @@ int main(int count, char **arguments)
               counts.parameters >= 30 && counts.inputs >= 30 && counts.guessed >= 30,
           "too few instructions that give a variable a value");
     test_fixed(root, output, counts);
+    test_formulas(root, output);
+    test_known_bits();
+    test_same_names(root / "samples/o0/add_squares.code");
     test_fixed_times();
     test_refused();
     test_results(counts);

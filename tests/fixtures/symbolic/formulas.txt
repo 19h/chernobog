@@ -1,0 +1,334 @@
+; digest at 0x40189c
+; Assumed: data does not point into the frame.
+;
+; What has to hold when execution comes to a place of this function. v1.2 is one of
+; the values of v1, and a1.0 is what the caller gives for a1. Execution comes to
+; place 3 when reached@3 is true, and takes the second way from there when way@3.1
+; is. In a loop, everything belongs to the last round. When this way leads to another
+; round, next@3.1.v1 is the value of v1 at its start.
+(set-option :produce-models true)
+(set-logic QF_AUFBV)
+(define-sort Memory () (Array (_ BitVec 64) (_ BitVec 8)))
+(define-fun load@8 ((m Memory) (a (_ BitVec 64))) (_ BitVec 8) (select m a))
+
+(declare-const memory.0 Memory)
+(declare-const size.0 (_ BitVec 32))
+(declare-const data.0 (_ BitVec 64))
+
+; Place 0, at 0x40189c
+(define-fun reached@0 () Bool true)
+; To place 1.
+(define-fun way@0.0 () Bool reached@0)
+
+; Place 1, at 0x40189c
+(define-fun reached@1 () Bool way@0.0)
+; v1 = 0x811c9dc5;  To place 2.
+(define-fun way@1.0 () Bool reached@1)
+
+; Place 2, at 0x4018e0
+(declare-const again@2 Bool)
+(define-fun reached@2 () Bool way@1.0)
+(declare-const v1.1 (_ BitVec 32))
+(assert (or again@2 (= v1.1 #x811c9dc5)))
+(declare-const i.1 (_ BitVec 32))
+(assert (or again@2 (= i.1 #x00000000)))
+; for (i = 0; i < size; i = i + 1) {  To place 3.
+(define-fun t@1 () Bool (bvult i.1 size.0))
+(define-fun way@2.0 () Bool (and reached@2 t@1))
+; To place 4.
+(define-fun way@2.1 () Bool (and reached@2 (not t@1)))
+
+; Place 4, at 0x4018e8
+(define-fun reached@4 () Bool way@2.1)
+; return v1;  Returns.
+(define-fun way@4.0 () Bool reached@4)
+
+; Place 3, at 0x4018b7
+(define-fun reached@3 () Bool way@2.0)
+; v1 = 0x1000193 * (v1 ^ data[i]);  To place 2.
+(define-fun way@3.0 () Bool reached@3)
+(define-fun next@3.0.v1 () (_ BitVec 32) (bvmul (bvxor v1.1 ((_ zero_extend 24) (load@8 memory.0 (bvadd data.0 ((_ zero_extend 32) i.1))))) #x01000193))
+(define-fun next@3.0.i () (_ BitVec 32) (bvadd i.1 #x00000001))
+
+; When the function returns:
+(define-fun returned@end () Bool way@4.0)
+(define-fun result@end () (_ BitVec 32) v1.1)
+(define-fun memory@end () Memory memory.0)
+
+; Is there an input with which execution comes to this line?
+; for (i = 0; i < size; i = i + 1) {
+(assert way@2.0)
+(check-sat)
+; Only after "sat".
+(get-value (size.0 data.0))
+
+; mixed at 0x4017d5
+; Fixed at the start: bias = 3.
+; Assumed: an address of the program does not point into the frame.
+;
+; What has to hold when execution comes to a place of this function. v1.2 is one of
+; the values of v1, and a1.0 is what the caller gives for a1. Execution comes to
+; place 3 when reached@3 is true, and takes the second way from there when way@3.1
+; is. In a loop, everything belongs to the last round. When this way leads to another
+; round, next@3.1.v1 is the value of v1 at its start.
+(set-option :produce-models true)
+(set-logic QF_AUFBV)
+(define-sort Memory () (Array (_ BitVec 64) (_ BitVec 8)))
+(define-fun load@32 ((m Memory) (a (_ BitVec 64))) (_ BitVec 32) (concat (select m (bvadd a #x0000000000000003)) (concat (select m (bvadd a #x0000000000000002)) (concat (select m (bvadd a #x0000000000000001)) (select m a)))))
+
+(declare-const memory.0 Memory)
+(declare-const kind.0 (_ BitVec 32))
+(declare-const y.0 (_ BitVec 32))
+(declare-const x.0 (_ BitVec 32))
+(assert (= (load@32 memory.0 #x00000000004b6a90) #x00000003))
+
+; Place 0, at 0x4017d5
+(define-fun reached@0 () Bool true)
+; To place 2.
+(define-fun way@0.0 () Bool reached@0)
+
+; Place 2, at 0x401800
+(define-fun reached@2 () Bool way@0.0)
+; if (kind != 0xffffff97) {  To place 3.
+(define-fun t@1 () Bool (= kind.0 #xffffff97))
+(define-fun way@2.0 () Bool (and reached@2 (not t@1)))
+; return y + x;  Returns.
+(define-fun way@2.1 () Bool (and reached@2 t@1))
+
+; Place 3, at 0x401830
+(define-fun reached@3 () Bool way@2.0)
+; return (y ^ x) + 3;  Returns.
+(define-fun t@2 () Bool (= (bvor kind.0 #x80000000) #xdeadbeef))
+(define-fun way@3.0 () Bool (and reached@3 (not t@2)))
+; if ((kind | 0x80000000) == 0xdeadbeef) {  Returns.
+(define-fun way@3.1 () Bool (and reached@3 t@2))
+
+; When the function returns:
+(define-fun returned@end () Bool (or way@2.1 way@3.0 way@3.1))
+(define-fun t@3 () (_ BitVec 32) (ite way@2.1 (bvadd y.0 x.0) (ite way@3.0 (bvadd (bvxor y.0 x.0) #x00000003) (bvadd (bvadd (bvmul x.0 #x00000003) (ite (= ((_ extract 0 0) x.0) #b1) #xfffffffe #x00000000)) #x00000002))))
+(define-fun result@end () (_ BitVec 32) t@3)
+(define-fun memory@end () Memory memory.0)
+
+; Is there an input with which execution comes to this line?
+; return 3 * x - 2 * (x & 1) + 2;
+(assert way@3.1)
+(check-sat)
+; Only after "sat".
+(get-value (kind.0 y.0 x.0))
+
+; add_squares at 0x201780
+; Assumed: square and store change the frame only where they have an address of it.
+; Assumed: called functions keep rbp.
+;
+; What has to hold when execution comes to a place of this function. v1.2 is one of
+; the values of v1, and a1.0 is what the caller gives for a1. Execution comes to
+; place 3 when reached@3 is true, and takes the second way from there when way@3.1
+; is. In a loop, everything belongs to the last round. When this way leads to another
+; round, next@3.1.v1 is the value of v1 at its start.
+(set-option :produce-models true)
+(set-logic QF_AUFBV)
+(define-sort Memory () (Array (_ BitVec 64) (_ BitVec 8)))
+(define-fun load@32 ((m Memory) (a (_ BitVec 64))) (_ BitVec 32) (concat (select m (bvadd a #x0000000000000003)) (concat (select m (bvadd a #x0000000000000002)) (concat (select m (bvadd a #x0000000000000001)) (select m a)))))
+(define-fun store@32 ((m Memory) (a (_ BitVec 64)) (v (_ BitVec 32))) Memory (store (store (store (store m (bvadd a #x0000000000000003) ((_ extract 31 24) v)) (bvadd a #x0000000000000002) ((_ extract 23 16) v)) (bvadd a #x0000000000000001) ((_ extract 15 8) v)) a ((_ extract 7 0) v)))
+
+(declare-const stack.0 (_ BitVec 64))
+(declare-const memory.0 Memory)
+(declare-const a.0 (_ BitVec 32))
+(declare-const b.0 (_ BitVec 32))
+
+; Place 0, at 0x201780
+(define-fun reached@0 () Bool true)
+; To place 1.
+(define-fun way@0.0 () Bool reached@0)
+
+; Place 1, at 0x201780
+(define-fun reached@1 () Bool way@0.0)
+; u32[&local_c] = a;
+(define-fun memory.1 () Memory (store@32 memory.0 (bvadd stack.0 #xfffffffffffffff4) a.0))
+; u32[&local_10] = b;
+(define-fun t@1 () (_ BitVec 64) (bvadd stack.0 #xfffffffffffffff0))
+(define-fun memory.2 () Memory (store@32 memory.1 t@1 b.0))
+; v1 = square(a, b, ...);
+(define-fun target@1.2 () (_ BitVec 64) #x0000000000201750)
+(define-fun argument@1.2.1 () (_ BitVec 64) ((_ zero_extend 32) a.0))
+(define-fun argument@1.2.2 () (_ BitVec 32) b.0)
+(declare-const v1.1 (_ BitVec 32))
+; To place 2.
+(define-fun way@1.0 () Bool reached@1)
+
+; Place 2, at 0x201796
+(define-fun reached@2 () Bool way@1.0)
+; store(&local_14, v1, ...);
+(define-fun target@2.0 () (_ BitVec 64) #x0000000000201760)
+(define-fun t@2 () (_ BitVec 64) (bvadd stack.0 #xffffffffffffffec))
+(define-fun argument@2.0.1 () (_ BitVec 64) t@2)
+(define-fun argument@2.0.2 () (_ BitVec 64) ((_ zero_extend 32) v1.1))
+(declare-const memory.4 Memory)
+; To place 3.
+(define-fun way@2.0 () Bool reached@2)
+
+; Place 3, at 0x2017a1
+(define-fun reached@3 () Bool way@2.0)
+; u32[&local_18] = u32[&local_14];
+(define-fun t@3 () (_ BitVec 64) (bvadd stack.0 #xffffffffffffffe8))
+(define-fun memory.5 () Memory (store@32 memory.4 t@3 (load@32 memory.4 t@2)))
+; v2 = square(u32[&local_10], ...);
+(define-fun target@3.1 () (_ BitVec 64) #x0000000000201750)
+(define-fun argument@3.1.1 () (_ BitVec 64) ((_ zero_extend 32) (load@32 memory.5 t@1)))
+(declare-const v2.1 (_ BitVec 32))
+(declare-const memory.6 Memory)
+; return u32[&local_18] + v2;  Returns.
+(define-fun way@3.0 () Bool reached@3)
+
+; When the function returns:
+(define-fun returned@end () Bool way@3.0)
+(define-fun result@end () (_ BitVec 32) (bvadd (load@32 memory.6 t@3) v2.1))
+(define-fun memory@end () Memory memory.6)
+
+; Is there an input with which execution comes to this line?
+; return u32[&local_18] + v2;
+(assert way@3.0)
+(check-sat)
+; Only after "sat".
+(get-value (stack.0 a.0 b.0))
+
+; report at 0x2012b0
+; Assumed: an address of the program does not point into the frame.
+; Assumed: sys_write changes the frame only where it has an address of it.
+;
+; What has to hold when execution comes to a place of this function. v1.2 is one of
+; the values of v1, and a1.0 is what the caller gives for a1. Execution comes to
+; place 3 when reached@3 is true, and takes the second way from there when way@3.1
+; is. In a loop, everything belongs to the last round. When this way leads to another
+; round, next@3.1.v1 is the value of v1 at its start.
+(set-option :produce-models true)
+(set-logic QF_AUFBV)
+(define-sort Memory () (Array (_ BitVec 64) (_ BitVec 8)))
+(define-fun load@8 ((m Memory) (a (_ BitVec 64))) (_ BitVec 8) (select m a))
+(define-fun store@8 ((m Memory) (a (_ BitVec 64)) (v (_ BitVec 8))) Memory (store m a v))
+
+(declare-const program.0 (_ BitVec 64))
+(declare-const memory.0 Memory)
+; Nothing changes this data of the program.
+(define-fun has_constants ((m Memory)) Bool (and
+    (= (load@8 m (bvadd program.0 #x00000000002001b4)) #x74)
+    (= (load@8 m (bvadd program.0 #x00000000002001b5)) #x65)
+    (= (load@8 m (bvadd program.0 #x00000000002001b6)) #x78)
+    (= (load@8 m (bvadd program.0 #x00000000002001b7)) #x74)
+    (= (load@8 m (bvadd program.0 #x00000000002001b8)) #x20)
+    (= (load@8 m (bvadd program.0 #x00000000002001b9)) #x00)))
+(assert (has_constants memory.0))
+(declare-const text.0 (_ BitVec 64))
+(declare-const digit.0 (_ BitVec 8))
+
+; Place 0, at 0x2012b0
+(define-fun reached@0 () Bool true)
+; To place 1.
+(define-fun way@0.0 () Bool reached@0)
+
+; Place 1, at 0x2012b0
+(define-fun reached@1 () Bool way@0.0)
+; v1 = 116;  To place 2.
+(define-fun way@1.0 () Bool reached@1)
+
+; Place 2, at 0x2012d0
+(declare-const again@2 Bool)
+(define-fun reached@2 () Bool way@1.0)
+(declare-const memory.1 Memory)
+(assert (has_constants memory.1))
+(assert (or again@2 (= memory.1 memory.0)))
+(declare-const v1.1 (_ BitVec 8))
+(assert (or again@2 (= v1.1 #x74)))
+(declare-const i.1 (_ BitVec 64))
+(assert (= (bvand i.1 #xfffffffffffffff8) #x0000000000000000))
+(assert (or again@2 (= i.1 #x0000000000000000)))
+; u8[&m_2023b0 + i] = v1;
+(define-fun memory.2 () Memory (store@8 memory.1 (bvadd (bvadd i.1 program.0) #x00000000002023b0) v1.1))
+; v1 = u8[&m_2001b5 + i];  To place 2.
+(define-fun t@1 () Bool (= i.1 #x0000000000000004))
+(define-fun way@2.0 () Bool (and reached@2 (not t@1)))
+(define-fun next@2.0.memory () Memory memory.2)
+(define-fun next@2.0.v1 () (_ BitVec 8) (load@8 memory.2 (bvadd (bvadd i.1 program.0) #x00000000002001b5)))
+(define-fun next@2.0.i () (_ BitVec 64) (bvadd i.1 #x0000000000000001))
+; if (i == 4) {  To place 3.
+(define-fun way@2.1 () Bool (and reached@2 t@1))
+
+; Place 3, at 0x2012e2
+(define-fun reached@3 () Bool way@2.1)
+; if (*text == 0) {  To place 4.
+(define-fun t@2 () (_ BitVec 8) (load@8 memory.2 text.0))
+(define-fun t@3 () Bool (= t@2 #x00))
+(define-fun way@3.0 () Bool (and reached@3 t@3))
+; else {  To place 5.
+(define-fun way@3.1 () Bool (and reached@3 (not t@3)))
+
+; Place 5, at 0x2012eb
+(define-fun reached@5 () Bool way@3.1)
+; v4 = *text;  To place 7.
+(define-fun way@5.0 () Bool reached@5)
+
+; Place 7, at 0x2012f0
+(declare-const again@7 Bool)
+(define-fun reached@7 () Bool way@5.0)
+(declare-const memory.3 Memory)
+(assert (has_constants memory.3))
+(assert (or again@7 (= memory.3 memory.2)))
+(declare-const v4.1 (_ BitVec 8))
+(assert (or again@7 (= v4.1 t@2)))
+(declare-const j.1 (_ BitVec 64))
+(assert (or again@7 (= j.1 #x0000000000000000)))
+; u8[&m_2023b1 + i + j] = v4;
+(define-fun memory.4 () Memory (store@8 memory.3 (bvadd (bvadd (bvadd i.1 program.0) j.1) #x00000000002023b1) v4.1))
+; v4 = text[j + 1];
+(define-fun v4.2 () (_ BitVec 8) (load@8 memory.4 (bvadd (bvadd text.0 j.1) #x0000000000000001)))
+; To place 7.
+(define-fun t@4 () Bool (= v4.2 #x00))
+(define-fun way@7.0 () Bool (and reached@7 (not t@4)))
+(define-fun next@7.0.memory () Memory memory.4)
+(define-fun next@7.0.v4 () (_ BitVec 8) v4.2)
+(define-fun next@7.0.j () (_ BitVec 64) (bvadd j.1 #x0000000000000001))
+; if (v4 == 0) {  To place 8.
+(define-fun way@7.1 () Bool (and reached@7 t@4))
+
+; Place 8, at 0x201306
+(define-fun reached@8 () Bool way@7.1)
+; v2 = j + 0x2023b2;  To place 6.
+(define-fun way@8.0 () Bool reached@8)
+
+; Place 4, at 0x20130e
+(define-fun reached@4 () Bool way@3.0)
+; v2 = 0x2023b1;  To place 6.
+(define-fun way@4.0 () Bool reached@4)
+
+; Place 6, at 0x201311
+(define-fun reached@6 () Bool (or way@8.0 way@4.0))
+(define-fun memory.5 () Memory (ite way@8.0 memory.4 memory.2))
+(define-fun v2.1 () (_ BitVec 64) (ite way@8.0 (bvadd j.1 #x00000000002023b2) #x00000000002023b1))
+(define-fun v3.1 () (_ BitVec 64) (ite way@8.0 (bvadd (bvadd (bvadd i.1 program.0) j.1) #x00000000002023b2) (bvadd (bvadd i.1 program.0) #x00000000002023b1)))
+; u8[v3] = 32;
+(define-fun memory.6 () Memory (store@8 memory.5 v3.1 #x20))
+; u8[&m_1 + i + v2] = digit + 48;
+(define-fun memory.7 () Memory (store@8 memory.6 (bvadd (bvadd (bvadd i.1 program.0) v2.1) #x0000000000000001) (bvadd digit.0 #x30)))
+; u8[&m_2 + i + v2] = 10;
+(define-fun memory.8 () Memory (store@8 memory.7 (bvadd (bvadd (bvadd i.1 program.0) v2.1) #x0000000000000002) #x0a))
+; u8[&m_3 + i + v2] = 0;
+(define-fun memory.9 () Memory (store@8 memory.8 (bvadd (bvadd (bvadd i.1 program.0) v2.1) #x0000000000000003) #x00))
+; sys_write(1, &m_2023b0, i + v2 - 0x2023ad);
+(define-fun argument@6.4.1 () (_ BitVec 32) #x00000001)
+(define-fun argument@6.4.2 () (_ BitVec 64) (bvadd program.0 #x00000000002023b0))
+(define-fun argument@6.4.3 () (_ BitVec 64) (bvadd (bvadd i.1 v2.1) #xffffffffffdfdc53))
+(declare-const memory.10 Memory)
+(assert (has_constants memory.10))
+; return;  Returns.
+(define-fun way@6.0 () Bool reached@6)
+
+; When the function returns:
+(define-fun returned@end () Bool way@6.0)
+(define-fun memory@end () Memory memory.10)
+
+; Is there an input with which execution comes to this line?
+; sys_write(1, &m_2023b0, i + v2 - 0x2023ad);
+(assert reached@6)
+(check-sat)
+; Only after "sat".
+(get-value (text.0 digit.0))

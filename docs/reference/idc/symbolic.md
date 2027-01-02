@@ -13,6 +13,7 @@ database, except for [a note of Hex-Rays](../../specifications/symbolic/steps.md
 | `chernobog_symbolic_lines(view, options)` | Some of its lines, in parts with their kinds |
 | `chernobog_symbolic_find(view, options)` | The [line](#find-a-line) for an address, or the next one with some words |
 | `chernobog_symbolic_variable(view, options)` | What a [variable](#variables) is, which lines set it, and where recordings have its values |
+| `chernobog_symbolic_formulas(view, options)` | The same as the text, as [formulas for solvers](#formulas-for-solvers) |
 | `chernobog_symbolic_label(view, options)` | Which recordings are used to find [labels](#labels) for the lines of a view: recorded, proved or unknown |
 | `chernobog_symbolic_evidence(view)` | What each of them says about the view |
 | `chernobog_symbolic_cancel(view)` | Nothing. The work ends, and what is there stays |
@@ -32,6 +33,7 @@ this address`.
 | `limit` | Not for the steps: after how many milliseconds a [simpler view](../../specifications/symbolic/text.md#views) takes the place of one that is not ready. 20,000 when it is missing |
 | `patience` | Not for the steps: after how many milliseconds another thread begins with a quick view. 2,000 when it is missing |
 | `fixed` | Not for the steps: a list of inputs with [a value](#values-of-inputs) |
+| `formulas` | Only for `chernobog_symbolic`: `true` adds the [formulas](#formulas-for-solvers) |
 | `part_size` | Reads the function in parts of about as many bytes |
 | `without_microcode` | `true` translates the instructions without Hex-Rays |
 
@@ -75,6 +77,7 @@ The answer of `chernobog_symbolic` has these members:
 | `name` | Of the function |
 | `detail` | `complete`, or `partial` or `quick` when the [time was over](../../specifications/symbolic/text.md#views) |
 | `text` | The text, behind comments with what it [assumes](../../specifications/symbolic/text.md#proof-and-assumptions) |
+| `formulas` | Only with the option `formulas` |
 | `addresses` | For each line of the text, the instruction that it comes from, or null |
 | `assumptions` | Each assumption alone, with `kind`, `text`, and the `addresses` of the blocks where the text needs it. Without any, it has to hold everywhere |
 | `unknown` | Instructions without a translation, as below |
@@ -180,6 +183,29 @@ for source in answer["sources"]:
 ```text
 {'address': '0x2012e2', 'of': 'r8[0,1]:after', 'lines': [20]}
 {'address': '0x2012f8', 'of': 'r8[0,1]:after', 'lines': [23]}
+```
+
+### Formulas for solvers
+
+`chernobog_symbolic_formulas` returns the `version` of the newest text, and `formulas`,
+which are [this text in SMT-LIB 2](../../specifications/symbolic/formulas.md). They are
+null before the first text.
+
+With the option `line`, the number of a line, the formulas end with a question: is there
+an input with which execution comes to this line? A line to which execution does not
+come, such as a comment or a bracket, is an error with the code `invalid`.
+
+```python
+import json, subprocess, idc
+
+def ask_view(name, view, **options):
+    options = json.dumps(json.dumps(options))
+    return ask("chernobog_symbolic_%s(%d, %s)" % (name, view, options))
+
+line = ask_view("find", view, address=idc.here())["line"]
+text = ask_view("formulas", view, line=line)["formulas"]
+answer = subprocess.run(["z3", "-in", "-T:10"], input=text, capture_output=True, text=True)
+print(answer.stdout)
 ```
 
 ### Labels

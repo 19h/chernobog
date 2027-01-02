@@ -13,6 +13,7 @@ CHERNOBOG_SYMBOLIC_REPORT is a file for the measured times, as JSON.
 import difflib
 import json
 import os
+import re
 import time
 
 import ida_auto
@@ -95,6 +96,12 @@ class View:
         self.longest = max(self.longest, used)
         return answer
 
+    def formulas(self, **options):
+        more = ", %s" % json.dumps(json.dumps(options)) if options else ""
+        answer, used = ask("chernobog_symbolic_formulas(%d%s)" % (self.number, more))
+        self.longest = max(self.longest, used)
+        return answer
+
     def close(self):
         answer, used = ask("chernobog_symbolic_close(%d)" % self.number)
         check("error" not in answer, "%s can be closed" % self.name)
@@ -132,10 +139,15 @@ def test_functions(functions, at_once):
             check("problem" not in view.status, "%s: %s" % (view.name, view.status.get("problem")))
             text, addresses = view.read()
             test_find(view, text, addresses)
-            waited, used = ask("chernobog_symbolic(%#x)" % view.address)
+            formulas = test_formulas(view, text, addresses)
+            waited, used = ask('chernobog_symbolic(%#x, "{\\"formulas\\": true}")' % view.address)
             check(waited["addresses"] == addresses, "%s has the same addresses" % view.name)
             # A limit for the time can leave out different things.
             if view.status["detail"] == "complete" == waited["detail"]:
+                check(
+                    waited["formulas"] == formulas,
+                    "%s has the same formulas as with waiting" % view.name,
+                )
                 difference = list(difflib.ndiff(waited["text"].splitlines(), text))
                 changes = [line for line in difference if line[0] != " "]
                 check(
@@ -194,6 +206,49 @@ def test_find(view, text, addresses):
         )
 
 
+def has_all_brackets(text):
+    """Whether every bracket outside of comments and quoted names has a second one."""
+    depth = 0
+    for line in text.splitlines():
+        for part in re.split(r"\|[^|]*\|", line.split(";")[0]):
+            for each in part:
+                depth += {"(": 1, ")": -1}.get(each, 0)
+                if depth < 0:
+                    return False
+    return depth == 0
+
+
+def test_formulas(view, text, addresses):
+    """All of them, and the question for some lines. What they mean is tested without IDA."""
+    answer = view.formulas()
+    formulas = answer["formulas"]
+    check(answer["version"] == view.status["version"], "%s: the version" % view.name)
+    check(has_all_brackets(formulas), "%s: the brackets of the formulas" % view.name)
+    check("(set-logic QF_AUFBV)" in formulas, "%s: the logic" % view.name)
+    check("(check-sat)" not in formulas, "%s: formulas without a question" % view.name)
+    asked = 0
+    for line in range(0, len(text), len(text) // 20 + 1):
+        answer = view.formulas(line=line)
+        if "error" in answer:
+            # The window offers a question for every line with an address.
+            check(
+                answer["error"]["code"] == "invalid" and addresses[line] is None,
+                "%s: nobody can ask for %s" % (view.name, text[line]),
+            )
+            continue
+        asked += 1
+        check(answer["formulas"].startswith(formulas), "%s: a question" % view.name)
+        question = answer["formulas"][len(formulas) :]
+        check(
+            "; " + text[line].strip() in question.splitlines()
+            and question.count("(check-sat)") == 1
+            and has_all_brackets(question),
+            "%s: the question for %s is %s" % (view.name, text[line], question),
+        )
+    check(asked or len(text) < 3, "%s: nobody can ask for anything" % view.name)
+    return formulas
+
+
 def size_of(function):
     """With the parts that are somewhere else."""
     return sum(end - start for start, end in idautils.Chunks(function))
@@ -235,7 +290,10 @@ def test_answers(functions):
         text = json.dumps(json.dumps(options))
         answer = ask("chernobog_symbolic_variable(%d, %s)" % (second.number, text))[0]
         check(answer.get("error", {}).get("code") == "invalid", "options of a name: %s" % options)
-    for what in ("status", "lines", "cancel", "close", "find", "variable"):
+    for options in ({"line": 1 << 40}, {"line": "a"}, {"lines": 1}):
+        answer = second.formulas(**options)
+        check(answer.get("error", {}).get("code") == "invalid", "options of formulas: %s" % options)
+    for what in ("status", "lines", "cancel", "close", "find", "variable", "formulas"):
         for number in (first.number, 0, second.number + (1 << 32)):
             option = {"find": "text", "variable": "variable"}.get(what)
             more = ', "{\\"%s\\": \\"a\\"}"' % option if option else ""

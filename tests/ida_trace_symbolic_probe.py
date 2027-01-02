@@ -602,17 +602,60 @@ def check_copies(user):
     user.choose("Copy the whole text")
     whole = "\n".join(user.text()) + "\n"
     require(clipboard.text() == whole, "the whole text")
-    os.makedirs(place, exist_ok=True)
-    path = os.path.join(place, "function.txt")
+    require(save(window, window.save_button.click, ".txt") == whole, "the saved text")
+    formulas = ask_view("formulas", window.view)["formulas"]
+    saved = save(window, lambda: user.choose("Save as formulas for solvers…"), ".smt2")
+    require(saved == formulas, "the saved formulas")
+    lines = user.lines()
+    row = next(number for number, line in enumerate(lines) if line["address"])
+    table.select_row(row)
+    entry = "Save with the question how to get to this line…"
+    saved = save(window, lambda: user.choose(entry), ".smt2")
+    require(
+        saved.startswith(formulas) and "; " + line_text(lines[row]).strip() in saved.splitlines(),
+        "the saved question",
+    )
+    window.message.setText("")
+    asked = len(os.listdir(place))
+    table.select_row(row)
+    with answer_file(None):
+        user.choose(entry)
+    require(not window.message.text() and len(os.listdir(place)) == asked, "no file was chosen")
+    # A text that was there before can have other lines.
+    names = []
+    with answer_file(None, names):
+        window.save_formulas(row, window.version - 1)
+    require("newer text" in window.message.text() and not names, window.message.text())
+    window.message.setText("")
+
+
+@contextmanager
+def answer_file(path, names=None):
+    """What somebody answers who has to choose a file. `names` gets the suggested ones."""
+
+    def answer(_is_new, name, _title):
+        if names is not None:
+            names.append(name)
+        return path
+
     original = symbolic_view.ida_kernwin.ask_file
-    symbolic_view.ida_kernwin.ask_file = lambda *_arguments: path
+    symbolic_view.ida_kernwin.ask_file = answer
     try:
-        window.save_button.click()
+        yield
     finally:
         symbolic_view.ida_kernwin.ask_file = original
-    with open(path, encoding="utf-8") as file:
-        require(file.read() == whole, "the saved text")
+
+
+def save(window, action, ending):
+    """What is in the file after somebody has saved something."""
+    os.makedirs(place, exist_ok=True)
+    path, names = os.path.join(place, "function" + ending), []
+    with answer_file(path, names):
+        action()
+    require(len(names) == 1 and names[0].endswith(ending), "a name for the file: %s" % names)
     require("saved" in window.message.text(), window.message.text())
+    with open(path, encoding="utf-8") as file:
+        return file.read()
 
 
 def check_changes(user, callee):

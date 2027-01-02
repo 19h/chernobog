@@ -92,7 +92,7 @@ what the recordings do not have.
 | *Update* | Makes the text again after the database has changed. A text that took less than a second is made again without it |
 | *Stop* | Ends the work and keeps what is there |
 | *Find in the text* | `Enter` goes to the next line with these words. In the text, `F3` does the same, and `Shift+F3` goes to the line before |
-| *Save…* | Writes the whole text to a file |
+| *Save…* | Writes the whole text to a file. The context menu also saves [formulas](#ask-a-solver) |
 | *Fixed values…* | Changes or removes [values](#values-that-you-choose) that you have given to inputs of this function. The button is only there when there are any |
 | Click on a variable | Marks it everywhere. The line below the text tells what it is, and how many lines set and use it |
 | Double click | On the name of a function, shows that function here. Anywhere else, goes to the code |
@@ -166,11 +166,30 @@ values for each function until you remove them with *Fixed values…*, or close 
 Nothing else gives an input a value. A setting that was 0 in every recorded call is still
 an input in the text.
 
+## Ask a solver
+
+*Save as formulas for solvers…* in the context menu writes what the function does as a
+file in SMT-LIB 2. Z3 and other solvers read it. *Save with the question how to get to
+this line…* adds a question at the end: which input leads to the selected line?
+
+```text
+$ z3 mixed.smt2
+sat
+((kind.0 #x5eadbeef)
+ (y.0 #x00000000)
+ (x.0 #x00000000))
+```
+
+The answer `unsat` proves that no input leads there, as long as the assumptions of the
+text hold. An input after `sat` can need results of called functions that they never
+return. [Formulas for solvers](../specifications/symbolic/formulas.md) explains the
+file, and how to prove something about a loop.
+
 ## From a script
 
 `chernobog_symbolic(ea, options)` returns the same text. The
 [formula functions](../reference/idc/symbolic.md) also open views in the background and
-return the labels and contradictions of each of them.
+return the labels, contradictions and formulas of each of them.
 
 ```python
 import json, idc

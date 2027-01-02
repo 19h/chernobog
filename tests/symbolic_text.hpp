@@ -1068,8 +1068,9 @@ inline void check_sources(const Outline &outline, const Text &text)
 struct TextSubject
 {
     TextSubject(const Subject &function, Outline &&made, const Signature &its_signature,
-                const std::string &written_text, const Text &written)
-        : subject(function), outline(std::move(made)), signature(its_signature), text(written_text),
+                const std::string &written_text, Text its_text)
+        : subject(function), outline(std::move(made)), signature(its_signature),
+          written(std::move(its_text)), text(written_text),
           program(text, function.code.address_bits, written.names),
           notes(list_variables(function.code, outline, its_signature, written)),
           slots(written.names.slots)
@@ -1142,6 +1143,7 @@ struct TextSubject
     const Subject &subject;
     Outline outline;
     Signature signature;
+    Text written;
     std::string text;
     TextReader program;
     std::map<std::string, VariableNote> notes;
@@ -1406,6 +1408,8 @@ class Texts
     }
 
     void compare(const Trace &trace, Inputs &inputs, const std::string &run, const Model &model);
+    // Gets every execution that is as in the text, and tells what else is wrong, or nothing.
+    std::function<std::string(const TextSubject &, const Trace &, Inputs &)> also;
 
     static std::string write(const Code &code, Model &model, const Signature &signature)
     {
@@ -2531,6 +2535,8 @@ inline void Texts::compare(const Trace &trace, Inputs &inputs, const std::string
         std::string problem = text.run();
         if (problem.empty())
             problem = PlacesOfValues(*each, model, trace, inputs, text, numbers_).run();
+        if (problem.empty() && also)
+            problem = also(*each, trace, inputs);
         numbers_.gaps += text.has_gap;
         if (!problem.empty())
         {

@@ -3456,5 +3456,271 @@
     "old": "                if (!address || !names_.find(*address))\n                    used_names_.insert(statement.name);",
     "new": "                if (!address)\n                    used_names_.insert(statement.name);",
     "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a loop begins with the value of any round",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "            command.kind = again ? Command::Kind::first : Command::Kind::define;",
+    "new": "            command.kind = Command::Kind::define;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a loop with several entries is only reached by ways that go forward",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        if (is_ambiguous)\n            conditions.push_back(",
+    "new": "        if (false)\n            conditions.push_back(",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a place with several entries has no later round",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        if (graph_.is_head(place) || is_ambiguous)\n            again =",
+    "new": "        if (graph_.is_head(place))\n            again =",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: the last value of a variable stays when another branch begins",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                current_[changes_.back().first] = changes_.back().second;",
+    "new": "                continue;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: an expression keeps the values from before another branch",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "            old_.clear();\n            open.pop_back();",
+    "new": "            open.pop_back();",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: an expression keeps the values from before an assignment",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        current_[variable] = now;\n        old_.clear();",
+    "new": "        current_[variable] = now;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a value that a way gives is missing where ways meet",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                        if (ways_to_[way.target + 1] > 1)\n",
+    "new": "                        if (false)\n",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a value that the only way gives is missing",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        if (ways_to_[target] == 1)\n",
+    "new": "        if (false)\n",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a way holds without its place",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "            condition = t_.bit_and(condition, rename(way.condition));",
+    "new": "            condition = rename(way.condition);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: another round begins with the old values",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "define(\"next@\" + number + \".\" + variable.name, find_value(phis_[target][at]));",
+    "new": "define(\"next@\" + number + \".\" + variable.name, current_[phis_[target][at]]);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: nobody needs the values of another round",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                optional[each.next ? entered_[each.next->first].at(each.next->second) : each.symbol]",
+    "new": "                optional[each.symbol]",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: the values of ways are exchanged where they meet",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "            value = choose(ways[way].way, ways[way].values[at], value);",
+    "new": "            value = choose(ways[way].way, value, ways[way].values[at]);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: the first way out has the result of the last one",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                value = choose(ends_[at].way, value_of(ends_[at]), value);",
+    "new": "                value = choose(ends_[at].way, value, value_of(ends_[at]));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a call leaves memory as it is",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                statement.call->writes_memory);",
+    "new": "                !statement.call->writes_memory);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a jump to another function counts as a return",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        if (way.jump)\n            define(\"jump@\" + number, rename(way.jump));\n        else\n            ends_.push_back(std::move(end));",
+    "new": "        if (way.jump)\n            define(\"jump@\" + number, rename(way.jump));\n        ends_.push_back(std::move(end));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: what the rules know about a variable is missing",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "            (variable->zeros | variable->ones) == 0)\n            return symbol;",
+    "new": "            (variable->zeros | variable->ones) != 0)\n            return symbol;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "formulas: known bits that are 1 have to be 0",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                     t_.number(Number(bits, variable->ones)));",
+    "new": "                     t_.number(Number(bits)));",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "formulas: only the first memory has the constants of the program",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        if (symbol->bits == 0 && !constants_.empty())",
+    "new": "        if (symbol->bits == 0 && !constants_.empty() && kind == Symbol::Kind::input)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "formulas: a constant is in the next byte",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": " m \" + at_address(each->address + at) +",
+    "new": " m \" + at_address(each->address + at + 1) +",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a pointer among the constants does not move with the program",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                    (is_pointer ? at_address(pointer->second)\n",
+    "new": "                    (is_pointer ? write_number(Number(code_.address_bits, pointer->second))\n",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: the address of a constant is only found without a number",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "            if (term->op == Op::add)\n                std::for_each(term->of.begin(), term->of.end(), add_part);",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "formulas: a program that moves stays where it is",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "               : address.is_zero() ? program_\n",
+    "new": "               : true ? t_.number(address)\n",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a value that somebody has given to memory is missing",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        if (fixed.kind == Fixed::Kind::place || fixed.kind == Fixed::Kind::constant)",
+    "new": "        if (fixed.kind != Fixed::Kind::slot)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "formulas: a value that somebody has given to the stack is somewhere else",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                                 ? t_.add(stack_, t_.number(stack_->bits, fixed.address))",
+    "new": "                                 ? t_.add(stack_, t_.number(stack_->bits, fixed.address + 8))",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a number that is not 0 is missing in a sum",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                { return each->op == Op::number && t_.number_of(each).is_zero(); });",
+    "new": "                { return each->op == Op::number; });",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a line has the condition of its first way only",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                for (const Ways::Way &each : line.ways)\n                    if (const auto found = by_way.find(each); found != by_way.end())",
+    "new": "                for (const Ways::Way &each : {line.ways.front()})\n                    if (const auto found = by_way.find(each); found != by_way.end())",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a line has to be reached on all of its ways",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "                text = \"(or \" + text + \")\";",
+    "new": "                text = \"(and \" + text + \")\";",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "formulas: a question does not ask for the inputs",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "        if (each.kind == Formulas::Symbol::Kind::input && !each.is_memory)",
+    "new": "        if (each.kind == Formulas::Symbol::Kind::result && !each.is_memory)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "formulas: a variable of the text has the name of the stack",
+    "file": "src/symbolic/print/formulas.cpp",
+    "old": "            while (text.variables.count(name) != 0)\n                name += \"_\";",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "solver text: numbers in the wrong order of bytes in memory",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "        body = call(\"concat\", call(\"select\", \"m\", move(\"a\", address_bits_, at)), body);",
+    "new": "        body = call(\"concat\", body, call(\"select\", \"m\", move(\"a\", address_bits_, at)));",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: a store writes the lowest byte everywhere",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "               (bits == 8 ? \"v\" : extract_bits(\"v\", at * 8, 8)) + \")\";",
+    "new": "               (bits == 8 ? \"v\" : extract_bits(\"v\", 0, 8)) + \")\";",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: a division by 0 has all bits",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "choose(call(\"=\", \"b\", zero), zero, call(operation, \"a\", \"b\")));",
+    "new": "call(operation, \"a\", \"b\"));",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: a large distance is cut",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "               choose(call(\"bvuge\", \"n\", write_number(size, bits)), write_number(bits, bits),\n                      extract_bits(\"n\", 0, bits))) +",
+    "new": "               extract_bits(\"n\", 0, bits)) +",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: leading and trailing zeros are exchanged",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "extract_bits(\"n\", is_leading ? step : value, 1)",
+    "new": "extract_bits(\"n\", is_leading ? value : step, 1)",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: the highest bit is not counted",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "    for (uint32_t at = 0; at < bits; ++at)\n        body = call(\"bvadd\", body,",
+    "new": "    for (uint32_t at = 0; at + 1 < bits; ++at)\n        body = call(\"bvadd\", body,",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: the parity is the other one",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "               call(\"=\", body, \"#b0\"));",
+    "new": "               call(\"=\", body, \"#b1\"));",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: a name can begin with a number",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "    if (!name.empty() && !std::isdigit(static_cast<unsigned char>(name[0])) && name[0] != '@' &&",
+    "new": "    if (!name.empty() && name[0] != '@' &&",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
+  },
+  {
+    "name": "solver text: operations with the same name and other sizes are one",
+    "file": "src/symbolic/print/solver_text.cpp",
+    "old": "    std::string &symbol = operations_[{name, sizes, term->bits}];",
+    "new": "    std::string &symbol = operations_[{name, {}, 0}];",
+    "tests": ["chernobog_symbolic_solver_text_tests"]
   }
 ]
