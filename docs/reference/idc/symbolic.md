@@ -11,6 +11,7 @@ database, except for [a note of Hex-Rays](../../specifications/symbolic/steps.md
 | `chernobog_symbolic_open(ea, options)` | The number of a view, which has the same text when it is ready. The work goes on [in the background](#in-the-background) |
 | `chernobog_symbolic_status(view)` | How far the view is |
 | `chernobog_symbolic_lines(view, options)` | Some of its lines, in parts with their kinds |
+| `chernobog_symbolic_find(view, options)` | The [line](#find-a-line) for an address, or the next one with some words |
 | `chernobog_symbolic_label(view, options)` | Which recordings are used to find [labels](#labels) for the lines of a view: recorded, proved or unknown |
 | `chernobog_symbolic_evidence(view)` | What each of them says about the view |
 | `chernobog_symbolic_cancel(view)` | Nothing. The work ends, and what is there stays |
@@ -107,6 +108,16 @@ for line in ask("chernobog_symbolic_lines(%d)" % view)["lines"]:
     print("    " * line["indent"] + "".join(token[1] for token in line["tokens"]))
 ask("chernobog_symbolic_close(%d)" % view)
 ```
+
+### Find a line
+
+`chernobog_symbolic_find` searches the newest text. Its answer has `version`, and `line`, which
+is null when there is none. The options are one of these two:
+
+| Option | Finds |
+|---|---|
+| `address` | The first line that comes from this instruction. When the text leaves it out, it is that of the closest instruction before it |
+| `text` | The first line with this text, and with `backward` the last one. `from` is the number of the line where the search begins, which is a result, too. Large and small letters from A to Z are the same |
 
 ### Labels
 

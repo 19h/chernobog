@@ -23,6 +23,7 @@ add_library(
     memory/rules.cpp
     print/assumed.cpp
     print/expression.cpp
+    print/find.cpp
     print/names.cpp
     print/outline.cpp
     print/paths.cpp

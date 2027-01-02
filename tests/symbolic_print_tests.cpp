@@ -1,6 +1,7 @@
 // The text of models: conditions and loops in each other, compared by execution with the ways
 // that they stand for, and expressions, which are read again and calculated.
 #include "symbolic/print/expression.hpp"
+#include "symbolic/print/find.hpp"
 #include "symbolic/print/structure.hpp"
 #include "symbolic_text.hpp"
 
@@ -873,6 +874,56 @@ void test_expressions(size_t count)
               "expressions with " + notation + ": only " + std::to_string(number));
     std::cout << "expressions: " << count << " with " << letters << " letters\n";
 }
+
+void test_places()
+{
+    using Kind = Token::Kind;
+    Text text;
+    const auto add = [&](std::optional<uint64_t> address, std::vector<Token> tokens)
+    {
+        Line line;
+        line.tokens = std::move(tokens);
+        line.address = address;
+        text.lines.push_back(std::move(line));
+    };
+    const auto find = [&](const std::string &words, size_t from, bool is_backward = false)
+    { return find_line(text, words, from, is_backward); };
+    check(!find_line(text, 0x10) && !find("a", 0) && !find("a", 0, true), "a text without lines");
+
+    add(std::nullopt, {{Kind::comment, "// Assumed"}});
+    add(0x10, {{Kind::type, "u64"}, {Kind::plain, " "}, {Kind::name, "Start"}});
+    add(0x10, {{Kind::variable, "v1"}});
+    add(0x30, {{Kind::variable, "v1"}, {Kind::plain, " = "}, {Kind::name, "stop"}});
+    add(std::nullopt, {{Kind::plain, "}"}});
+    add(0x20, {{Kind::keyword, "return"}});
+    add(0x30, {{Kind::name, "\xc3\x84pfel"}});
+
+    struct Place
+    {
+        uint64_t address;
+        std::optional<size_t> line;
+    };
+    // An instruction that the text leaves out belongs to the one before it.
+    for (const Place &each :
+         {Place{0xf, std::nullopt}, Place{0x10, 1}, Place{0x1f, 1}, Place{0x20, 5}, Place{0x2f, 5},
+          Place{0x30, 3}, Place{~uint64_t(0), 3}})
+        check(find_line(text, each.address) == each.line,
+              "the line for the address " + std::to_string(each.address));
+
+    using Found = std::optional<size_t>;
+    check(find("st", 0) == Found(1) && find("st", 2) == Found(3) && !find("st", 4), "words below");
+    check(find("st", 6, true) == Found(3) && find("st", 2, true) == Found(1) &&
+              !find("st", 0, true),
+          "words above");
+    check(find("v1", 2) == Found(2) && find("v1", 2, true) == Found(2), "the same line");
+    check(find("START", 0) == Found(1) && find("u64 start", 0) == Found(1) &&
+              find("\xc3\x84PFEL", 0) == Found(6) && !find("\xc3\xa4pfel", 0),
+          "large and small letters");
+    check(!find("", 0) && !find("", 3, true), "no words");
+    check(!find("v1", 7) && find("v1", 100, true) == Found(3) && find("}", 4) == Found(4) &&
+              find("\xc3", 6) == Found(6),
+          "the last line, and lines behind it");
+}
 } // namespace
 
 int main(int count, char **arguments)
@@ -880,6 +931,7 @@ int main(int count, char **arguments)
     const size_t size = count > 1 ? std::stoul(arguments[1]) : 3000;
     test_structure(size);
     test_expressions(10 * size);
+    test_places();
     std::cout << (failures == 0 ? "print tests passed\n" : "print tests failed\n");
     return failures == 0 ? 0 : 1;
 }

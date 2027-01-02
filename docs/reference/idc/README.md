@@ -121,6 +121,7 @@ is not, they fail as described above.
 | `chernobog_symbolic_close(view)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_code(ea, options)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_evidence(view)` | [Formulas](symbolic.md) |
+| `chernobog_symbolic_find(view, options)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_label(view, options)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_lines(view, options)` | [Formulas](symbolic.md) |
 | `chernobog_symbolic_open(ea, options)` | [Formulas](symbolic.md) |

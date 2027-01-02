@@ -8,6 +8,7 @@
 
 #include "../symbolic/code/text.hpp"
 #include "../symbolic/ida/views.hpp"
+#include "../symbolic/print/find.hpp"
 #include "../symbolic/recordings/view_labels.hpp"
 #include "../trace/ida/desk.hpp"
 #include "../trace/options.hpp"
@@ -339,6 +340,29 @@ void list_lines(uint64_t number, trace::Options &given, Value &answer)
     answer.set("lines", std::move(lines));
 }
 
+// The line of the newest text for an address, or the next one with some words.
+void find_place(uint64_t number, trace::Options &given, Value &answer)
+{
+    const std::optional<uint64_t> address = given.number("address");
+    const std::optional<std::string> words = given.text("text");
+    if (address.has_value() == words.has_value())
+        throw std::invalid_argument("either \"address\" or \"text\" has to tell what to find");
+    const bool is_backward = words && given.flag("backward");
+    const std::optional<uint64_t> from = words ? given.number("from") : std::nullopt;
+    given.finish();
+    symbolic::OpenView &view = symbolic::find_view(number);
+    const symbolic::ViewJob::Shown *shown = view.job().shown();
+    std::optional<size_t> line;
+    if (shown && address)
+        line = symbolic::find_line(shown->text, *address);
+    else if (shown)
+        line = symbolic::find_line(
+            shown->text, *words, size_t(from.value_or(is_backward ? shown->text.lines.size() : 0)),
+            is_backward);
+    answer.set("version", Value::number(view.version()));
+    answer.set("line", line ? Value::number(*line) : Value());
+}
+
 // Those that somebody has named, or all that can be used. `omitted` says why others are missing.
 std::vector<trace::NumberedRecording>
 choose_recordings(const std::optional<std::vector<uint64_t>> &chosen,
@@ -520,6 +544,9 @@ const idc_entry_t symbolic_entries[] = {
      "The steps of every machine instruction of a function, as text", true},
     {"chernobog_symbolic_evidence", answer<describe_evidence>, args_number,
      "chernobog_symbolic_evidence(view)", "What the recordings say about a view"},
+    {"chernobog_symbolic_find", answer_with<find_place>, args_number_options,
+     "chernobog_symbolic_find(view, options)",
+     "The line of a view for an address, or the next one with some words", true},
     {"chernobog_symbolic_label", answer_with<label_view>, args_number_options,
      "chernobog_symbolic_label(view, options)",
      "Find out which lines of a view were recorded, and which are only possible", true},

@@ -88,6 +88,13 @@ class View:
                 addresses.append(line["address"])
         return text, addresses
 
+    def find(self, **options):
+        answer, used = ask(
+            "chernobog_symbolic_find(%d, %s)" % (self.number, json.dumps(json.dumps(options)))
+        )
+        self.longest = max(self.longest, used)
+        return answer
+
     def close(self):
         answer, used = ask("chernobog_symbolic_close(%d)" % self.number)
         check("error" not in answer, "%s can be closed" % self.name)
@@ -124,6 +131,7 @@ def test_functions(functions, at_once):
                 continue
             check("problem" not in view.status, "%s: %s" % (view.name, view.status.get("problem")))
             text, addresses = view.read()
+            test_find(view, text, addresses)
             waited, used = ask("chernobog_symbolic(%#x)" % view.address)
             check(waited["addresses"] == addresses, "%s has the same addresses" % view.name)
             # A limit for the time can leave out different things.
@@ -146,6 +154,44 @@ def test_functions(functions, at_once):
                 }
             )
     return report
+
+
+def nearest_line(addresses, address):
+    """The first line of an instruction, or of the last one before it."""
+    known = [each for each in addresses if each is not None and each <= address]
+    return addresses.index(max(known)) if known else None
+
+
+def test_find(view, text, addresses):
+    """Places in a text are those that somebody finds who reads all of it."""
+    numbers = [None if each is None else int(each, 16) for each in addresses]
+    heads = list(idautils.FuncItems(view.address))
+    for address in [0, *heads[:: len(heads) // 50 + 1], ida_idaapi.BADADDR]:
+        found = view.find(address="%#x" % address)
+        check(
+            found["line"] == nearest_line(numbers, address)
+            and found["version"] == view.status["version"],
+            "%s: the line for %#x is %s" % (view.name, address, found),
+        )
+    small = [line.lower() for line in text]
+    for words in ("return", "RETURN", "v1 = ", view.name, "no such words"):
+        lines = [number for number, line in enumerate(small) if words.lower() in line]
+        for start in (0, len(text) // 2, len(text) - 1):
+            below = next((line for line in lines if line >= start), None)
+            above = next((line for line in reversed(lines) if line <= start), None)
+            found = [
+                view.find(text=words, backward=backward, **{"from": start})["line"]
+                for backward in (False, True)
+            ]
+            check(
+                found == [below, above],
+                "%s: %s from line %d is in %s" % (view.name, words, start, found),
+            )
+        ends = [view.find(text=words)["line"], view.find(text=words, backward=True)["line"]]
+        check(
+            ends == [lines[0] if lines else None, lines[-1] if lines else None],
+            "%s: the first and the last %s are in %s" % (view.name, words, ends),
+        )
 
 
 def size_of(function):
@@ -174,9 +220,21 @@ def test_answers(functions):
     first.look()
     check(not first.status["cancelled"] and first.status["lines"], "nothing was missing")
     first.close()
-    for what in ("status", "lines", "cancel", "close"):
+    for options in (
+        {},
+        {"address": "0x10", "text": "a"},
+        {"address": "0x10", "from": 1},
+        {"address": "0x10", "backward": True},
+        {"text": 5},
+        {"text": "a", "form": 1},
+    ):
+        answer = second.find(**options)
+        check(answer.get("error", {}).get("code") == "invalid", "options of a search: %s" % options)
+    check(second.find(text="")["line"] is None, "no words")
+    for what in ("status", "lines", "cancel", "close", "find"):
         for number in (first.number, 0, second.number + (1 << 32)):
-            answer = ask("chernobog_symbolic_%s(%d)" % (what, number))[0]
+            more = ', "{\\"text\\": \\"a\\"}"' if what == "find" else ""
+            answer = ask("chernobog_symbolic_%s(%d%s)" % (what, number, more))[0]
             check(
                 answer.get("error", {}).get("code") == "invalid",
                 "%s of no view %d" % (what, number),

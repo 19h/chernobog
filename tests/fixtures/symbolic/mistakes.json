@@ -2910,5 +2910,40 @@
     "old": "        options.results = results_;",
     "new": "",
     "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the line of an address is the last one that is not behind it",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "(!best || *here > *text.lines[*best].address)",
+    "new": "(!best || *here >= *text.lines[*best].address)",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "only an instruction that the text has leads to a line",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "*here <= address",
+    "new": "*here == address",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a search distinguishes large and small letters",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "            each = char(each - 'A' + 'a');",
+    "new": "            each = char(each);",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a search does not come to the first and the last line",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "        if (at == (is_backward ? 0 : count - 1))",
+    "new": "        if (at == (is_backward ? 1 : count - 2))",
+    "tests": ["chernobog_symbolic_print_tests"]
+  },
+  {
+    "name": "a search goes in the other direction",
+    "file": "src/symbolic/print/find.cpp",
+    "old": "is_backward ? --at : ++at",
+    "new": "is_backward ? ++at : ++at",
+    "tests": ["chernobog_symbolic_print_tests"]
   }
 ]
