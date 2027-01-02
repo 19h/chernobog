@@ -1017,22 +1017,22 @@
   {
     "name": "only the last recording counts for a label",
     "file": "src/symbolic/recordings/labels.cpp",
-    "old": "            entry.count += best->count;",
-    "new": "            entry.count = best->count;",
+    "old": "        result.count += best->count;",
+    "new": "        result.count = best->count;",
     "tests": ["chernobog_symbolic_function_tests"]
   },
   {
     "name": "a label has the event of another recording",
     "file": "src/symbolic/recordings/labels.cpp",
-    "old": "                entry.event = best->first;",
-    "new": "                entry.event = 0;",
+    "old": "            result.event = best->first;",
+    "new": "            result.event = 0;",
     "tests": ["chernobog_symbolic_function_tests"]
   },
   {
     "name": "a block has the worst label of the ways to it",
-    "file": "src/symbolic/recordings/labels.cpp",
-    "old": "            label = std::min(label, entry.label);",
-    "new": "            label = entry.label;",
+    "file": "src/symbolic/recordings/results.cpp",
+    "old": "        if (each->label < result.label ||",
+    "new": "        if (result.label == Label::impossible || each->label > result.label ||",
     "tests": ["chernobog_symbolic_function_tests"]
   },
   {
@@ -2235,8 +2235,8 @@
   {
     "name": "a way that is impossible is called unknown",
     "file": "src/symbolic/recordings/labels.cpp",
-    "old": "        if (entry.count == 0 && !description.is_impossible(way))",
-    "new": "        if (entry.count == 0)",
+    "old": "    else if (description.is_impossible(way))\n        result.label = Label::impossible;\n",
+    "new": "",
     "tests": ["chernobog_symbolic_function_tests"]
   },
   {
@@ -2307,6 +2307,279 @@
     "file": "src/symbolic/work/view_job.cpp",
     "old": "    shown->text.variables.clear();\n",
     "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a node stands for ways that no longer lead to it",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "        correct_copied_ways();\n        keep_used_variables();",
+    "new": "        keep_used_variables();",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody knows how often joined conditions hold",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "                    way.of = each.of;",
+    "new": "                    way.of.clear();",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a way stands for the next one, too",
+    "file": "src/symbolic/print/tidy.cpp",
+    "old": "            way.values.clear();\n        way.target = after.target;",
+    "new": "            way.values.clear();\n        way.of.insert(way.of.end(), after.of.begin(), after.of.end());\n        way.target = after.target;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a hidden condition stands for no way",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                for (const ModelEdge &edge : here.edges)\n                    way.of.push_back({node, edge.way});",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "blocks that a hidden condition passes keep all of their ways",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                    result_.passed.insert(node);\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop that does nothing is left in every round",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                way.of = {{next.node, edge.way}};",
+    "new": "                for (const ModelEdge &each : here.edges)\n                    way.of.push_back({node, each.way});",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "what a loop that does nothing calculates is calculated in every round",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "            if (next.way)\n                result_.idle_loops.emplace(node, way.of[0]);\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a hidden condition behind another one passes nothing",
+    "file": "src/symbolic/print/outline.cpp",
+    "old": "                        open.push_back(node);\n                }\n            }",
+    "new": "                        continue;\n                }\n            }",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a program ran where the database has it",
+    "file": "src/symbolic/recordings/recorded_calls.cpp",
+    "old": "        return mapping_.find_address(\n            part_->place.lane, part_->lane_event + position,\n            stay == part_->stays.end() ? std::nullopt : stay->setting.space, recorded);",
+    "new": "        return recorded;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "an address in a single instruction is the one of the database",
+    "file": "src/symbolic/recordings/translation_check.cpp",
+    "old": "                return mapping_.find_recorded(execution, {space_at(at), {}}, address)\n                    .value_or(address);",
+    "new": "                return address;",
+    "tests": ["chernobog_symbolic_translation_tests"]
+  },
+  {
+    "name": "a function that begins with a loop is called in every round",
+    "file": "src/symbolic/work/label_job.cpp",
+    "old": "    if (line.is_start)\n        return labels.start;",
+    "new": "    if (line.is_start)\n        return labels.nodes.at(0);",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a statement is executed as often as the first one",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "                   statement.block);",
+    "new": "                   0);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody knows how often a variable gets its next value",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            add(indent, std::move(left), address_of_end(shape.node)).ways =\n                list_model_ways(shape.node, shape.ways[0]);",
+    "new": "            add(indent, std::move(left), address_of_end(shape.node));",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody knows how often a jump is taken",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            if (before && before->kind == Shape::Kind::way)",
+    "new": "            if (false)",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "a loop is executed as often as the function",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "            give_block(line, outline_.nodes[node].block);",
+    "new": "            give_block(line, 0);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody knows how often a result is given back",
+    "file": "src/symbolic/print/writer.cpp",
+    "old": "add(indent, std::move(other), address).ways = list_model_ways(shape.node, ways);",
+    "new": "add(indent, std::move(other), address);",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "the first call of a function is at the start of the recording",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "    check.first = all.front();\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "only the last recording counts for the start of a function",
+    "file": "src/symbolic/recordings/labels.cpp",
+    "old": "        start.count += check->calls;",
+    "new": "        start.count = check->calls;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the start of a function is certain before somebody looks for calls",
+    "file": "src/symbolic/recordings/labels.cpp",
+    "old": "    start.is_uncertain = start.count == 0 && !has_all;",
+    "new": "    start.is_uncertain = false;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a recording that cannot be used makes the start uncertain",
+    "file": "src/symbolic/recordings/labels.cpp",
+    "old": "        has_all &= check || !evidence[number].ways;",
+    "new": "        has_all &= check != nullptr;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "only the last way counts for a line",
+    "file": "src/symbolic/recordings/results.cpp",
+    "old": "            result.count += each->count;",
+    "new": "            result.count = each->count;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a line has the event of its first way",
+    "file": "src/symbolic/recordings/results.cpp",
+    "old": "            if (result.count == 0 ||\n                std::pair(each->recording, each->event) < std::pair(result.recording, result.event))",
+    "new": "            if (result.count == 0)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a line is counted exactly although one of its ways is not",
+    "file": "src/symbolic/recordings/results.cpp",
+    "old": "            is_exact &= each->is_exact;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a line is counted exactly although another way can have been taken",
+    "file": "src/symbolic/recordings/results.cpp",
+    "old": "        is_exact &= !each->is_uncertain;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a line has an input that needs results although another one does not",
+    "file": "src/symbolic/recordings/results.cpp",
+    "old": "(each->label == result.label && is_better)",
+    "new": "false",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a line of several ways has the label of the first one",
+    "file": "src/symbolic/work/label_job.cpp",
+    "old": "        ways.push_back(&labels.ways.at(way));",
+    "new": "        if (ways.empty())\n            ways.push_back(&labels.ways.at(way));",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "labels do not tell which recording they are from",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "            result_.recordings[at].number = recordings_[at].number;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "nobody hears that a recording is of another program",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "            throw std::runtime_error(\"nobody knows where the program is in the recording\");",
+    "new": "            return;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a recording with a problem ends the work with the others",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "            result_.recordings[at].problem = error.what();",
+    "new": "            result_.recordings[at].problem = error.what();\n            throw;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the first labels come after all calls were followed",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "        publish(ViewLabels::Stage::counted);\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "nobody hears that a recording refutes a proof",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "        result_.recordings[at].refuted = ways_[at]->refuted;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "calls are chosen without the ways that the recording has",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "        options.ways = &*ways_[at];\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the search for inputs goes on after the work was cancelled",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "        search.deadline = deadline_;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "labels of cancelled work are taken",
+    "file": "src/symbolic/work/label_job.cpp",
+    "old": "                     if (deadline.is_cancelled())\n                         return;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "labels of earlier work are taken after other work began",
+    "file": "src/symbolic/work/label_job.cpp",
+    "old": "    next_.reset();\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a problem of earlier labels stays",
+    "file": "src/symbolic/work/label_job.cpp",
+    "old": "    problem_.clear();\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "nobody tells why there are no labels",
+    "file": "src/symbolic/work/label_job.cpp",
+    "old": "            problem = error.what();",
+    "new": "            static_cast<void>(error);",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "the terms do not know when labels are cancelled",
+    "file": "src/symbolic/work/label_job.cpp",
+    "old": "            view_->description.model->terms.deadline = deadline;\n",
+    "new": "",
+    "tests": ["chernobog_symbolic_job_tests"]
+  },
+  {
+    "name": "a view is given away before its text was taken",
+    "file": "src/symbolic/work/view_job.cpp",
+    "old": "    return is_working_ || next_ ? nullptr",
+    "new": "    return is_working_ ? nullptr",
     "tests": ["chernobog_symbolic_job_tests"]
   }
 ]

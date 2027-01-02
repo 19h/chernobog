@@ -36,8 +36,15 @@ struct Line
     std::optional<uint64_t> address;
     // The statement: a node of the outline, and the place in its list.
     std::optional<std::pair<uint32_t, uint32_t>> statement;
-    // The ways of the model that lead into the lines below it, or that the line takes.
+    // The ways of the model that lead into the lines below it, or that execution takes when it
+    // comes to this line. Each time, it takes exactly one of them.
     std::vector<Ways::Way> ways;
+    // Without ways: the node of the model that is executed each time when this line is. In the
+    // first line of a loop, this is also so when a `goto` leads behind it.
+    std::optional<uint32_t> node;
+    // The line with the name of the function. It has neither ways nor a node, because it belongs
+    // to the start, to which execution comes once for each call.
+    bool is_start = false;
 };
 
 struct Text

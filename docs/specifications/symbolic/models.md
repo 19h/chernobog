@@ -328,8 +328,12 @@ Each way has one of four labels:
 | `unknown` | Neither of them, with the reason |
 | `impossible` | Z3 has proved it. Only a model that is [not complete](#when-the-time-is-over) still has such a way. A recorded call that takes it refutes the model |
 
-A block has the best label of the ways that lead to it. The start of the function is recorded
-when one of its calls is.
+A block has the best label of the ways that lead to it, and it was recorded as often as all of
+them together. The start of the function is recorded when one of its calls is. Without a
+recorded call it is `proved`, because anybody can call the function.
+
+A label is uncertain when a recording can have the way but does not tell, because its addresses
+are those of another way. [Lines of the text](text.md#labels-of-lines) have labels, too.
 
 ## Proof and assumptions
 
@@ -411,7 +415,7 @@ when the called functions can return them.
 | Recorded calls | `src/symbolic/recordings/recorded_calls.cpp` |
 | Their comparison with a model | `src/symbolic/recordings/function_check.cpp` |
 | Recorded ways | `src/symbolic/recordings/recorded_ways.cpp` |
-| Labels | `src/symbolic/recordings/labels.cpp` |
+| Labels | `src/symbolic/recordings/labels.cpp`, and `src/symbolic/recordings/view_labels.cpp` for a view |
 | Test with recordings | `chernobog.symbolic_functions`. The option `--missed` lists changed steps whose model does not contradict a recording. `chernobog_symbolic_check --models` compares [other programs](../../development/testing.md#models-of-functions-against-recordings) |
 | Test | `chernobog.symbolic_explore`. The option `--long` tries 100,000 random functions, and files or directories with [stored functions](steps.md) are compared the same way. `--show FILE` writes a model. `--time` only makes them and tells how long it took, with `--describe` also without what is impossible. `--questions` after that tells how long each question took, and how it was answered. `--witnesses COUNT` searches inputs for the ways of so many random functions, and `--show-witnesses SEED` tells for one of them which way has none |
 | Test with sources | `chernobog.symbolic_samples`, for [`samples.c`](../../../tests/fixtures/symbolic/README.md) |

@@ -11,6 +11,8 @@ database, except for [a note of Hex-Rays](../../specifications/symbolic/steps.md
 | `chernobog_symbolic_open(ea, options)` | The number of a view, which has the same text when it is ready. The work goes on [in the background](#in-the-background) |
 | `chernobog_symbolic_status(view)` | How far the view is |
 | `chernobog_symbolic_lines(view, options)` | Some of its lines, in parts with their kinds |
+| `chernobog_symbolic_label(view, options)` | Which recordings are used to find [labels](#labels) for the lines of a view: recorded, proved or unknown |
+| `chernobog_symbolic_evidence(view)` | What each of them says about the view |
 | `chernobog_symbolic_cancel(view)` | Nothing. The work ends, and what is there stays |
 | `chernobog_symbolic_close(view)` | Nothing. The view is forgotten |
 | `chernobog_symbolic_code(ea, options)` | The [steps](../../specifications/symbolic/steps.md) of every machine instruction of the function, as text in JSON |
@@ -76,12 +78,14 @@ somebody has to call `chernobog_symbolic_status` again and again. Each call look
 | `version` | How many texts there were. It is `0` before the first one |
 | `detail`, `lines` | Of the newest text: what it is, and how many lines it has. Null before the first one |
 | `problem`, `milliseconds` | As above. `total` is missing before the first text |
+| `labels` | How far the [labels](#labels) are. Null when nobody wants them |
 
 A function that takes longer than the option `patience` gets a quick text first. The full one
 replaces it.
 
 `chernobog_symbolic_lines` returns the lines `from` up to `from + count` of the newest text,
-10,000 at most, with its `version`. Each line has `indent`, `address` or null, and `tokens`. A
+10,000 at most, with its `version`. Each line has `indent`, `address` or null, and `tokens`, and
+it can have a [`label`](#labels). A
 token is a list with its kind, its text and, for something in the program, its address. The
 kinds are `plain`, `keyword`, `type`, `number`, `variable`, `name`, `field`, `label` and
 `comment`.
@@ -101,6 +105,83 @@ while ask("chernobog_symbolic_status(%d)" % view)["working"]:
 ask("chernobog_symbolic_status(%d)" % view)
 for line in ask("chernobog_symbolic_lines(%d)" % view)["lines"]:
     print("    " * line["indent"] + "".join(token[1] for token in line["tokens"]))
+ask("chernobog_symbolic_close(%d)" % view)
+```
+
+### Labels
+
+`chernobog_symbolic_label` compares a view with the
+[recordings](../../guides/recordings/README.md) that are attached, and returns at once. The work
+begins when the last text of the view is there. It changes nothing in the text. Another call
+begins again, for example when another recording was attached.
+
+| Option | Effect |
+|---|---|
+| `recordings` | A list with the numbers of those to use. When it is missing, these are all that fit to the database. `[]` leaves only what can be proved |
+| `calls` | How many calls are followed in each recording, when they show all of its ways. 16 when it is missing |
+| `limit` | After how many milliseconds the search for inputs ends. 2,000 when it is missing |
+
+The answer has `recordings`, the numbers of those that are used, and `omitted`, with the reason
+for each one that is not. A number in the option that cannot be used is an error.
+
+`labels` in the answer of `chernobog_symbolic_status` has these members:
+
+| Name | Contents |
+|---|---|
+| `working` | Whether other labels can still come |
+| `version` | How often there were others. `label_version` in the answer of `chernobog_symbolic_lines` is the same number |
+| `stage` | `counted`: the addresses in the recordings were compared. `followed`: recorded calls were followed, too. `searched`: everything is there. Null before the first one |
+| `problem` | Only when something went wrong |
+
+Each line that execution can come to has a `label` then. A bracket has none. For a condition, it
+is the one of the lines below it.
+
+| `label` | Other members |
+|---|---|
+| `recorded` | `count`: how often. `exact` is `false` when it can be more often. `recording` and `event`: the first time, for [`chernobog_trace_events`](recordings.md#contents) and others |
+| `proved` | No recording has it, and there is an input with which the function comes there. `needs_results` is `true` when called functions have to return certain values for that. Nobody knows whether they can |
+| `unknown` | `reason`: `limit`, `no path` or `undecided`, as for [ways](../../specifications/symbolic/models.md#inputs-that-take-a-way). It is missing before the stage `searched`, because nobody has looked |
+| `impossible` | Only in a view that is not complete |
+
+`uncertain` is `true` when a recording can have it, but does not tell. An example is the start of
+the function before its calls were followed.
+
+`chernobog_symbolic_evidence` has `version` and `stage` as above, the label of the `start`, in
+`ways` how many ways of the [model](../../specifications/symbolic/models.md) have each label, and
+`recordings`. Each of those has the number `recording`, and:
+
+| Name | Contents |
+|---|---|
+| `calls`, `followed`, `complete` | Recorded calls, how many of them were followed, and how many to their end |
+| `instructions`, `left_out` | Of the followed calls. The steps from one instruction to another that none of them shows |
+| `equal`, `wrong` | How many values are equal to those of the view, and how many calls contradict it |
+| `problems` | The first contradictions, with `event`, `place`, and the values `recorded` and `calculated` |
+| `refuted_steps` | Steps that the view calls impossible, with `from`, `to`, `count` and `event` |
+| `refuted_assumptions` | What the view assumes and is not so, with `text` and `event`. Nothing is said about the rest of such a call |
+| `not_compared` | Values that could not be compared, with `place`, `reason`, `count` and `event` |
+| `ends` | Why calls were not followed any longer, and how often |
+| `problem` | Why the recording was not used, or only a part of it. The other members can be missing then |
+
+[Models](../../specifications/symbolic/models.md#comparison-with-recorded-calls) explains the
+comparison. This prints the lines of a view that no recording shows:
+
+```python
+import json, time, idc
+
+def ask(text):
+    return json.loads(idc.eval_idc(text))
+
+view = ask("chernobog_symbolic_open(%#x)" % idc.here())["view"]
+ask("chernobog_symbolic_label(%d)" % view)
+while True:
+    status = ask("chernobog_symbolic_status(%d)" % view)
+    if not status["working"] and not status["labels"]["working"]:
+        break
+    time.sleep(0.02)
+for line in ask("chernobog_symbolic_lines(%d)" % view)["lines"]:
+    label = line.get("label", {}).get("label", "recorded")
+    if label != "recorded":
+        print("%-8s" % label, "".join(token[1] for token in line["tokens"]))
 ask("chernobog_symbolic_close(%d)" % view)
 ```
 

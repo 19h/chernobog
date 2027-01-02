@@ -232,7 +232,7 @@ class TextWriter
         for (Term term : others)
             add_parameter(expressions_.type_of(term), given_names_.at(term));
         tokens.push_back(plain(")"));
-        add(0, std::move(tokens), code_.start);
+        add(0, std::move(tokens), code_.start).is_start = true;
         add(0, {plain("{")});
         // Large ones first.
         std::map<std::pair<uint32_t, std::string>, std::vector<Term>> by_type;
@@ -313,7 +313,17 @@ class TextWriter
             break;
         }
         tokens.push_back(plain(";"));
-        add(indent, std::move(tokens), address_of(statement.block, statement.step));
+        give_block(add(indent, std::move(tokens), address_of(statement.block, statement.step)),
+                   statement.block);
+    }
+    // The line is executed as often as the outline comes to the block.
+    void give_block(Line &line, uint32_t block) const
+    {
+        const auto loop = outline_.idle_loops.find(block);
+        if (loop == outline_.idle_loops.end())
+            line.node = block;
+        else
+            line.ways = {loop->second};
     }
 
     std::vector<Token> write_target(Term target, const std::string &name) const
@@ -347,9 +357,9 @@ class TextWriter
 
     // All variables of the target get their values at once. Here, each one is written before
     // those that it reads are changed.
-    void write_values(std::vector<std::pair<Term, Term>> values, uint32_t indent,
-                      std::optional<uint64_t> address)
+    void write_values(const Shape &shape, uint32_t indent)
     {
+        std::vector<std::pair<Term, Term>> values = values_of(shape.node, shape.ways[0]);
         values.erase(std::remove_if(values.begin(), values.end(), [&](const auto &each)
                                     { return each.first == each.second || in_header(each.first); }),
                      values.end());
@@ -399,7 +409,8 @@ class TextWriter
             left.push_back(plain(" = "));
             append(left, std::move(right));
             left.push_back(plain(";"));
-            add(indent, std::move(left), address);
+            add(indent, std::move(left), address_of_end(shape.node)).ways =
+                list_model_ways(shape.node, shape.ways[0]);
         }
     }
     bool in_header(Term variable) const
@@ -473,11 +484,18 @@ class TextWriter
                     size_t to = ~size_t(0))
     {
         for (size_t at = from; at < std::min(to, shapes.size()); ++at)
-            write_shape(shapes[at], indent);
+            write_shape(shapes[at], at == 0 ? nullptr : &shapes[at - 1], indent);
     }
 
-    void write_shape(const Shape &shape, uint32_t indent)
+    // `before` is the one before it in its list.
+    void write_shape(const Shape &shape, const Shape *before, uint32_t indent)
     {
+        const auto add_jump = [&](std::vector<Token> tokens)
+        {
+            Line &line = add(indent, std::move(tokens));
+            if (before && before->kind == Shape::Kind::way)
+                line.ways = list_model_ways(before->node, before->ways[0]);
+        };
         t_.deadline.check();
         switch (shape.kind)
         {
@@ -498,29 +516,29 @@ class TextWriter
             write_choice(shape, indent, shape.parts.size());
             break;
         case Shape::Kind::way:
-            write_values(values_of(shape.node, shape.ways[0]), indent, address_of_end(shape.node));
+            write_values(shape, indent);
             break;
         case Shape::Kind::loop:
             write_loop(shape, indent);
             break;
         case Shape::Kind::again:
-            add(indent, {keyword("continue"), plain(";")});
+            add_jump({keyword("continue"), plain(";")});
             break;
         case Shape::Kind::leave_loop:
-            add(indent, {keyword("break"), plain(";")});
+            add_jump({keyword("break"), plain(";")});
             break;
         case Shape::Kind::go:
-            add(indent, {keyword("goto"),
-                         plain(" "),
-                         {Token::Kind::label, "L" + std::to_string(shape.node)},
-                         plain(";")});
+            add_jump({keyword("goto"),
+                      plain(" "),
+                      {Token::Kind::label, "L" + std::to_string(shape.node)},
+                      plain(";")});
             ++result_.jumps;
             break;
         case Shape::Kind::leave:
             write_leave(shape, indent);
             break;
         case Shape::Kind::stop:
-            add(indent, {keyword("stop"), plain(";")});
+            add(indent, {keyword("stop"), plain(";")}).node = outline_.nodes[shape.node].block;
             break;
         }
     }
@@ -664,7 +682,8 @@ class TextWriter
         const Term counter = is_named ? nullptr : find_counter(node);
         if (leaving == ~size_t(0) && !counter && is_left_at_end(loop))
         {
-            add(indent, {keyword("do"), plain(" {")}, address_of_end(node));
+            give_block(add(indent, {keyword("do"), plain(" {")}, address_of_end(node)),
+                       outline_.nodes[node].block);
             write_list(body, 0, indent + 1, body.size() - 2);
             const Shape &choice = body[body.size() - 2];
             const size_t stays = choice.parts[0].empty() ? 0 : 1;
@@ -722,7 +741,10 @@ class TextWriter
             write_list(body, 2, indent + 1);
         }
         else
+        {
+            give_block(line, outline_.nodes[node].block);
             write_list(body, 0, indent + 1);
+        }
         add(indent, {plain("}")});
     }
 
@@ -757,7 +779,7 @@ class TextWriter
                                          plain(" = ")};
                 append(other, expressions_.write(value));
                 other.push_back(plain(";"));
-                add(indent, std::move(other), address);
+                add(indent, std::move(other), address).ways = list_model_ways(shape.node, ways);
             }
             else if (!way.jump)
             {

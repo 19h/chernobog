@@ -179,6 +179,8 @@ struct Trace
         uint32_t block = 0;
         std::vector<MaybeNumber> registers;
         Snapshot::Pointer memory;
+        // As in `Ways::Way`. Nothing when the function ends without a way.
+        std::optional<uint32_t> way;
     };
     struct Called
     {
@@ -383,9 +385,14 @@ inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size
         world.memory = std::make_shared<Snapshot>(visit.memory);
         trace.visits.push_back(std::move(visit));
         trace.real_visits += subject.is_real(block);
+        const std::vector<Block::Target> &targets = subject.code.blocks[block].targets;
         if (outcome.kind == Outcome::Kind::instruction)
         {
             block = uint32_t(outcome.next / 2);
+            trace.visits.back().way = uint32_t(std::find_if(targets.begin(), targets.end(),
+                                                            [&](const Block::Target &target)
+                                                            { return target.block == block; }) -
+                                               targets.begin());
             continue;
         }
         trace.is_unknown = outcome.kind == Outcome::Kind::unknown;
@@ -394,7 +401,6 @@ inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size
             break;
         // To a block that somebody found, or somewhere else.
         const Code &code = subject.code;
-        const std::vector<Block::Target> &targets = code.blocks[block].targets;
         const auto next = std::find_if(
             targets.begin(), targets.end(),
             [&](const Block::Target &target)
@@ -404,8 +410,10 @@ inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size
         if (next == targets.end())
         {
             trace.next = outcome.next;
+            trace.visits.back().way = Ways::Way::leaves;
             break;
         }
+        trace.visits.back().way = uint32_t(next - targets.begin());
         block = next->block;
     }
     return trace;

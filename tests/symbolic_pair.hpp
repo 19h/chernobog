@@ -48,29 +48,52 @@ inline std::vector<Code> read_functions(const std::filesystem::path &directory)
 
 struct PairRecording
 {
-    std::unique_ptr<trace::Store> store;
+    std::shared_ptr<const trace::Store> store;
     std::unique_ptr<trace::Mapping> mapping;
 };
 
-// A program at 0x200000, with its SHA-256 and how many bytes it has in the database.
+// With its SHA-256 and how many bytes it has in the database. The recordings have it at 0x200000.
 struct Program
 {
     std::string name, digest;
-    uint64_t size = 0;
+    uint64_t size = 0, base = 0x200000;
 };
+inline const Program pair_program = {
+    "pair", "5f97349ed88698691137d35b08911faa11906e6fd05d5ba49c5af7b51f11376a", 0x23f0};
 
-inline std::vector<PairRecording> open_recordings(
-    const std::filesystem::path &directory,
-    const std::vector<std::string> &names = {"pair-a.rxt", "pair-b.rxt"},
-    const Program &program = {
-        "pair", "5f97349ed88698691137d35b08911faa11906e6fd05d5ba49c5af7b51f11376a", 0x23f0})
+// The same function in a database that has the program somewhere else.
+inline Code move_code(Code code, uint64_t distance)
+{
+    code.is_fixed = false;
+    code.start += distance;
+    for (Block &block : code.blocks)
+    {
+        for (Mark &mark : block.marks)
+            mark.address += distance;
+        for (Step &step : block.steps)
+            if (step.op == Op::address)
+                step.value += distance;
+    }
+    for (Constant &constant : code.constants)
+    {
+        constant.address += distance;
+        for (auto &pointer : constant.pointers)
+            pointer.second += distance;
+    }
+    return code;
+}
+
+inline std::vector<PairRecording>
+open_recordings(const std::filesystem::path &directory,
+                const std::vector<std::string> &names = {"pair-a.rxt", "pair-b.rxt"},
+                const Program &program = pair_program)
 {
     std::vector<PairRecording> recordings;
     for (const std::string &name : names)
     {
         PairRecording recording;
         recording.store =
-            std::make_unique<trace::Store>(trace::MappedFile::open((directory / name).string()));
+            std::make_shared<trace::Store>(trace::MappedFile::open((directory / name).string()));
         trace::DatabaseImage image;
         image.format = trace::rxt::ImageFormat::elf;
         image.name = program.name;
@@ -78,12 +101,28 @@ inline std::vector<PairRecording> open_recordings(
         image.digest.emplace();
         std::copy(digest.begin(), digest.end(), image.digest->begin());
         image.isas = {trace::rxt::Isa::x86_64};
-        image.base = 0x200000;
+        image.base = program.base;
         image.size = program.size;
         recording.mapping = std::make_unique<trace::Mapping>(*recording.store, image);
         recordings.push_back(std::move(recording));
     }
     return recordings;
+}
+
+// The functions and the program of the recordings, in a database that has them somewhere else.
+constexpr uint64_t moved_by = 0x555555354000;
+inline std::vector<Code> move_functions(const std::vector<Code> &functions)
+{
+    std::vector<Code> moved;
+    for (const Code &each : functions)
+        moved.push_back(move_code(each, moved_by));
+    return moved;
+}
+inline std::vector<PairRecording> open_moved_recordings(const std::filesystem::path &directory)
+{
+    Program program = pair_program;
+    program.base += moved_by;
+    return open_recordings(directory, {"pair-a.rxt", "pair-b.rxt"}, program);
 }
 
 // Another step in the place of this one, or nothing.

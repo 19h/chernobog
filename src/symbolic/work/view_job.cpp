@@ -66,6 +66,12 @@ bool ViewJob::take_view()
     return true;
 }
 
+std::unique_ptr<View> ViewJob::take_source()
+{
+    const std::lock_guard<std::mutex> lock(mutex_);
+    return is_working_ || next_ ? nullptr : std::move(source_);
+}
+
 bool ViewJob::is_working() const
 {
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -153,11 +159,17 @@ void ViewJob::run()
         std::vector<std::unique_ptr<const Shown>> old = std::move(old_);
         old_.clear();
         const bool is_last = is_closed_;
-        // Nobody can take it anymore.
-        if (is_last && next_)
-            old.push_back(std::move(next_));
+        std::unique_ptr<View> source;
+        if (is_last)
+        {
+            // Nobody can take them anymore.
+            source = std::move(source_);
+            if (next_)
+                old.push_back(std::move(next_));
+        }
         lock.unlock();
         old.clear();
+        source.reset();
         lock.lock();
         has_ended_ = is_last;
     }
@@ -179,23 +191,25 @@ void ViewJob::make(Kind kind)
     {
         ViewOptions options = order_.options;
         options.deadline = deadlines_[kind];
-        std::optional<View> view;
-        if (kind == full)
-            view = make_full_view(*order_.code, order_.signature, options);
-        else
-            view = make_quick_view(*order_.code, order_.signature, options);
+        std::unique_ptr<View> view;
+        if (kind == quick)
+            view = std::make_unique<View>(make_quick_view(*order_.code, order_.signature, options));
+        else if (std::optional<View> made = make_full_view(*order_.code, order_.signature, options))
+            view = std::make_unique<View>(std::move(*made));
         if (view)
         {
             std::unique_ptr<const Shown> shown =
                 write(*view, ask(kind, list_addresses(view->outline)));
-            // The other one can need the memory.
-            view.reset();
             if (kind == full)
                 deadlines_[quick].cancel();
             const std::lock_guard<std::mutex> lock(mutex_);
             has_full_ |= kind == full;
             if (kind == full || !has_full_)
+            {
                 std::swap(next_, shown);
+                // The memory of the other one goes back when the lock is open again.
+                std::swap(source_, view);
+            }
             if (shown)
                 old_.push_back(std::move(shown));
         }

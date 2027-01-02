@@ -32,6 +32,7 @@ add_library(
     print/writer.cpp
     prove/question.cpp
     prove/search.cpp
+    recordings/results.cpp
     simplify/conditions.cpp
     simplify/shorten.cpp
     simplify/sums.cpp
@@ -41,6 +42,7 @@ add_library(
     terms/rules.cpp
     terms/state.cpp
     terms/terms.cpp
+    work/label_job.cpp
     work/thread.cpp
     work/view_job.cpp)
 target_link_libraries(
@@ -52,8 +54,13 @@ target_include_directories(chernobog_symbolic_terms SYSTEM PRIVATE ${CHERNOBOG_Z
 # The comparison with execution recordings.
 add_library(
     chernobog_symbolic_recordings STATIC
-    recordings/function_check.cpp recordings/labels.cpp recordings/recorded_calls.cpp
-    recordings/recorded_registers.cpp recordings/recorded_ways.cpp recordings/translation_check.cpp)
+    recordings/function_check.cpp
+    recordings/labels.cpp
+    recordings/recorded_calls.cpp
+    recordings/recorded_registers.cpp
+    recordings/recorded_ways.cpp
+    recordings/translation_check.cpp
+    recordings/view_labels.cpp)
 target_link_libraries(chernobog_symbolic_recordings PUBLIC chernobog_symbolic_terms
                                                            chernobog::trace)
 

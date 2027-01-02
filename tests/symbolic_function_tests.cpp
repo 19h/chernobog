@@ -6,9 +6,12 @@
 #include "symbolic/recordings/function_check.hpp"
 #include "symbolic/recordings/labels.hpp"
 #include "symbolic/recordings/translation_check.hpp"
+#include "symbolic/recordings/view_labels.hpp"
 #include "symbolic_pair.hpp"
 
+#include <array>
 #include <set>
+#include <utility>
 
 using namespace symbolic_tests;
 
@@ -68,6 +71,8 @@ class Comparison
                     blocks.insert(description.origins[block]);
         return blocks;
     }
+
+    const std::vector<PairRecording> &recordings() const { return recordings_; }
 
     // Whether an instruction alone has another result than in a recording.
     bool has_wrong_instruction(const Code &code) const
@@ -145,6 +150,41 @@ void test_right_models(const std::vector<Code> &functions, const Comparison &com
                     check(false, name + ": " + what.first + " is unknown: " + what.second);
             check(unknown == (names[at] == "report" ? expected : 0),
                   name + " has unknown results of the kernel");
+        }
+    }
+}
+
+// The program ran at other addresses than those of the database. That changes nothing.
+void test_moved(const std::vector<Code> &functions, const Comparison &comparison,
+                const Calls &calls, const std::filesystem::path &directory)
+{
+    const std::vector<Code> moved = move_functions(functions);
+    const std::vector<PairRecording> recordings = open_moved_recordings(directory);
+    const Comparison other(moved, recordings);
+    test_right_models(moved, other, calls);
+    for (size_t at = 0; at < functions.size(); ++at)
+    {
+        const std::vector<FunctionCheck> expected = comparison.run(functions[at], at),
+                                         found = other.run(moved[at], at);
+        for (size_t recording = 0; recording < expected.size(); ++recording)
+            check(found[recording].equal == expected[recording].equal &&
+                      found[recording].instructions == expected[recording].instructions,
+                  names[at] + " has other values when it was moved");
+        const std::vector<PairRecording> &originals = comparison.recordings();
+        const Description before = describe(functions[at]), after = describe(moved[at]);
+        for (size_t recording = 0; recording < recordings.size(); ++recording)
+        {
+            const auto count =
+                [&](const Description &description, const std::vector<PairRecording> &all)
+            {
+                std::map<std::pair<uint32_t, uint32_t>, uint64_t> counts;
+                for (const auto &[way, seen] :
+                     count_ways(description, *all[recording].store, *all[recording].mapping).ways)
+                    counts[{way.node, way.way}] = seen.count;
+                return counts;
+            };
+            check(count(before, originals) == count(after, recordings),
+                  names[at] + " has other recorded ways when it was moved");
         }
     }
 }
@@ -413,7 +453,7 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
         for (const auto &each_way : both.ways)
         {
             const Ways::Way &way = each_way.first;
-            const LabelledWay &entry = each_way.second;
+            const Labelled &entry = each_way.second;
             const std::string place = names[at] + ": way " + std::to_string(way.way) +
                                       " out of block " + std::to_string(way.node);
             ++numbers[entry.label];
@@ -430,14 +470,14 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
                 check(seen.count(way) != 0 && seen.at(way).first == entry.event && entry.is_exact,
                       place + " has another event");
                 // Somebody took it, so it is possible.
-                const LabelledWay &alone = none.ways.at(way);
+                const Labelled &alone = none.ways.at(way);
                 check(alone.label == Label::proved || alone.label == Label::unknown,
                       place + " is recorded without a recording");
                 ++(alone.label == Label::proved ? predicted : missed);
             }
             for (const Labels *labels : {&none, &first, &both})
             {
-                const LabelledWay &each = labels->ways.at(way);
+                const Labelled &each = labels->ways.at(way);
                 const bool is_taken =
                     each.witness &&
                     std::any_of(each.witness->ways.begin(), each.witness->ways.end(),
@@ -446,18 +486,32 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
                 check((each.label == Label::proved) == is_taken, place + " has no input");
             }
         }
-        const bool is_called = checks[0].calls + checks[1].calls != 0;
-        check(both.nodes.at(0) == (is_called ? Label::recorded : Label::proved) &&
-                  none.nodes.at(0) == Label::proved,
+        const uint64_t calls = checks[0].calls + checks[1].calls;
+        check(both.start.label == (calls != 0 ? Label::recorded : Label::proved) &&
+                  both.start.count == calls && none.start.label == Label::proved &&
+                  none.nodes.at(0).label == Label::proved,
               names[at] + " begins with another label");
+        if (calls != 0)
+            check(both.start.event == checks[both.start.recording].first &&
+                      checks[both.start.recording].calls != 0,
+                  names[at] + " begins at another event");
         for (uint32_t node = 0; node < both.nodes.size(); ++node)
         {
-            const bool is_executed =
-                std::any_of(checks.begin(), checks.end(), [&](const FunctionCheck &each)
-                            { return each.blocks.count(node) != 0; });
-            check(!is_executed || both.nodes[node] == Label::recorded,
-                  names[at] + ": block " + std::to_string(node) + " was executed, and is " +
-                      name_of(both.nodes[node]));
+            // All calls were followed. Those without an end have come to one more block.
+            uint64_t count = 0, unfinished = 0;
+            for (const FunctionCheck &each : checks)
+            {
+                if (const auto found = each.blocks.find(node); found != each.blocks.end())
+                    count += found->second.count;
+                unfinished += each.followed - each.complete;
+            }
+            const Labelled &entry = both.nodes[node];
+            check(entry.count >= count && entry.count <= count + unfinished &&
+                      (entry.label == Label::recorded) == (entry.count != 0) &&
+                      entry.is_exact == (entry.count != 0),
+                  names[at] + ": block " + std::to_string(node) + " was executed " +
+                      std::to_string(count) + " times, and is " + name_of(entry.label) + " " +
+                      std::to_string(entry.count) + " times");
             // It has the best label of the ways to it.
             std::vector<Ways::Way> to;
             for (const auto &[way, entry] : both.ways)
@@ -475,9 +529,9 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
                 std::set<Label> found;
                 for (const Ways::Way &way : to)
                     found.insert(labels.ways.at(way).label);
-                check(labels.nodes[node] == *found.begin(), names[at] + ": block " +
-                                                                std::to_string(node) + " is " +
-                                                                name_of(labels.nodes[node]));
+                check(labels.nodes[node].label == *found.begin(),
+                      names[at] + ": block " + std::to_string(node) + " is " +
+                          name_of(labels.nodes[node].label));
                 different += found.size() > 1;
             }
         }
@@ -489,7 +543,7 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
                                       " out of block " + std::to_string(way.node);
             const std::map<Ways::Way, Answer> answers = description.answers;
             description.answers[way] = Answer::impossible;
-            const LabelledWay entry = label({0, 1}).ways.at(way);
+            const Labelled entry = label({0, 1}).ways.at(way);
             if (each_way.second.label != Label::recorded)
             {
                 check(entry.label == Label::impossible && !entry.witness,
@@ -522,6 +576,376 @@ void test_labels(const std::vector<Code> &functions, const Comparison &compariso
           "too many ways are unknown");
     check(different != 0, "no block has ways of different labels");
     check(impossible != 0 && refuted >= 10, "too few ways are called impossible");
+}
+
+// Everything about a label that somebody can see.
+std::string to_text(const Labelled &entry)
+{
+    std::ostringstream text;
+    text << name_of(entry.label);
+    if (entry.label == Label::recorded)
+        text << " " << entry.count << (entry.is_exact ? "" : " or more") << " in "
+             << entry.recording << " at " << entry.event;
+    if (entry.label == Label::proved && entry.witness)
+        text << " with " << entry.witness->ways.size() << " ways, " << entry.witness->given.size()
+             << " results";
+    if (entry.label == Label::unknown)
+        text << " " << name_of(entry.reason);
+    return text.str() + (entry.is_uncertain ? ", uncertain" : "");
+}
+
+std::string to_text(const Labels &labels)
+{
+    std::string text = "start: " + to_text(labels.start) + "\n";
+    for (const auto &[way, entry] : labels.ways)
+        text += std::to_string(way.node) + "/" + std::to_string(int64_t(int32_t(way.way))) + ": " +
+                to_text(entry) + "\n";
+    for (size_t node = 0; node < labels.nodes.size(); ++node)
+        text += std::to_string(node) + ": " + to_text(labels.nodes[node]) + "\n";
+    return text;
+}
+
+// The text of a view with a label in front of each line that can have one. Recorded ones have how
+// often, and the recording and the event of the first time.
+std::string write_labels(View &view, const Labels &labels)
+{
+    std::string result = "\n";
+    const Text text = write_text(*view.description.code, view.outline, {}, {});
+    for (const Line &line : text.lines)
+    {
+        std::string label;
+        if (const std::optional<Labelled> found = find_label(labels, line))
+            label = found->label == Label::recorded
+                        ? std::to_string(found->count) + " " + std::to_string(found->recording) +
+                              ":" + std::to_string(found->event)
+                        : name_of(found->label);
+        label.resize(std::max<size_t>(label.size(), 9), ' ');
+        result += label + "|" + std::string(size_t(line.indent) * 4, ' ');
+        for (const Token &token : line.tokens)
+            result += token.text;
+        result += "\n";
+    }
+    return result;
+}
+
+// Labels of ways that lead to the same line.
+void test_joined_labels()
+{
+    using Reason = Witnesses::Reason;
+    const auto recorded = [](uint64_t count, size_t recording, uint64_t event, bool is_exact = true)
+    {
+        Labelled entry;
+        entry.label = Label::recorded;
+        entry.count = count;
+        entry.recording = recording;
+        entry.event = event;
+        entry.is_exact = is_exact;
+        return entry;
+    };
+    const auto other = [](Label label, bool is_uncertain = false)
+    {
+        Labelled entry;
+        entry.label = label;
+        entry.is_uncertain = is_uncertain;
+        return entry;
+    };
+    const auto proved = [&](size_t results)
+    {
+        Labelled entry = other(Label::proved);
+        auto witness = std::make_shared<Witness>();
+        for (size_t number = 0; number < results; ++number)
+            witness->given.emplace(Witness::Time{number, "f.rax"}, Number());
+        entry.witness = std::move(witness);
+        return entry;
+    };
+    Labelled pathless = other(Label::unknown);
+    pathless.reason = Reason::no_path;
+    const Labelled impossible = other(Label::impossible), unknown = other(Label::unknown),
+                   easy = proved(0), hard = proved(2);
+
+    Labels labels;
+    const auto join = [&](const std::vector<Labelled> &all)
+    {
+        // Through a line that has them, as for a text.
+        labels.ways.clear();
+        Line line;
+        for (uint32_t number = 0; number < all.size(); ++number)
+        {
+            labels.ways.emplace(Ways::Way{number, 0}, all[number]);
+            line.ways.push_back({number, 0});
+        }
+        const std::optional<Labelled> found = find_label(labels, line);
+        return found ? to_text(*found) : "nothing";
+    };
+    const std::vector<std::pair<std::vector<Labelled>, std::string>> cases = {
+        {{}, "nothing"},
+        {{recorded(3, 1, 20)}, "recorded 3 in 1 at 20"},
+        // The first time is in the first recording, whatever the numbers of the events are.
+        {{recorded(3, 1, 20), recorded(4, 0, 90), recorded(1, 0, 70)}, "recorded 8 in 0 at 70"},
+        {{recorded(4, 0, 70), recorded(3, 1, 20)}, "recorded 7 in 0 at 70"},
+        {{recorded(3, 1, 20), recorded(4, 0, 90, false)}, "recorded 7 or more in 0 at 90"},
+        {{recorded(3, 1, 20, false), recorded(4, 0, 90)}, "recorded 7 or more in 0 at 90"},
+        // Execution can also have been there.
+        {{recorded(3, 1, 20), other(Label::unknown, true)}, "recorded 3 or more in 1 at 20"},
+        {{other(Label::proved, true), recorded(3, 1, 20)}, "recorded 3 or more in 1 at 20"},
+        {{hard, recorded(3, 1, 20), unknown}, "recorded 3 in 1 at 20"},
+        {{impossible, unknown, hard}, "proved with 0 ways, 2 results"},
+        // An input that needs nothing from elsewhere is a better proof.
+        {{hard, easy}, "proved with 0 ways, 0 results"},
+        {{easy, hard}, "proved with 0 ways, 0 results"},
+        {{easy, other(Label::unknown, true)}, "proved with 0 ways, 0 results, uncertain"},
+        {{pathless, impossible}, std::string("unknown ") + name_of(Reason::no_path)},
+        {{impossible, pathless}, std::string("unknown ") + name_of(Reason::no_path)},
+        {{impossible, impossible}, "impossible"}};
+    for (const auto &[all, expected] : cases)
+        check(join(all) == expected, "a line is " + join(all) + ", and not " + expected);
+
+    labels.nodes = {easy, recorded(2, 0, 5)};
+    Line line;
+    line.node = 1;
+    check(to_text(*find_label(labels, line)) == "recorded 2 in 0 at 5",
+          "a line has the label of another block");
+
+    // The first block can be a loop, which is executed more often than the function is called.
+    labels.start = recorded(1, 0, 3);
+    labels.nodes[0] = recorded(9, 0, 3);
+    line = {};
+    line.is_start = true;
+    check(to_text(*find_label(labels, line)) == "recorded 1 in 0 at 3",
+          "the first line has another label than the start");
+}
+
+trace::NumberedRecording load(const PairRecording &recording, uint32_t number)
+{
+    return {number, std::make_shared<const trace::LoadedRecording>(trace::LoadedRecording{
+                        {}, {recording.store, {}, {}, {}}, {}, *recording.mapping})};
+}
+
+// The labels for a view, in the order in which they get better. In the end, they are those of
+// `label_ways`, whoever has made them.
+void test_view_labels(const std::vector<Code> &functions,
+                      const std::vector<PairRecording> &recordings,
+                      const std::filesystem::path &directory)
+{
+    using Stage = ViewLabels::Stage;
+    // It is for another program, so nobody can say where the function is.
+    const std::vector<PairRecording> others =
+        open_recordings(directory, {"pair-a.rxt"}, {"another", std::string(64, '0'), 0x23f0});
+    // The five texts for `process` have 21 characters. None of them is empty.
+    const std::map<std::string, std::string> expected = {{"process", R"(
+5 0:74   |void process(u64 rdx, u64 rdi, u32 rsi)
+         |{
+         |    u64 v2, i, v3, v4;
+         |    u32 v1;
+5 0:75   |    if (rsi >=s 1) {
+5 0:88   |        v1 = 0;
+5 0:88   |        v2 = rdx;
+5 0:88   |        i = 0;
+21 0:88  |        do {
+21 0:92  |            v3 = &m_0 + ((u8[i + rdi] & 1) != 0 ? 0x2011d0 : 0x2011d8);
+21 0:92  |            v1, v4 = (*v3)(v1, s32(u8[i + rdi]), v2, v3, ...);
+21 0:100 |            v2 = v4;
+21 0:100 |            i = i + 1;
+16 0:102 |        } while (i != rsi);
+5 0:232  |        return;
+         |    }
+proved   |    return;
+         |}
+)"},
+                                                         // One of seven has more than 10
+                                                         // characters, and one has none.
+                                                         {"inspect", R"(
+7 0:16   |void inspect(u64 rdi)
+         |{
+         |    u64 v2, v4;
+         |    u32 v1;
+         |    u8 v3;
+7 0:16   |    v1 = measure(...);
+1 1:77   |    if (v1 >=s 11) {
+1 1:77   |        v2 = 2;
+         |    }
+6 0:69   |    else {
+1 0:552  |        if (v1 <s 1) {
+1 0:553  |            v2 = 0;
+         |        }
+5 0:71   |        else {
+5 0:71   |            v3 = process(rdi, v1, ...);
+5 0:234  |            v2 = (v3 & 1) != 0;
+         |        }
+         |    }
+7 0:234  |    v4 = &m_2023a0 + 4 * v2;
+7 0:234  |    u32[v4] = u32[v4] + 1;
+7 0:239  |    return;
+         |}
+)"}};
+    size_t cancelled = 0, refuted = 0, more_calls = 0;
+    for (size_t at = 0; at < functions.size(); ++at)
+    {
+        const std::string &name = names[at];
+        ViewOptions view_options;
+        view_options.most = std::chrono::hours(1);
+        View view = make_view(functions[at], {}, view_options);
+        ViewLabelOptions options;
+        options.check.most_calls = 3;
+        options.search.most = std::chrono::minutes(10);
+        const auto run = [&](const std::vector<trace::NumberedRecording> &given,
+                             const Deadline &deadline, const LabelJob::Publish &publish)
+        { label_view(given, options)(view, deadline, publish); };
+        const auto collect = [&](const std::vector<trace::NumberedRecording> &given)
+        {
+            std::vector<ViewLabels> found;
+            run(given, Deadline(), [&](ViewLabels labels) { found.push_back(std::move(labels)); });
+            check(found.size() == 3 && found[0].stage == Stage::counted &&
+                      found[1].stage == Stage::followed && found[2].stage == Stage::searched,
+                  name + ": the labels come in another order");
+            return found;
+        };
+
+        // What each stage has, made one after the other.
+        std::vector<RecordedWays> ways;
+        std::vector<FunctionCheck> checks;
+        std::vector<Evidence> counted, followed;
+        for (const PairRecording &each : recordings)
+            ways.push_back(count_ways(view.description, *each.store, *each.mapping));
+        for (size_t number = 0; number < recordings.size(); ++number)
+        {
+            FunctionCheckOptions check_options = options.check;
+            check_options.ways = &ways[number];
+            const RecordedCalls calls(*recordings[number].store, *recordings[number].mapping,
+                                      {view.description.code.get()});
+            checks.push_back(check_function(view.description, calls, 0, check_options));
+        }
+        for (size_t number = 0; number < recordings.size(); ++number)
+        {
+            counted.push_back({&ways[number], nullptr});
+            followed.push_back({&ways[number], &checks[number]});
+        }
+        const std::vector<ViewLabels> both =
+            collect({load(recordings[0], 7), load(recordings[1], 3)});
+        const std::array<Labels, 3> right = {
+            label_recorded(view.description, counted), label_recorded(view.description, followed),
+            label_ways(view.description, followed, options.search)};
+        for (size_t stage = 0; stage < both.size(); ++stage)
+        {
+            check(to_text(both[stage].labels) == to_text(right[stage]),
+                  name + ": other labels in stage " + name_of(both[stage].stage) + ":\n" +
+                      to_text(both[stage].labels) + "instead of\n" + to_text(right[stage]));
+            check(both[stage].recordings.size() == 2 && both[stage].recordings[0].number == 7 &&
+                      both[stage].recordings[1].number == 3,
+                  name + ": another recording");
+            for (size_t number = 0; number < both[stage].recordings.size(); ++number)
+            {
+                const ComparedRecording &each = both[stage].recordings[number];
+                check(each.problem.empty() && each.check.has_value() == (stage != 0) &&
+                          (!each.check || each.check->equal == checks[number].equal) &&
+                          each.refuted.size() == ways[number].refuted.size(),
+                      name + ": another result of a recording: " + each.problem);
+            }
+        }
+        // A start that was called is not recorded before somebody has looked for calls.
+        const uint64_t calls = checks[0].calls + checks[1].calls;
+        check(both[0].labels.start.count == 0 && both[0].labels.start.is_uncertain &&
+                  both[2].labels.start.count == calls && !both[2].labels.start.is_uncertain,
+              name + ": the start has another label");
+        if (const auto text = expected.find(name); text != expected.end())
+            check(write_labels(view, both[2].labels) == text->second,
+                  name + " has another text:\n" + write_labels(view, both[2].labels));
+
+        // One that does not fit has a problem, and the other one goes on.
+        const std::vector<ViewLabels> mixed = collect({load(others[0], 1), load(recordings[1], 2)});
+        for (const ViewLabels &labels : mixed)
+            check(!labels.recordings[0].problem.empty() && !labels.recordings[0].check &&
+                      labels.recordings[1].problem.empty(),
+                  name + ": a recording of another program is no problem");
+        const Labels alone = label_ways(view.description, {{}, followed[1]}, options.search);
+        check(to_text(mixed[2].labels) == to_text(alone),
+              name + ": a recording of another program changes the labels");
+        // All calls of the other one are known, so there is nothing uncertain about the start.
+        const Labelled &start = mixed[2].labels.start;
+        check(mixed[0].labels.start.is_uncertain && !start.is_uncertain &&
+                  start.count == checks[1].calls && start.is_exact == (start.count != 0),
+              name + ": a recording of another program makes the start uncertain");
+
+        // One call is not enough when it does not show everything that the recording has.
+        ViewLabelOptions few = options;
+        few.check.most_calls = 1;
+        FunctionCheckOptions check_options = few.check;
+        check_options.ways = &ways[0];
+        const RecordedCalls all(*recordings[0].store, *recordings[0].mapping,
+                                {view.description.code.get()});
+        const FunctionCheck shown = check_function(view.description, all, 0, check_options);
+        label_view({load(recordings[0], 1)}, few)(
+            view, Deadline(),
+            [&](const ViewLabels &labels)
+            {
+                check(labels.stage == Stage::counted ||
+                          labels.recordings[0].check->followed == shown.followed,
+                      name + ": other calls are followed than those that show all ways");
+            });
+        more_calls += shown.followed > 1;
+
+        // As if Z3 had proved that a recorded way is impossible. The model still needs its code.
+        for (const auto &[way, entry] : right[1].ways)
+        {
+            if (entry.label != Label::recorded || way.way == Ways::Way::leaves)
+                continue;
+            Code changed = *view.description.code;
+            changed.blocks[way.node].targets[way.way].is_impossible = true;
+            std::unique_ptr<const Code> code = std::exchange(
+                view.description.code, std::make_unique<const Code>(std::move(changed)));
+            const std::vector<ViewLabels> wrong =
+                collect({load(recordings[0], 1), load(recordings[1], 2)});
+            for (size_t number = 0; number < recordings.size(); ++number)
+            {
+                const size_t count = count_ways(view.description, *recordings[number].store,
+                                                *recordings[number].mapping)
+                                         .refuted.size();
+                for (const ViewLabels &labels : wrong)
+                    check(labels.recordings[number].refuted.size() == count,
+                          name + ": nobody hears about a wrong proof");
+                refuted += count;
+            }
+            view.description.code = std::move(code);
+        }
+
+        // Without any recording, there are only inputs.
+        const std::vector<ViewLabels> none = collect({});
+        check(to_text(none[2].labels) ==
+                      to_text(label_ways(view.description, {}, options.search)) &&
+                  none[2].labels.start.label == Label::proved && !none[2].labels.start.is_uncertain,
+              name + ": other labels without a recording");
+
+        // Somebody cancels it after each stage. This is not the same as no time.
+        for (size_t most = 0; most < 3; ++most)
+        {
+            const Deadline deadline;
+            if (most == 0)
+                deadline.cancel();
+            size_t count = 0;
+            bool has_stopped = false;
+            try
+            {
+                run({load(recordings[0], 1)}, deadline,
+                    [&](const ViewLabels &)
+                    {
+                        if (++count == most)
+                            deadline.cancel();
+                    });
+            }
+            catch (const OutOfTime &stop)
+            {
+                has_stopped = stop.is_cancelled;
+            }
+            check(has_stopped && count == most, name +
+                                                    ": it goes on after it was cancelled, with " +
+                                                    std::to_string(count) + " labels");
+            ++cancelled;
+        }
+    }
+    check(cancelled == 3 * functions.size(), "nobody has cancelled anything");
+    check(refuted >= 75, "only " + std::to_string(refuted) + " wrong proofs are refuted");
+    check(more_calls >= 2, "one call shows all ways of all but " + std::to_string(more_calls) +
+                               " functions, so nobody looks for others");
 }
 
 // The steps of a block that something uses. Nothing uses most flags.
@@ -638,12 +1062,15 @@ int main(int count, char **arguments)
                          {"measure", {3, 4}}, {"process", {2, 3}}, {"inspect", {3, 4}},
                          {"report", {3, 4}},  {"run", {1, 1}}};
     test_right_models(functions, comparison, calls);
+    test_moved(functions, comparison, calls, arguments[2]);
     test_left_out(functions, arguments[2]);
     test_unknown_conditions(functions, comparison);
     test_kept_registers(functions, comparison);
     test_additional_stores(functions, comparison);
     test_recorded_ways(functions, comparison, recordings);
     test_labels(functions, comparison, recordings);
+    test_joined_labels();
+    test_view_labels(functions, recordings, arguments[2]);
     test_mistakes(functions, comparison, show_missed);
     if (failures == 0)
         std::puts("symbolic functions: all checks passed");

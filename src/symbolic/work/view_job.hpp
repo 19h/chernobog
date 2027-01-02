@@ -59,6 +59,9 @@ class ViewJob
     bool take_view();
     // The one that was taken last, or null. It stays until the next one is taken.
     const Shown *shown() const { return shown_.get(); }
+    // What the last one was written from, for more work on it. Nothing before the work has ended
+    // and the last view was taken, and only once.
+    std::unique_ptr<View> take_source();
 
     // Whether another view can still come.
     bool is_working() const;
@@ -114,6 +117,8 @@ class ViewJob
     std::array<Part, kind_count> parts_;
     // Until the owner takes it.
     std::unique_ptr<const Shown> next_;
+    // Of the newest one.
+    std::unique_ptr<View> source_;
     bool has_full_ = false;
     // To be deleted.
     std::vector<std::unique_ptr<const Shown>> old_;

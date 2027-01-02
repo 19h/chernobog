@@ -617,7 +617,7 @@ target_link_libraries(
             ${_chernobog_thread_libraries}
             chernobog_mba_smt_core
             chernobog::trace
-            chernobog_symbolic_terms)
+            chernobog_symbolic_recordings)
 
 # IDA's Python companions provide the workspaces for evidence and for execution recordings.
 file(

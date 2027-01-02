@@ -5,6 +5,7 @@
 #include "common/warn_on.h"
 #include <algorithm>
 #include <map>
+#include <utility>
 
 namespace chernobog::symbolic
 {
@@ -108,8 +109,46 @@ bool OpenView::advance(std::chrono::milliseconds most)
         }
     } while (Clock::now() < end);
     times_.names += watch.take();
+    // First of all: when it has ended by now, the next one is the last view.
+    const bool is_last = !job_->is_working();
     version_ += job_->take_view();
+    if (label_work_ && is_last)
+    {
+        if (!label_job_)
+            if (std::unique_ptr<View> view = job_->take_source())
+                label_job_ = std::make_unique<LabelJob>(std::move(view));
+        if (label_job_)
+            label_job_->start(std::move(label_work_));
+        // Also when there is no view at all.
+        label_work_ = nullptr;
+    }
+    if (label_job_)
+        label_version_ += label_job_->take();
     return lookup_.has_value();
+}
+
+void OpenView::label(LabelJob::Work work) { label_work_ = std::move(work); }
+
+OpenView::LabelState OpenView::labels() const
+{
+    LabelState state;
+    state.version = label_version_;
+    state.is_wanted = label_work_ || label_job_;
+    state.is_working = label_work_ || (label_job_ && label_job_->is_working());
+    if (label_job_)
+    {
+        state.labels = label_job_->shown();
+        state.problem = label_job_->problem();
+    }
+    return state;
+}
+
+void OpenView::cancel()
+{
+    job_->cancel();
+    label_work_ = nullptr;
+    if (label_job_)
+        label_job_->cancel();
 }
 
 void OpenView::finish()
@@ -133,6 +172,8 @@ void OpenView::close()
 {
     lookup_.reset();
     job_->close();
+    if (label_job_)
+        label_job_->close();
 }
 
 uint32_t open_view(ea_t address, const OpenView::Options &options)

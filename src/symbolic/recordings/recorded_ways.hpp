@@ -1,40 +1,11 @@
 #pragma once
-#include "symbolic/explore/describe.hpp"
+#include "results.hpp"
 #include "trace/mapping.hpp"
-#include <map>
 
 // Which ways through a function a recording shows, in all calls. Only addresses are compared, so
 // that this is exact and quick also for functions that were called very often.
 namespace chernobog::symbolic
 {
-// Something that happened in a recording.
-struct Seen
-{
-    uint64_t count = 0;
-    // The last instruction before the first time.
-    uint64_t first = 0;
-
-    void add(const Seen &other)
-    {
-        first = count == 0 ? other.first : std::min(first, other.first);
-        count += other.count;
-    }
-};
-
-// From an instruction that decides what comes next to the next one of the same context. Both are
-// addresses of the database.
-struct RecordedStep
-{
-    uint64_t from = 0, to = 0;
-    // Instead of an address that the program does not have, or that nobody knows.
-    static constexpr uint64_t elsewhere = ~uint64_t(0);
-
-    bool operator<(const RecordedStep &other) const
-    {
-        return from != other.from ? from < other.from : to < other.to;
-    }
-};
-
 struct RecordedWays
 {
     // At the ends of the blocks of the code.

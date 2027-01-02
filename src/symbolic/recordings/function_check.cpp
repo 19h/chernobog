@@ -825,6 +825,7 @@ FunctionCheck check_function(const Description &description, const RecordedCalls
     check.calls = all.size();
     if (all.empty())
         return check;
+    check.first = all.front();
     Subject subject(description, calls.store().recording().config().architecture);
     std::set<uint64_t> known;
     std::set<RecordedStep> seen;
@@ -832,6 +833,7 @@ FunctionCheck check_function(const Description &description, const RecordedCalls
     {
         if (!known.insert(event).second)
             return;
+        options.deadline.check();
         const RecordedRun run = calls.read(function, event, options.most_instructions);
         if (!run.instructions.empty())
             follow(subject, run, calls.store(), options.most_nodes, check);

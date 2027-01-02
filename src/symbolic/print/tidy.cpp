@@ -101,8 +101,14 @@ class Tidier
         // A step that stops in the middle would leave an outline with another meaning.
         t_.deadline = deadline.without_end();
         find_order();
+        // Hidden conditions also go on behind them. Nothing but the call leads to the start.
+        for (const uint32_t node : order_)
+            if (node != 0 && o_.passed.count(o_.nodes[node].block) != 0 &&
+                o_.nodes[node].ways.size() == 1)
+                copied_.insert(node);
         const bool has_all = make_shorter(deadline);
         clear_unused_nodes();
+        correct_copied_ways();
         keep_used_variables();
         return has_all;
     }
@@ -271,7 +277,7 @@ class Tidier
     // Nodes.
 
     // Goes on at the end of a node that has no statements. Only one of both ways gives values to
-    // variables.
+    // variables. `of` stays, because execution can also take the second one after another way.
     void follow(Way &way, const Way &after)
     {
         if (!way.values.empty() && !after.values.empty())
@@ -287,7 +293,6 @@ class Tidier
         if (after.target == Way::outside)
             way.values.clear();
         way.target = after.target;
-        way.of.insert(way.of.end(), after.of.begin(), after.of.end());
     }
 
     bool skip_nodes()
@@ -309,10 +314,35 @@ class Tidier
                                  is_main_exit(node, way.target)
                            : !after.values.empty())
                     continue;
+                copied_.insert(way.target);
                 follow(way, after);
                 is_changed = true;
             }
         return is_changed;
+    }
+    // Execution takes the only way out of some nodes also where the outline does not lead to them.
+    // What is left of such a node stands for the ways that still do.
+    void correct_copied_ways()
+    {
+        if (copied_.empty())
+            return;
+        std::map<uint32_t, std::vector<Ways::Way>> of;
+        for (uint32_t node : order_)
+            if (copied_.count(node) == 0)
+                for (const Way &way : o_.nodes[node].ways)
+                {
+                    uint32_t target = way.target;
+                    // One of them can lead to another one, and never back.
+                    for (size_t left = copied_.size(); left != 0 && copied_.count(target) != 0;
+                         --left)
+                    {
+                        std::vector<Ways::Way> &all = of[target];
+                        all.insert(all.end(), way.of.begin(), way.of.end());
+                        target = o_.nodes[target].ways.at(0).target;
+                    }
+                }
+        for (auto &[node, all] : of)
+            o_.nodes[node].ways[0].of = std::move(all);
     }
     static size_t cost_of(const Way &way)
     {
@@ -428,7 +458,8 @@ class Tidier
                 {
                     Way way = ways[at];
                     way.condition = t_.bit_and(ways[at].condition, each.condition);
-                    way.of.clear();
+                    // Nothing else leads to it.
+                    way.of = each.of;
                     follow(way, each);
                     after.push_back(std::move(way));
                     for (size_t other = 0; other < ways.size(); ++other)
@@ -1197,6 +1228,8 @@ class Tidier
     // How many loops have each node, and the node behind the innermost of them, or nothing.
     std::vector<size_t> depths_;
     std::vector<uint32_t> exits_;
+    // Nodes whose only way is also somewhere else, so that execution takes it without them.
+    std::set<uint32_t> copied_;
     std::unordered_map<Term, size_t> numbers_;
     std::unordered_map<Term, Inputs> inputs_;
 };

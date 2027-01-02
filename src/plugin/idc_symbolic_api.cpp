@@ -8,6 +8,8 @@
 
 #include "../symbolic/code/text.hpp"
 #include "../symbolic/ida/views.hpp"
+#include "../symbolic/recordings/view_labels.hpp"
+#include "../trace/ida/desk.hpp"
 #include "../trace/options.hpp"
 #include <algorithm>
 #include <chrono>
@@ -51,6 +53,8 @@ constexpr uint64_t most_milliseconds = 24 * 60 * 60 * 1000;
 constexpr std::chrono::milliseconds short_time(30);
 // A screen has fewer lines.
 constexpr uint64_t most_lines = 10000;
+// More of them take longer than somebody waits, and seldom show something new.
+constexpr uint64_t most_calls = 100000;
 
 // `fill` gets the number, the options and the answer.
 using Fill = std::function<void(uint64_t, trace::Options &, Value &)>;
@@ -162,11 +166,36 @@ const char *name_of(symbolic::Token::Kind kind)
     }
 }
 
-Value describe_line(const symbolic::Line &line)
+Value describe_label(const symbolic::Labelled &found, const symbolic::ViewLabels &labels)
+{
+    Value entry = Value::object();
+    entry.set("label", Value::text(symbolic::name_of(found.label)));
+    if (found.label == symbolic::Label::recorded)
+    {
+        entry.set("count", Value::number(found.count));
+        entry.set("exact", Value::boolean(found.is_exact));
+        entry.set("recording", Value::number(labels.recordings.at(found.recording).number));
+        entry.set("event", Value::number(found.event));
+    }
+    if (found.label == symbolic::Label::proved)
+        entry.set("needs_results", Value::boolean(found.witness && !found.witness->given.empty()));
+    // Before the search, this is so because nobody has looked.
+    if (found.label == symbolic::Label::unknown &&
+        labels.stage == symbolic::ViewLabels::Stage::searched)
+        entry.set("reason", Value::text(symbolic::name_of(found.reason)));
+    if (found.is_uncertain)
+        entry.set("uncertain", Value::boolean(true));
+    return entry;
+}
+
+Value describe_line(const symbolic::Line &line, const symbolic::ViewLabels *labels)
 {
     Value entry = Value::object();
     entry.set("indent", Value::number(line.indent));
     entry.set("address", line.address ? Value::address(*line.address) : Value());
+    if (labels)
+        if (const auto found = symbolic::find_label(labels->labels, line))
+            entry.set("label", describe_label(*found, *labels));
     Value tokens = Value::list();
     for (const symbolic::Token &token : line.tokens)
     {
@@ -242,6 +271,21 @@ void write_function(uint64_t address, trace::Options &given, Value &answer)
     answer.set("milliseconds", list_times(view));
 }
 
+// How far the labels of a view are, or null when nobody wants them.
+Value describe_work(const symbolic::OpenView::LabelState &state, bool is_working)
+{
+    if (!state.is_wanted)
+        return Value();
+    Value entry = Value::object();
+    entry.set("working", Value::boolean(is_working));
+    entry.set("version", Value::number(state.version));
+    entry.set("stage",
+              state.labels ? Value::text(symbolic::name_of(state.labels->stage)) : Value());
+    if (!state.problem.empty())
+        entry.set("problem", Value::text(state.problem));
+    return entry;
+}
+
 // The state of an open view, after some of the work that only the main thread can do.
 void describe_view(uint64_t number, trace::Options &given, Value &answer)
 {
@@ -249,7 +293,7 @@ void describe_view(uint64_t number, trace::Options &given, Value &answer)
     symbolic::OpenView &view = symbolic::find_view(number);
     symbolic::ViewJob &job = view.job();
     // First of all: when the work has ended by now, `advance` takes the last view.
-    const bool is_working = job.is_working();
+    const bool is_working = job.is_working(), is_labelling = view.labels().is_working;
     const bool has_more = view.advance(short_time);
     const symbolic::ViewJob::Shown *shown = job.shown();
     answer.set("view", Value::number(number));
@@ -263,6 +307,7 @@ void describe_view(uint64_t number, trace::Options &given, Value &answer)
     answer.set("lines", shown ? Value::number(shown->text.lines.size()) : Value());
     if (const std::string problem = job.problem(); !problem.empty())
         answer.set("problem", Value::text(problem));
+    answer.set("labels", describe_work(view.labels(), is_labelling));
     answer.set("milliseconds", list_times(view));
 }
 
@@ -283,18 +328,166 @@ void list_lines(uint64_t number, trace::Options &given, Value &answer)
     given.finish();
     symbolic::OpenView &view = symbolic::find_view(number);
     const symbolic::ViewJob::Shown *shown = view.job().shown();
+    const symbolic::OpenView::LabelState state = view.labels();
     Value lines = Value::list();
     if (shown)
         for (uint64_t at = from; at < shown->text.lines.size() && at - from < count; ++at)
-            lines.push(describe_line(shown->text.lines[at]));
+            lines.push(describe_line(shown->text.lines[at], state.labels));
     answer.set("version", Value::number(view.version()));
+    answer.set("label_version", Value::number(state.version));
     answer.set("from", Value::number(from));
     answer.set("lines", std::move(lines));
 }
 
+// Those that somebody has named, or all that can be used. `omitted` says why others are missing.
+std::vector<trace::NumberedRecording>
+choose_recordings(const std::optional<std::vector<uint64_t>> &chosen,
+                  std::vector<std::string> &omitted)
+{
+    std::vector<trace::NumberedRecording> found = trace::ida::find_recordings(false, omitted);
+    if (!chosen)
+        return found;
+    std::set<uint64_t> missing(chosen->begin(), chosen->end());
+    std::vector<trace::NumberedRecording> result;
+    for (trace::NumberedRecording &each : found)
+        if (missing.erase(each.number) != 0)
+            result.push_back(std::move(each));
+    if (!missing.empty())
+    {
+        std::string problem =
+            "recording " + std::to_string(*missing.begin()) + " is not there, or cannot be used";
+        for (const std::string &reason : omitted)
+            problem += "; " + reason;
+        throw std::invalid_argument(problem);
+    }
+    // Nobody wants the others.
+    omitted.clear();
+    return result;
+}
+
+void label_view(uint64_t number, trace::Options &given, Value &answer)
+{
+    symbolic::ViewLabelOptions options;
+    if (const auto calls = given.number("calls"))
+        options.check.most_calls = size_t(std::min<uint64_t>(*calls, most_calls));
+    if (const auto most = given.number("limit"))
+        options.search.most = std::chrono::milliseconds(std::min(*most, most_milliseconds));
+    std::optional<std::vector<uint64_t>> chosen;
+    if (given.has("recordings"))
+        chosen = given.numbers("recordings");
+    given.finish();
+    symbolic::OpenView &view = symbolic::find_view(number);
+    std::vector<std::string> reasons;
+    std::vector<trace::NumberedRecording> recordings = choose_recordings(chosen, reasons);
+    Value numbers = Value::list(), omitted = Value::list();
+    for (const trace::NumberedRecording &each : recordings)
+        numbers.push(Value::number(each.number));
+    for (std::string &reason : reasons)
+        omitted.push(Value::text(std::move(reason)));
+    view.label(symbolic::label_view(std::move(recordings), options));
+    answer.set("recordings", std::move(numbers));
+    answer.set("omitted", std::move(omitted));
+}
+
+Value describe_step(const symbolic::RecordedStep &step, const symbolic::Seen &seen)
+{
+    const auto place = [](uint64_t address)
+    { return address == symbolic::RecordedStep::elsewhere ? Value() : Value::address(address); };
+    Value entry = Value::object();
+    entry.set("from", place(step.from));
+    entry.set("to", place(step.to));
+    entry.set("count", Value::number(seen.count));
+    entry.set("event", Value::number(seen.first));
+    return entry;
+}
+
+void describe_check(const symbolic::FunctionCheck &check, Value &answer)
+{
+    answer.set("calls", Value::number(check.calls));
+    answer.set("followed", Value::number(check.followed));
+    answer.set("complete", Value::number(check.complete));
+    answer.set("instructions", Value::number(check.instructions));
+    answer.set("left_out", Value::number(check.left_out));
+    answer.set("equal", Value::number(check.equal));
+    answer.set("wrong", Value::number(check.wrong));
+    Value problems = Value::list(), refuted = Value::list(), unknown = Value::list(),
+          ends = Value::list();
+    for (const symbolic::FunctionProblem &each : check.problems)
+    {
+        Value entry = Value::object();
+        entry.set("event", Value::number(each.event));
+        entry.set("place", Value::text(each.place));
+        entry.set("recorded", Value::text(each.recorded));
+        entry.set("calculated", Value::text(each.calculated));
+        problems.push(std::move(entry));
+    }
+    for (const auto &[text, event] : check.refuted)
+    {
+        Value entry = Value::object();
+        entry.set("text", Value::text(text));
+        entry.set("event", Value::number(event));
+        refuted.push(std::move(entry));
+    }
+    for (const auto &[what, seen] : check.unknown)
+    {
+        Value entry = Value::object();
+        entry.set("place", Value::text(what.first));
+        entry.set("reason", Value::text(what.second));
+        entry.set("count", Value::number(seen.count));
+        entry.set("event", Value::number(seen.first));
+        unknown.push(std::move(entry));
+    }
+    for (const auto &[reason, count] : check.ends)
+    {
+        Value entry = Value::object();
+        entry.set("reason", Value::text(reason));
+        entry.set("count", Value::number(count));
+        ends.push(std::move(entry));
+    }
+    answer.set("problems", std::move(problems));
+    answer.set("refuted_assumptions", std::move(refuted));
+    answer.set("not_compared", std::move(unknown));
+    answer.set("ends", std::move(ends));
+}
+
+void describe_evidence(uint64_t number, trace::Options &, Value &answer)
+{
+    const symbolic::OpenView::LabelState state = symbolic::find_view(number).labels();
+    answer.set("version", Value::number(state.version));
+    if (!state.labels)
+        return;
+    const symbolic::ViewLabels &labels = *state.labels;
+    answer.set("stage", Value::text(symbolic::name_of(labels.stage)));
+    answer.set("start", describe_label(labels.labels.start, labels));
+    std::map<symbolic::Label, uint64_t> counts;
+    for (const auto &[way, entry] : labels.labels.ways)
+        ++counts[entry.label];
+    Value ways = Value::object();
+    for (const symbolic::Label label : {symbolic::Label::recorded, symbolic::Label::proved,
+                                        symbolic::Label::unknown, symbolic::Label::impossible})
+        ways.set(symbolic::name_of(label), Value::number(counts[label]));
+    answer.set("ways", std::move(ways));
+    Value recordings = Value::list();
+    for (const symbolic::ComparedRecording &each : labels.recordings)
+    {
+        Value entry = Value::object();
+        entry.set("recording", Value::number(each.number));
+        if (!each.problem.empty())
+            entry.set("problem", Value::text(each.problem));
+        Value steps = Value::list();
+        for (const auto &[step, seen] : each.refuted)
+            steps.push(describe_step(step, seen));
+        entry.set("refuted_steps", std::move(steps));
+        if (each.check)
+            describe_check(*each.check, entry);
+        recordings.push(std::move(entry));
+    }
+    answer.set("recordings", std::move(recordings));
+}
+
 void cancel_view(uint64_t number, trace::Options &, Value &)
 {
-    symbolic::find_view(number).job().cancel();
+    symbolic::find_view(number).cancel();
 }
 
 void close_view(uint64_t number, trace::Options &, Value &) { symbolic::close_view(number); }
@@ -325,6 +518,11 @@ const idc_entry_t symbolic_entries[] = {
     {"chernobog_symbolic_code", answer_with<describe_code>, args_number_options,
      "chernobog_symbolic_code(ea, options)",
      "The steps of every machine instruction of a function, as text", true},
+    {"chernobog_symbolic_evidence", answer<describe_evidence>, args_number,
+     "chernobog_symbolic_evidence(view)", "What the recordings say about a view"},
+    {"chernobog_symbolic_label", answer_with<label_view>, args_number_options,
+     "chernobog_symbolic_label(view, options)",
+     "Find out which lines of a view were recorded, and which are only possible", true},
     {"chernobog_symbolic_lines", answer_with<list_lines>, args_number_options,
      "chernobog_symbolic_lines(view, options)", "Lines of a view, in parts with their kinds", true},
     {"chernobog_symbolic_open", answer_with<open_view>, args_number_options,

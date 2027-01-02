@@ -2,81 +2,124 @@
 
 namespace chernobog::symbolic
 {
-const char *name_of(Label label)
+namespace
 {
-    switch (label)
+Labelled label_way(const Ways::Way &way, const Description &description,
+                   const std::vector<Evidence> &evidence)
+{
+    Labelled result;
+    result.is_exact = true;
+    for (size_t number = 0; number < evidence.size(); ++number)
     {
-    case Label::recorded:
-        return "recorded";
-    case Label::proved:
-        return "proved";
-    case Label::unknown:
-        return "unknown";
-    case Label::impossible:
-        return "impossible";
+        const Seen *best = nullptr;
+        const auto take = [&](const std::map<Ways::Way, Seen> &all)
+        {
+            const auto found = all.find(way);
+            if (found != all.end() && (!best || found->second.count > best->count))
+                best = &found->second;
+            return found != all.end();
+        };
+        const Evidence &each = evidence[number];
+        const bool is_exact = each.ways && take(each.ways->ways);
+        if (!is_exact && each.check)
+            take(each.check->ways);
+        const bool is_uncertain = each.ways && each.ways->uncertain.count(way) != 0;
+        result.is_exact &= is_exact || (!best && !is_uncertain);
+        result.is_uncertain |= is_uncertain && !best;
+        if (!best)
+            continue;
+        if (result.count == 0)
+        {
+            result.recording = number;
+            result.event = best->first;
+        }
+        result.count += best->count;
     }
-    return "";
+    if (result.count != 0)
+        result.label = Label::recorded;
+    else if (description.is_impossible(way))
+        result.label = Label::impossible;
+    if (result.label != Label::recorded)
+        result.is_exact = false;
+    if (result.label != Label::unknown)
+        result.is_uncertain = false;
+    return result;
 }
 
-Labels label_ways(const Description &description, const std::vector<Evidence> &evidence,
-                  WitnessOptions options)
+Labelled label_start(const std::vector<Evidence> &evidence)
+{
+    Labelled start;
+    start.label = Label::proved;
+    bool has_all = true;
+    for (size_t number = 0; number < evidence.size(); ++number)
+    {
+        const FunctionCheck *check = evidence[number].check;
+        has_all &= check || !evidence[number].ways;
+        if (!check || check->calls == 0)
+            continue;
+        if (start.count == 0)
+        {
+            start.recording = number;
+            start.event = check->first;
+        }
+        start.label = Label::recorded;
+        start.count += check->calls;
+    }
+    start.is_exact = start.count != 0 && has_all;
+    start.is_uncertain = start.count == 0 && !has_all;
+    return start;
+}
+
+void label_nodes(Labels &labels, const Model &model)
+{
+    std::vector<std::vector<const Labelled *>> to(model.nodes.size());
+    if (!to.empty())
+        to[0].push_back(&labels.start);
+    for (const auto &[way, entry] : labels.ways)
+        if (way.way != Ways::Way::leaves)
+            to[model.code->blocks[way.node].targets[way.way].block].push_back(&entry);
+    labels.nodes.clear();
+    for (const std::vector<const Labelled *> &ways : to)
+        labels.nodes.push_back(join_labels(ways));
+}
+} // namespace
+
+Labels label_recorded(const Description &description, const std::vector<Evidence> &evidence)
 {
     const Model &model = *description.model;
     Labels labels;
-    const auto add_way = [&](const Ways::Way &way)
-    {
-        LabelledWay &entry = labels.ways[way];
-        entry.is_exact = true;
-        for (size_t number = 0; number < evidence.size(); ++number)
-        {
-            const Seen *best = nullptr;
-            const auto take = [&](const std::map<Ways::Way, Seen> &all)
-            {
-                const auto found = all.find(way);
-                if (found != all.end() && (!best || found->second.count > best->count))
-                    best = &found->second;
-                return found != all.end();
-            };
-            const Evidence &each = evidence[number];
-            const bool is_exact = each.ways && take(each.ways->ways);
-            if (!is_exact && each.check)
-                take(each.check->ways);
-            const bool is_uncertain = each.ways && each.ways->uncertain.count(way) != 0;
-            entry.is_exact &= is_exact || (!best && !is_uncertain);
-            entry.is_uncertain |= is_uncertain && !best;
-            if (!best)
-                continue;
-            if (entry.count == 0)
-            {
-                entry.recording = number;
-                entry.event = best->first;
-            }
-            entry.count += best->count;
-        }
-        if (entry.count == 0 && !description.is_impossible(way))
-            return;
-        entry.label = entry.count != 0 ? Label::recorded : Label::impossible;
-        entry.is_uncertain = false;
-        options.known.insert(way);
-    };
-    options.known.clear();
+    labels.start = label_start(evidence);
     for (uint32_t number = 0; number < model.nodes.size(); ++number)
     {
         const ModelNode &node = model.nodes[number];
         if (!node.is_reached)
             continue;
+        const auto add = [&](uint32_t way)
+        {
+            const Ways::Way whole{number, way};
+            labels.ways.emplace(whole, label_way(whole, description, evidence));
+        };
         for (const ModelEdge &edge : node.edges)
-            add_way({number, edge.way});
+            add(edge.way);
         if (node.leave != ModelNode::Leave::no)
-            add_way({number, Ways::Way::leaves});
+            add(Ways::Way::leaves);
     }
+    label_nodes(labels, model);
+    return labels;
+}
+
+void find_inputs(Labels &labels, const Description &description, WitnessOptions options)
+{
+    options.known.clear();
+    for (const auto &[way, entry] : labels.ways)
+        if (entry.label != Label::unknown)
+            options.known.insert(way);
     const Witnesses witnesses = find_witnesses(description, options);
     labels.questions = witnesses.questions;
     for (auto &[way, entry] : labels.ways)
     {
-        if (options.known.count(way) != 0)
+        if (entry.label != Label::unknown)
             continue;
-        entry.is_exact = false;
         if (const auto found = witnesses.found.find(way); found != witnesses.found.end())
         {
             entry.label = Label::proved;
@@ -85,20 +128,14 @@ Labels label_ways(const Description &description, const std::vector<Evidence> &e
         else
             entry.reason = witnesses.open.at(way);
     }
-    labels.nodes.assign(model.nodes.size(), Label::impossible);
-    if (!labels.nodes.empty())
-    {
-        labels.nodes[0] = Label::proved;
-        for (const Evidence &each : evidence)
-            if (each.check && each.check->calls != 0)
-                labels.nodes[0] = Label::recorded;
-    }
-    for (const auto &[way, entry] : labels.ways)
-        if (way.way != Ways::Way::leaves)
-        {
-            Label &label = labels.nodes[model.code->blocks[way.node].targets[way.way].block];
-            label = std::min(label, entry.label);
-        }
+    label_nodes(labels, *description.model);
+}
+
+Labels label_ways(const Description &description, const std::vector<Evidence> &evidence,
+                  const WitnessOptions &options)
+{
+    Labels labels = label_recorded(description, evidence);
+    find_inputs(labels, description, options);
     return labels;
 }
 } // namespace chernobog::symbolic

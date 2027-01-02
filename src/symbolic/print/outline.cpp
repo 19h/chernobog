@@ -2305,21 +2305,36 @@ class Outliner
                 }
         };
         const size_t count = here.edges.size() + (here.leave != ModelNode::Leave::no);
-        if (count > 1 && !is_decided_[node])
+        if (is_hidden(node))
         {
             // All ways come together there, and nothing is different until then.
             ++result_.hidden_conditions;
+            pass(node);
             const Deciders::Next next = deciders_.next(node);
             Outline::Way way;
             if (!next.way)
+            {
+                for (const ModelEdge &edge : here.edges)
+                    way.of.push_back({node, edge.way});
+                if (here.leave != ModelNode::Leave::no)
+                    way.of.push_back({node, Ways::Way::leaves});
                 way.target = number_of(next.node);
+            }
+            // The others lead back to it.
             else if (*next.way != Ways::Way::leaves)
             {
+                const ModelEdge &edge = model_.nodes[next.node].edges[*next.way];
                 add_values(way, next.node, *next.way);
-                way.target = number_of(model_.nodes[next.node].edges[*next.way].target);
+                way.of = {{next.node, edge.way}};
+                way.target = number_of(edge.target);
             }
             else
+            {
+                way.of = {{next.node, Ways::Way::leaves}};
                 leave(way, next.node);
+            }
+            if (next.way)
+                result_.idle_loops.emplace(node, way.of[0]);
             ways.push_back(std::move(way));
             return ways;
         }
@@ -2343,6 +2358,55 @@ class Outliner
             ways.push_back(std::move(way));
         }
         return ways;
+    }
+
+    bool is_hidden(uint32_t node) const
+    {
+        const ModelNode &here = model_.nodes[node];
+        return !is_decided_[node] && here.edges.size() + (here.leave != ModelNode::Leave::no) > 1;
+    }
+
+    // Notes the blocks between a hidden condition and the place where its ways come together.
+    // That can be the condition itself, for a loop that does nothing.
+    void pass(uint32_t condition)
+    {
+        std::vector<uint32_t> open{condition};
+        while (!open.empty())
+        {
+            const uint32_t from = open.back();
+            open.pop_back();
+            if (!has_passed_.insert(from).second)
+                continue;
+            const Deciders::Next end = deciders_.next(from);
+            for (uint32_t at = 0; at < model_.nodes[from].edges.size(); ++at)
+            {
+                // The way out of such a loop.
+                if (end.way && *end.way == at)
+                    continue;
+                std::set<uint32_t> seen;
+                for (uint32_t node = model_.nodes[from].edges[at].target;
+                     node != none && node != end.node && seen.insert(node).second;
+                     node = find_next(node))
+                {
+                    result_.passed.insert(node);
+                    // What is between it and its own end is the same each time.
+                    if (is_hidden(node))
+                        open.push_back(node);
+                }
+            }
+        }
+    }
+    // The node to which the outline goes from one that does not decide, or `none` at the end.
+    uint32_t find_next(uint32_t node) const
+    {
+        const std::vector<ModelEdge> &edges = model_.nodes[node].edges;
+        if (!is_hidden(node))
+            return edges.empty() ? none : edges[0].target;
+        const Deciders::Next next = deciders_.next(node);
+        if (!next.way)
+            return next.node;
+        return *next.way == Ways::Way::leaves ? none
+                                              : model_.nodes[next.node].edges[*next.way].target;
     }
 
     void leave(Outline::Way &way, uint32_t node)
@@ -2436,6 +2500,8 @@ class Outliner
     std::unordered_set<Use, HashUse> seen_;
     // The nodes whose conditions matter, and the effects that do.
     std::vector<bool> is_decided_;
+    // Hidden conditions of which `Outline::passed` has everything.
+    std::set<uint32_t> has_passed_;
     std::vector<std::set<uint32_t>> needed_effects_;
     std::set<std::pair<Term, uint32_t>, IsOlderPlace> read_places_;
     std::vector<std::unique_ptr<Ranges>> ranges_;

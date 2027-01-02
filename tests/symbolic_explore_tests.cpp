@@ -565,6 +565,37 @@ void check_proofs(const Description &description, const std::string &name)
     }
 }
 
+// Executes the text of a view that was stopped.
+void run_view(const Subject &subject, View &view, const Signature &signature,
+              const std::string &title, uint64_t seed, size_t runs, size_t most_visits)
+{
+    Subject viewed(*view.description.code, view.description.origins);
+    viewed.written_bytes = subject.written_bytes;
+    check_proofs(view.description, title);
+    Texts texts(viewed, std::move(view.outline), signature, title, text_numbers);
+    run_texts(viewed, *view.description.model, texts, title, seed, runs, most_visits,
+              stopped_numbers);
+}
+
+// Ends the time of a view everywhere, as long as it makes a difference.
+void test_each_stop(const Subject &subject, const std::string &name)
+{
+    const Signature signature = make_signature(subject.code, false);
+    bool is_complete = false;
+    for (uint32_t checks = 0; !is_complete && checks < 20000; checks += 1 + checks / 64)
+    {
+        ViewOptions options;
+        options.deadline = Deadline::after_checks(checks);
+        View view = make_view(subject.code, signature, options);
+        is_complete = view.detail == View::Detail::complete;
+        run_view(subject, view, signature,
+                 name + ", stopped after exactly " + std::to_string(checks) + " checks, " +
+                     name_of(view.detail),
+                 3, 20, 80);
+    }
+    check(is_complete, name + ": a view is never complete");
+}
+
 // A view is right wherever its time ends.
 void test_stopped(const Subject &subject, const std::string &name, uint64_t seed, size_t runs,
                   size_t most_visits)
@@ -593,14 +624,10 @@ void test_stopped(const Subject &subject, const std::string &name, uint64_t seed
         check(different.empty(), name + ", stopped after " + std::to_string(checks) +
                                      " checks, is not the same again: " + different);
     }
-    Subject viewed(*view.description.code, view.description.origins);
-    viewed.written_bytes = subject.written_bytes;
-    const std::string title =
-        name + ", stopped after " + std::to_string(checks) + " checks, " + name_of(view.detail);
-    check_proofs(view.description, title);
-    Texts texts(viewed, std::move(view.outline), signature, title, text_numbers);
-    run_texts(viewed, *view.description.model, texts, title, seed, runs, most_visits,
-              stopped_numbers);
+    run_view(subject, view, signature,
+             name + ", stopped after " + std::to_string(checks) + " checks, " +
+                 name_of(view.detail),
+             seed, runs, most_visits);
 }
 
 // Returns the function without what is impossible.
@@ -690,7 +717,9 @@ class Shapes
                 give_in_another_register(),
                 compare_a_choice(),
                 use_a_part_from_before(),
-                load_on_one_way()};
+                load_on_one_way(),
+                pass_a_block(),
+                count_for_nothing()};
     }
     // All of what some functions do, when the result is in the first register.
     static std::map<std::string, std::string> list_texts()
@@ -1158,6 +1187,68 @@ class Shapes
             b.write(0, b.read({4 * 8, 8}));
         }
         leave(code, 4);
+        return code;
+    }
+
+    // The last two conditions decide nothing, and their ways go through blocks that do nothing.
+    // Another condition leads to one of these blocks, too. It is executed more often than its
+    // line.
+    static Code pass_a_block()
+    {
+        Code code = make_code("passed", 7);
+        const auto ask = [&](uint32_t block, uint64_t number, uint32_t yes, uint32_t no)
+        {
+            Builder b(code, code.blocks[block]);
+            branch(code, block, b.calculate(Op::equal, b.read({0, 8}), b.number(64, number)), yes,
+                   no);
+        };
+        ask(0, 1, 2, 1);
+        ask(1, 2, 4, 2);
+        {
+            Builder b(code, code.blocks[2]);
+            b.store(b.read({8, 8}), b.number(64, 14));
+            branch(code, 2, is_clear(b, b.read({2 * 8, 8}), 1), 3, 6);
+        }
+        {
+            Builder b(code, code.blocks[3]);
+            branch(code, 3, is_clear(b, b.read({2 * 8, 8}), 2), 4, 5);
+        }
+        go(code, 4, 5);
+        go(code, 5, 6);
+        leave(code, 6);
+        return code;
+    }
+
+    // One way goes through a loop that counts to seven, and calculates the same in each round. The
+    // values after it are calculated and given once.
+    static Code count_for_nothing()
+    {
+        Code code = make_code("for nothing", 4);
+        write(code, 0, 4, 0);
+        {
+            Builder b(code, code.blocks[0]);
+            branch(code, 0, is_clear(b, b.read({0, 8}), 1), 1, 2);
+        }
+        {
+            Builder b(code, code.blocks[1]);
+            const uint32_t product = b.calculate(Op::multiply, b.read({8, 8}), b.read({3 * 8, 8}));
+            const uint32_t other = b.calculate(Op::bit_xor, product, b.read({6 * 8, 8}));
+            const uint32_t value = b.calculate(Op::multiply, other, b.read({2 * 8, 8}));
+            b.write(5 * 8, value);
+            b.write(0, b.calculate(Op::bit_xor, value, b.number(64, 7)));
+        }
+        add(code, 1, 4, 1);
+        {
+            Builder b(code, code.blocks[1]);
+            branch(code, 1, b.calculate(Op::equal, b.read({4 * 8, 8}), b.number(64, 7)), 3, 1);
+        }
+        {
+            Builder b(code, code.blocks[2]);
+            b.write(5 * 8, b.read({6 * 8, 8}));
+        }
+        go(code, 2, 3);
+        write(code, 3, 4, 0);
+        leave(code, 3);
         return code;
     }
 
@@ -1842,6 +1933,7 @@ void test_shapes()
         check_code(code);
         const std::string name = code.name;
         const Subject subject(std::move(code));
+        test_each_stop(subject, name);
         const size_t open = numbers.open;
         const Description description = test_function(subject, name, 1, 200, 80, numbers);
         check((numbers.open != open) == (name == "one of four"),

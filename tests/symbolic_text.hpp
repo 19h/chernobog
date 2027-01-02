@@ -57,7 +57,9 @@ struct Action
         // `out register = value`.
         out,
         returns,
-        stop
+        stop,
+        // The start of a block.
+        nothing
     };
     Kind kind = Kind::stop;
     // Variables and places in memory.
@@ -72,6 +74,9 @@ struct Action
     std::string name;
     std::optional<Expression> function;
     size_t line = 0;
+    // Whether this tells how often the line is executed. For the first line of a block, that is
+    // how often execution comes into the block. With `is_least`, it can be more often.
+    bool is_counted = false, is_least = false;
 };
 
 class TextReader
@@ -455,6 +460,7 @@ class TextReader
         Action &action = actions.emplace_back();
         action.kind = kind;
         action.line = 1 + size_t(std::count(text_.begin(), text_.begin() + ptrdiff_t(at_), '\n'));
+        action.is_counted = kind != Action::Kind::go;
         return action;
     }
     // Goes on at an action that comes later. Returns the place of this one.
@@ -469,6 +475,7 @@ class TextReader
     void read_block()
     {
         expect("{");
+        add(Action::Kind::nothing);
         while (!take("}"))
             read_statement();
     }
@@ -492,11 +499,13 @@ class TextReader
             if (loops_.empty())
                 fail("no loop to leave");
             (word == "break" ? loops_.back().breaks : loops_.back().continues).push_back(add_go());
+            actions.back().is_counted = true;
             return expect(";");
         }
         if (take_word("goto"))
         {
             const size_t go = add_go();
+            actions.back().is_counted = true;
             open_labels_.emplace_back(go, read_word());
             return expect(";");
         }
@@ -528,6 +537,9 @@ class TextReader
                 ++at_;
                 if (!labels_.emplace(word, actions.size()).second)
                     fail("the label " + word + " is there twice");
+                // Rounds that begin here do not come to the line before it.
+                if (!actions.empty() && actions.back().kind == Action::Kind::nothing)
+                    actions.back().is_least = true;
                 return;
             }
             at_ = start;
@@ -564,6 +576,7 @@ class TextReader
             expect("=");
         }
         action.line = 1 + size_t(std::count(text_.begin(), text_.begin() + ptrdiff_t(start), '\n'));
+        action.is_counted = true;
         if (take_word("memory"))
         {
             action.kind = Action::Kind::remember;
@@ -701,9 +714,10 @@ class TextReader
             if (!take_word("while"))
                 fail("the condition of a loop is missing");
             expect("(");
-            const size_t go = add_go({invert(read_condition())});
-            actions[go].target = start;
+            loops_.back().breaks.push_back(add_go({read_condition()}));
             expect(")");
+            add(Action::Kind::nothing);
+            add_go({}, start);
             expect(";");
         }
         else
@@ -711,7 +725,10 @@ class TextReader
             std::vector<Action> step;
             expect("(");
             if (kind == "for")
+            {
                 read_assignment();
+                actions.back().is_counted = false;
+            }
             start = actions.size();
             if (kind == "while" || !is_next(";"))
                 loops_.back().breaks.push_back(add_go({read_condition()}));
@@ -822,16 +839,6 @@ class TextReader
             left = std::move(result);
         }
         return left;
-    }
-
-    static Expression invert(Expression value)
-    {
-        Expression result;
-        result.kind = Expression::Kind::prefix;
-        result.name = "!";
-        result.bits = 1;
-        result.of = {std::move(value)};
-        return result;
     }
 
     Expression read_prefix()
@@ -1007,8 +1014,19 @@ struct TextSubject
                 if (term == each.term)
                     variables.emplace(name, &each);
         for (size_t at = 0; at < written.lines.size(); ++at)
+        {
             if (const auto &place = written.lines[at].statement)
                 statements[at + 1] = &outline.nodes[place->first].statements[place->second];
+            lines.push_back(
+                {written.lines[at].ways, written.lines[at].node, written.lines[at].is_start});
+            if (lines[at].is_start != (at == 0))
+                throw std::runtime_error("another line than the first one has the start");
+        }
+        for (const Action &action : program.actions)
+            if (action.is_counted &&
+                lines.at(action.line - 1).ways.empty() != lines[action.line - 1].node.has_value())
+                throw std::runtime_error("nobody knows how often execution comes to line " +
+                                         std::to_string(action.line));
         check_parameters();
     }
 
@@ -1042,6 +1060,14 @@ struct TextSubject
     // By the number of the line. They tell which registers have the results of a call, and which
     // step gets something from elsewhere.
     std::map<size_t, const Outline::Statement *> statements;
+    // Where each line is in the model. The first one is at the start.
+    struct LinePlace
+    {
+        std::vector<Ways::Way> ways;
+        std::optional<uint32_t> node;
+        bool is_start = false;
+    };
+    std::vector<LinePlace> lines;
 };
 
 // How the functions of the tests get their arguments. Either one register has a result, or all
@@ -1574,8 +1600,11 @@ class TextRun : private TextValues
                 fail("it goes on after the last line");
             const Action &action = actions[at];
             line_ = action.line;
+            counts_[line_] += action.is_counted;
             switch (action.kind)
             {
+            case Action::Kind::nothing:
+                break;
             case Action::Kind::assign:
                 assign(action);
                 break;
@@ -1616,16 +1645,97 @@ class TextRun : private TextValues
                 break;
             case Action::Kind::returns:
                 if (has_end)
+                {
                     end(action);
+                    check_counts();
+                }
                 return;
             case Action::Kind::stop:
                 if (has_end && !trace_.has_stopped)
                     fail("it stops");
                 if (has_end && calls_ != trace_.calls.size())
                     fail("it stops before a call");
+                if (has_end)
+                    check_counts();
                 return;
             }
         }
+    }
+
+    // Each line was executed as often as the ways or the node that it stands for.
+    void check_counts()
+    {
+        std::map<Ways::Way, size_t> ways;
+        std::map<uint32_t, size_t> nodes;
+        for (const Trace::Visit &visit : trace_.visits)
+        {
+            ++nodes[visit.block];
+            if (visit.way)
+                ++ways[{visit.block, *visit.way}];
+        }
+        std::set<size_t> least, counted;
+        for (const Action &action : text_.program.actions)
+        {
+            if (action.is_least)
+                least.insert(action.line);
+            if (action.is_counted)
+                counted.insert(action.line);
+        }
+        for (size_t at = 0; at < text_.lines.size(); ++at)
+        {
+            const TextSubject::LinePlace &place = text_.lines[at];
+            if (place.is_start)
+            {
+                if (!place.ways.empty() || place.node)
+                    fail("the first line has ways or a node");
+                continue;
+            }
+            if (place.ways.empty() && !place.node)
+            {
+                line_ = at + 1;
+                if (counted.count(line_) != 0)
+                    fail("nobody knows how often it is executed");
+                continue;
+            }
+            size_t count = place.node ? nodes[*place.node] : 0;
+            // Nobody knows which one it was when two of them lead to the same place.
+            size_t uncertain = 0;
+            std::set<Ways::Way> all(place.ways.begin(), place.ways.end());
+            if (all.size() != place.ways.size())
+                fail("a way is there twice");
+            for (const Ways::Way &way : all)
+            {
+                const auto same = list_same(way);
+                const bool has_all =
+                    std::all_of(same.begin(), same.end(),
+                                [&](const Ways::Way &each) { return all.count(each) != 0; });
+                (has_all ? count : uncertain) += ways[has_all ? way : same[0]];
+            }
+            line_ = at + 1;
+            const size_t found = counts_[line_];
+            if (least.count(line_) != 0 ? found <= count
+                                        : found >= count && found <= count + uncertain)
+                continue;
+            std::string of;
+            for (const Ways::Way &way : place.ways)
+                of += " " + std::to_string(way.node) + ":" + std::to_string(int(way.way));
+            if (place.node)
+                of = " node " + std::to_string(*place.node);
+            fail("it is executed " + std::to_string(found) + " times, and not " +
+                 std::to_string(count) + " times as in the model:" + of);
+        }
+    }
+    // All ways that lead from the same node to the same place, in their order.
+    std::vector<Ways::Way> list_same(const Ways::Way &way) const
+    {
+        if (way.way == Ways::Way::leaves)
+            return {way};
+        const std::vector<Block::Target> &targets = subject_.code.blocks[way.node].targets;
+        std::vector<Ways::Way> same;
+        for (uint32_t at = 0; at < targets.size(); ++at)
+            if (targets[at].block == targets.at(way.way).block)
+                same.push_back({way.node, at});
+        return same;
     }
 
     void assign(const Action &action)
@@ -1896,6 +2006,8 @@ class TextRun : private TextValues
     std::map<std::string, Snapshot::Pointer> memories_;
     std::map<std::pair<uint32_t, uint32_t>, size_t> obtained_;
     size_t calls_ = 0, line_ = 0;
+    // How often each line was executed.
+    std::map<size_t, size_t> counts_;
 };
 
 inline void Texts::compare(const Trace &trace, Inputs &inputs, const std::string &run)

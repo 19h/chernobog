@@ -236,6 +236,37 @@ there would be nothing to show without it. Work that somebody has cancelled give
 With enough time, each run gives the same view, apart from the searches for shorter sums that
 reach their time.
 
+## Labels of lines
+
+[Recordings](models.md#comparison-with-recorded-calls) can tell for each line whether execution
+was ever there. They change nothing in the text. A line knows one of these:
+
+| Lines | Part of the model |
+|---|---|
+| The first line of the function | The start, to which execution comes once for each call, also when the function begins with a loop |
+| Statements, `do {`, `while (true) {` and `stop;` | The block that is executed each time when the line is |
+| Conditions, `else`, and the first line of other loops | The ways into the lines below it. Each time when execution goes there, it takes exactly one of them |
+| A variable that gets a value on a way, `return`, `break`, `continue` and `goto` | The ways on which that happens, in the same sense |
+| Brackets, declarations and comments | Nothing. They have no label |
+
+A line with several ways was recorded as often as all of them together, and the first time of one
+of them is its first time. Otherwise it has the best [label](models.md#labels) of its ways. The
+count is exact when it is so for each way. A loop inside of one instruction, such as `rep movsq`,
+has no exact count, because the recording has the instruction once.
+
+In a loop that a `goto` enters behind its first line, the count of this line also has those
+entries.
+
+The text leaves out conditions that decide nothing, and loops that change nothing. Execution
+also takes the ways in there. A line that other ways lead to has only their label, and what such
+a loop calculates has the label of the way out of it.
+
+The labels come in three steps, each better than the one before: from the
+[addresses](models.md#recorded-ways) of all executed instructions, from the calls that are
+followed, and from the search for [inputs](models.md#inputs-that-take-a-way) for everything that
+no recording has. Before the last one, `unknown` only means that nobody has looked. A recording
+that does not fit has a problem, and the others are used.
+
 ## Proof and assumptions
 
 **Assumed:** the same as for the [model](models.md#assumptions). The text has no assumptions of
@@ -259,6 +290,12 @@ that meet, calls and tables of jumps. A variable that is used without a value ge
 and the results have to be the same. An eighth of the texts has no variables that get a value on
 each way, and another one no copies of memory from before a store. So the other forms of a value
 from memory are tested, too.
+
+The same runs count how often each line is executed. That has to be as often as the model
+executes the block of the line, or takes its ways. Labels are tested with two recordings of a
+program whose functions, arguments and counts are known, and in IDA with other programs: the
+functions for [recordings](../../reference/idc/recordings.md) count the same calls and
+instructions, and the first event of every line has to be in the function.
 
 The structure is tested alone with random graphs. Execution has to pass the same nodes in the
 same order. Expressions are tested alone with random terms of all operations.
@@ -296,4 +333,5 @@ and a variable with another name changes nothing but this name.
 | Assumptions in words | `src/symbolic/print/assumed.cpp` |
 | Views | `src/symbolic/print/view.cpp` |
 | Views in the background | `src/symbolic/work/view_job.cpp`, and `src/symbolic/ida/views.cpp` in IDA |
-| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp`. `chernobog.symbolic_jobs`, and `tests/ida_symbolic_views.py` in IDA |
+| Labels of lines | `src/symbolic/work/label_job.cpp`, `src/symbolic/recordings/results.cpp`, `src/symbolic/recordings/view_labels.cpp` |
+| Tests | `chernobog.symbolic_print`, `chernobog.symbolic_simplify`, `chernobog.symbolic_explore`, `chernobog.symbolic_expected`, with the reader in `tests/symbolic_text.hpp`. `chernobog.symbolic_jobs` and `chernobog.symbolic_functions`, and `tests/ida_symbolic_views.py` and `tests/ida_symbolic_labels.py` in IDA |

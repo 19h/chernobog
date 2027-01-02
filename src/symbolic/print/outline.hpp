@@ -2,6 +2,8 @@
 #include "names.hpp"
 #include "symbolic/explore/ways.hpp"
 #include <limits>
+#include <map>
+#include <set>
 
 // What a function does, without what nobody can notice: only what it stores for others, what it
 // calls, what it returns, and the conditions that decide about that. Everything that only
@@ -111,7 +113,8 @@ struct Outline
         Term condition = nullptr;
         // What variables of the target get, all at once.
         std::vector<std::pair<Term, Term>> values;
-        // The ways of the model that it stands for.
+        // The ways of the model that it stands for. Whenever execution takes this one, it takes
+        // exactly one of them, and never otherwise.
         std::vector<Ways::Way> of;
 
         // When the function jumps elsewhere instead of returning.
@@ -148,6 +151,13 @@ struct Outline
     size_t hidden_stores = 0;
     // Conditions that decide about nothing.
     size_t hidden_conditions = 0;
+    // Blocks of the model between such a condition and the place where its ways come together.
+    // Execution passes them there, and the outline does not. A node for one of them is for
+    // other ways that lead to it.
+    std::set<uint32_t> passed;
+    // Blocks that lead back to themselves until this way is taken, and nothing is different then.
+    // The outline comes to them once for all rounds.
+    std::map<uint32_t, Ways::Way> idle_loops;
     // Variables that hold all of memory as it was, because something loads from it later.
     size_t older_memories = 0;
 };

@@ -1,10 +1,11 @@
 // The views of functions that other threads make: the same ones as without threads, in the right
-// order, and an end whenever somebody wants it.
+// order, and an end whenever somebody wants it. Their labels come from a thread, too.
 //
 //     chernobog_symbolic_job_tests tests/fixtures/symbolic [FILE.code...]
 //
 // also takes other functions.
 #include "symbolic/code/text.hpp"
+#include "symbolic/work/label_job.hpp"
 #include "symbolic/work/view_job.hpp"
 #include "symbolic_random.hpp"
 
@@ -298,6 +299,184 @@ void test_end(const Function &function, Random random)
     check(Clock::now() - start < long_time / 2, name + ": it needs a long time to end");
 }
 
+// The view itself, for more work on it.
+std::unique_ptr<View> take_source(const Function &function)
+{
+    const std::string &name = function.code->name;
+    ViewOptions options;
+    options.most = std::chrono::hours(1);
+    ViewJob job(make_order(function, options, long_time));
+    check(!job.take_source(), name + ": a view is there before it was made");
+    const bool has_ended =
+        wait_for(job,
+                 [&]
+                 {
+                     if (const auto request = job.take_request())
+                         job.give_names(request->number, name_all(request->addresses));
+                     return !job.is_working();
+                 });
+    check(has_ended && !job.take_source(), name + ": it gives a view that nobody has taken");
+    job.take_view();
+    std::unique_ptr<View> view = job.take_source();
+    if (!check(view != nullptr && !job.take_source(), name + ": a view is there once"))
+        return nullptr;
+    const Text text = write_text(*view->description.code, view->outline, function.signature,
+                                 name_all(list_addresses(view->outline)));
+    const std::string shown = to_text(job.shown()->text);
+    const std::string again = to_text(text);
+    check(shown.size() >= again.size() &&
+              shown.compare(shown.size() - again.size(), again.size(), again) == 0,
+          name + ": it gives another view than the one that was shown");
+    return view;
+}
+
+// Labels that only say which work made them.
+ViewLabels make_labels(uint64_t number)
+{
+    ViewLabels labels;
+    labels.labels.start.count = number;
+    return labels;
+}
+uint64_t number_of(const LabelJob &job)
+{
+    return job.shown() ? job.shown()->labels.start.count : 0;
+}
+
+template <typename Condition> bool wait_for(const LabelJob &job, const Condition &is_there)
+{
+    const Clock::time_point end = Clock::now() + long_time;
+    while (!is_there())
+    {
+        if (Clock::now() > end)
+            return false;
+        job.wait(milliseconds(1));
+        std::this_thread::yield();
+    }
+    return true;
+}
+
+// As long as nobody cancels it. Then it has labels that are too late.
+void work_until_cancelled(const View &view, const Deadline &deadline,
+                          const LabelJob::Publish &publish)
+{
+    while (!deadline.is_cancelled())
+        std::this_thread::yield();
+    check(view.description.model->terms.deadline.is_cancelled(),
+          "the terms of a view do not know that the work is cancelled");
+    publish(make_labels(1000));
+    deadline.check();
+}
+
+void test_label_job(const Function &function)
+{
+    std::unique_ptr<View> view = take_source(function);
+    if (!view)
+        return;
+    const View *const place = view.get();
+    LabelJob job(std::move(view));
+    check(!job.is_working() && !job.take() && !job.shown(), "labels are there without work");
+
+    // One after the other. Nobody has to take all of them.
+    std::atomic<uint32_t> allowed{0};
+    job.start(
+        [&](const View &given, const Deadline &, const LabelJob::Publish &publish)
+        {
+            check(&given == place, "the work gets another view");
+            for (uint32_t number = 1; number <= 4; ++number)
+            {
+                while (allowed < number)
+                    std::this_thread::yield();
+                publish(make_labels(number));
+            }
+            while (allowed < 5)
+                std::this_thread::yield();
+        });
+    check(job.is_working() && !job.take(), "labels are there before the work");
+    allowed = 1;
+    check(wait_for(job, [&] { return job.take(); }) && number_of(job) == 1 && !job.take(),
+          "the first labels do not come");
+    allowed = 4;
+    check(wait_for(job, [&] { return job.take() && number_of(job) == 4; }),
+          "the last labels do not come");
+    check(job.is_working(), "the work is over too early");
+    allowed = 5;
+    check(wait_for(job, [&] { return !job.is_working(); }) && !job.take() && number_of(job) == 4,
+          "the labels do not stay after the end of the work");
+
+    // Other work takes its place at once. What the old one still says does not count.
+    job.start(work_until_cancelled);
+    std::this_thread::sleep_for(milliseconds(2));
+    job.start(
+        [](const View &given, const Deadline &deadline, const LabelJob::Publish &publish)
+        {
+            check(!deadline.is_cancelled() &&
+                      !given.description.model->terms.deadline.is_cancelled(),
+                  "new work is cancelled from the start");
+            publish(make_labels(5));
+        });
+    check(number_of(job) == 4, "the old labels are gone before there are others");
+    check(wait_for(job, [&] { return !job.is_working(); }) && job.take() && number_of(job) == 5 &&
+              job.problem().empty(),
+          "other work does not take the place of the old one");
+
+    // Labels that nobody has taken are gone when something else is wanted.
+    job.start([](const View &, const Deadline &, const LabelJob::Publish &publish)
+              { publish(make_labels(6)); });
+    check(wait_for(job, [&] { return !job.is_working(); }), "short work has no end");
+    job.start(work_until_cancelled);
+    check(!job.take() && number_of(job) == 5,
+          "labels of the old work come after the new one began");
+    job.cancel();
+    check(wait_for(job, [&] { return !job.is_working(); }) && !job.take() &&
+              job.problem().empty() && number_of(job) == 5,
+          "labels come from work that was cancelled");
+
+    // What goes wrong is there until the next work.
+    job.start(
+        [](const View &, const Deadline &, const LabelJob::Publish &publish)
+        {
+            publish(make_labels(7));
+            throw std::runtime_error("no reason");
+        });
+    check(wait_for(job, [&] { return !job.is_working(); }) && job.problem() == "no reason" &&
+              job.take() && number_of(job) == 7,
+          "nobody knows what went wrong: " + job.problem());
+    job.start(work_until_cancelled);
+    check(job.is_working() && job.problem().empty(), "an old problem is still there");
+
+    job.close();
+    const Clock::time_point start = Clock::now();
+    while (!job.has_ended() && Clock::now() < start + long_time)
+        std::this_thread::sleep_for(milliseconds(1));
+    check(job.has_ended(), "labels go on after they were closed");
+}
+
+// It ends at any moment, also before it has begun.
+void test_label_end(const Function &function, Random random)
+{
+    std::unique_ptr<View> view = take_source(function);
+    if (!view)
+        return;
+    LabelJob job(std::move(view));
+    for (uint32_t count = random.below(4); count != 0; --count)
+    {
+        job.start(random.happens(2)
+                      ? LabelJob::Work(work_until_cancelled)
+                      : [](const View &, const Deadline &, const LabelJob::Publish &publish)
+                      { publish(make_labels(1)); });
+        if (random.happens(2))
+            std::this_thread::sleep_for(std::chrono::microseconds(random.below(300)));
+        if (random.happens(3))
+        {
+            job.cancel();
+            check(wait_for(job, [&] { return !job.is_working(); }),
+                  "labels go on after they were cancelled");
+        }
+        job.take();
+        check(number_of(job) <= 1, "there are labels from work that was cancelled");
+    }
+}
+
 // 32 MB, which is more than most systems give a thread.
 size_t go_deep(size_t depth)
 {
@@ -349,6 +528,12 @@ int main(int argc, char **argv)
                 with_quick += test_problem(functions[number], passes);
             for (uint64_t seed = 0; seed < 40; ++seed)
                 test_end(functions[number], {mix(number * 1000 + seed)});
+            // The largest ones take long, and the labels are not different for them.
+            if (functions[number].code->blocks.size() > 20)
+                continue;
+            test_label_job(functions[number]);
+            for (uint64_t seed = 0; seed < 8; ++seed)
+                test_label_end(functions[number], {mix(number * 1000 + seed + 500)});
         }
     };
     std::vector<std::thread> threads;

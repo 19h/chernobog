@@ -146,6 +146,13 @@ int main(int count, char **arguments)
     check(result.instructions == 260 && result.compared == 1347,
           std::to_string(result.instructions) + " instructions and " +
               std::to_string(result.compared) + " executions were compared");
+    // The program ran at other addresses than those of the database.
+    const Result moved = compare(move_functions(functions), open_moved_recordings(arguments[2]));
+    check(moved.wrong == 0, "a program that was moved differs: " + moved.first_problem);
+    check(moved.unknown == result.unknown && moved.instructions == result.instructions &&
+              moved.compared == result.compared,
+          "a program that was moved has " + std::to_string(moved.instructions) +
+              " instructions and " + std::to_string(moved.compared) + " executions");
     test_single_mistakes(functions, recordings);
     test_all_mistakes(functions, recordings);
     if (failures == 0)

@@ -1,6 +1,7 @@
 #pragma once
 #include "names.hpp"
 #include "reader.hpp"
+#include "symbolic/work/label_job.hpp"
 #include "symbolic/work/view_job.hpp"
 
 // The views of functions that somebody has opened in the databases of this process. Only the main
@@ -21,15 +22,31 @@ class OpenView
     // when that is not possible.
     OpenView(ea_t address, const Options &options);
 
-    // Looks up names for about this long when the work needs some, and takes the newest view.
-    // Whether there are more names to look up now.
+    // Looks up names for about this long when the work needs some, and takes the newest view and
+    // the newest labels. Whether there are more names to look up now.
     bool advance(std::chrono::milliseconds most);
     // Waits for the last view. Somebody can cancel the work in a box when it takes long.
     void finish();
 
-    // Ends the work. `has_ended` tells when it can be deleted without waiting.
+    // Finds labels for the last view, as soon as it is there. They take the place of those that
+    // are there already.
+    void label(LabelJob::Work work);
+    struct LabelState
+    {
+        // Of the last view, or null.
+        const ViewLabels *labels = nullptr;
+        // How many were taken.
+        uint32_t version = 0;
+        bool is_wanted = false, is_working = false;
+        std::string problem;
+    };
+    LabelState labels() const;
+
+    // Ends the work. What was taken stays.
+    void cancel();
+    // Ends everything. `has_ended` tells when it can be deleted without waiting.
     void close();
-    bool has_ended() const { return job_->has_ended(); }
+    bool has_ended() const { return job_->has_ended() && (!label_job_ || label_job_->has_ended()); }
 
     const Code &code() const { return *code_; }
     const ReadNotes &notes() const { return notes_; }
@@ -61,6 +78,10 @@ class OpenView
     std::optional<NameReader> reader_;
     std::optional<Lookup> lookup_;
     std::unique_ptr<ViewJob> job_;
+    // Until there is a view for it.
+    LabelJob::Work label_work_;
+    std::unique_ptr<LabelJob> label_job_;
+    uint32_t label_version_ = 0;
 };
 
 // A number for the view of a function in the current database. Throws std::runtime_error also
