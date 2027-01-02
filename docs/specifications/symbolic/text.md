@@ -278,8 +278,10 @@ its own. Comments in front of it have them in words, one line for each kind:
 | `// Assumed: data does not point into the frame.` | **outside.** The pointer is named after the place where it comes from: a parameter, `the result of malloc`, `a register after f`, `a pointer from memory`, `an address of the program`, or `a calculated number` |
 | `// Assumed: f changes the frame only where it has an address of it.` | **kept**, for a call. For a store through a pointer, it is the same as **outside** |
 | `// Assumed: a calculated address in the frame stays there, at 0x401230.` | **inside**, with the blocks for which it was used |
+| `// Assumed: called functions keep rbp and rbx.` | **registers**, with all of them that the text needs after a call. The stack pointer is never there, although every text with a call needs it |
 
-A line names six things at most, and the number of the others.
+A line names six things at most, and the number of the others. Only registers are always listed
+in full.
 
 **Tested:** the text is read again and executed next to the function with the same inputs.
 Every store that others can see, every call with its target, arguments and the memory that it

@@ -60,4 +60,16 @@ Graph make_graph(const Code &code, bool has_cuts = false);
 // For the start of each block: the bytes of registers that something can read before they are
 // written. At the end of the function, all but temporary ones count as read.
 std::vector<std::vector<bool>> find_live_bytes(const Code &code);
+
+// Registers on which something depends that others can see: what the function stores, its calls,
+// its ways, and `at_end`, which somebody reads at the end of the function.
+struct NeededRegisters
+{
+    // For each of `Code::calls`: those that the called function must not change, although nothing
+    // says that it does not. They are neither results nor registers that every function can change.
+    std::vector<std::vector<Place>> kept;
+    // Their bytes at the end of each block.
+    std::vector<std::vector<bool>> after;
+};
+NeededRegisters find_needed_registers(const Code &code, const std::vector<Place> &at_end = {});
 } // namespace chernobog::symbolic

@@ -7,7 +7,9 @@ namespace chernobog::symbolic
 struct Assumed
 {
     Assumption::Kind kind = Assumption::Kind::outside;
-    // Of `outside`: where the pointer comes from. Of `kept`: the function that is called.
+    // Of `outside`: where the pointer comes from. Of `kept`: the function that is called. Of
+    // `registers`: one of them. The stack pointer is never there, because every text with a call
+    // would need it.
     std::string thing;
     // Where the text needs it, as addresses of blocks. Nothing when that is everywhere.
     std::vector<uint64_t> addresses;

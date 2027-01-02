@@ -6,6 +6,7 @@
 #include "symbolic_random.hpp"
 
 #include <algorithm>
+#include <functional>
 
 // Compares the model of a function with its code. Both are executed with the same random
 // inputs. After every block, all registers and all memory have to be the same.
@@ -315,6 +316,8 @@ class Direct : public World
         std::for_each(call.spoiled.begin(), call.spoiled.end(), give);
         called.registers = registers;
         trace_.calls.push_back(std::move(called));
+        if (after_call)
+            after_call(call, registers);
     }
     MaybeNumber name(const Step &step, const Named &named,
                      const std::vector<MaybeNumber> &operands) override
@@ -338,6 +341,8 @@ class Direct : public World
     uint64_t locate(uint64_t address) override { return inputs_.locate(address); }
 
     std::shared_ptr<Snapshot> memory;
+    // What a called function does that nobody expects.
+    std::function<void(const Call &, RegisterFile &)> after_call;
 
   private:
     static Number resize(const Number &value, uint32_t bits)
@@ -364,10 +369,12 @@ class Direct : public World
     std::optional<RegisterFile> given_;
 };
 
-inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size_t most_visits)
+inline Trace execute(const Subject &subject, Inputs &inputs, uint64_t seed, size_t most_visits,
+                     std::function<void(const Call &, RegisterFile &)> after_call = {})
 {
     Trace trace;
     Direct world(subject, inputs, trace, Random{mix(seed + 2)});
+    world.after_call = std::move(after_call);
     RegisterFile registers(subject.code.register_bytes);
     for (size_t at = 0; at < subject.registers.size(); ++at)
         registers.write(subject.registers[at]->place.offset, inputs.registers[at]);

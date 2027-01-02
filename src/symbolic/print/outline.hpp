@@ -166,6 +166,8 @@ struct Outline
 bool is_same(const Signature::Parameter &parameter, const Outline::Variable &variable);
 // All that occur in it, operands first.
 std::vector<Term> list_terms(const Outline &outline);
+// The registers that it shows at the end of the function.
+std::vector<Place> list_results(const Outline &outline);
 
 struct OutlineOptions
 {

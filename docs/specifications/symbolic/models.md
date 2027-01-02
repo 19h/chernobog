@@ -250,15 +250,21 @@ begin, so the interrupt is repeated every 10 milliseconds until the question has
 
 ## Assumptions
 
-Two kinds are those of the [terms](terms.md#places-that-are-apart). There is a third one:
+Two kinds are those of the [terms](terms.md#places-that-are-apart). There are two more:
 
 | Assumption | Meaning |
 |---|---|
 | **outside** | A pointer from elsewhere does not point into the frame |
 | **inside** | An index without a known limit stays in the frame |
 | **kept** | A call, or a store through an unknown address, leaves this place in the frame alone |
+| **registers** | A called function leaves registers alone that are neither results nor registers that it can change |
 
-Each one has the exact conditions for which it was used. A condition that was used in one node
+The last kind follows from the calling convention, and every model with a call has it. Only
+registers on which something depends are listed: a later store, a call, a way, or a result.
+Nothing is said about the others. So the value of a register that the function never uses can
+change in a call, although the function hands it on to its caller.
+
+Each of the other kinds has the exact conditions for which it was used. A condition that was used in one node
 has to hold only when this node is executed. All statements of the model hold as long as no
 condition is refuted.
 
@@ -288,6 +294,7 @@ A value can also stay unknown, and then the comparison says where, and why:
 | `undefined` | A flag that the processor leaves undefined |
 | `x87_status`, `fnstcw`, `ymm0` and others | Something that the steps do not have, or a register that the recording lacks |
 | `memory that nobody has read or written` | The recording does not have it. The model can also be wrong, and read at another address |
+| `changed by a called function` | A called function has changed a register that it should have kept, and nothing depends on it. From there on, registers on which nothing depends are not compared when they are different |
 
 When the way out of a block depends on such a value, the next recorded instruction tells which
 way it was. The values of registers and memory that were unknown are then taken from the

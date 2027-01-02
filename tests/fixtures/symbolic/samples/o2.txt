@@ -7,6 +7,7 @@ u32 add_setting(u32 x)
     return setting + x;
 }
 // Assumed: square and store change the frame only where they have an address of it.
+// Assumed: called functions keep rbp and rbx.
 u32 add_squares(u32 a, u32 b, u64 rax)
 {
     u32 v1, v2, v3;

@@ -19,7 +19,10 @@ struct Assumption
         // still points into it.
         inside,
         // A call leaves this place in the object alone. The pointer is the memory after it.
-        kept
+        kept,
+        // Called functions leave registers alone. This is never in `Regions`, because every
+        // model has it; see `find_needed_registers`.
+        registers
     };
 
     Kind kind = Kind::outside;

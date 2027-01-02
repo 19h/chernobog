@@ -33,6 +33,8 @@ const char *name_of(Assumption::Kind kind)
         return "outside";
     case Assumption::Kind::inside:
         return "inside";
+    case Assumption::Kind::registers:
+        return "registers";
     default:
         return "kept";
     }

@@ -13,7 +13,7 @@ class Labeller
              const ViewLabelOptions &options, const View &view, const Deadline &deadline,
              const LabelJob::Publish &publish)
         : recordings_(recordings), options_(options), description_(view.description),
-          deadline_(deadline), publish_(publish),
+          results_(list_results(view.outline)), deadline_(deadline), publish_(publish),
           interrupt_(deadline, [this] { progress_.cancel(); })
     {
     }
@@ -77,6 +77,7 @@ class Labeller
                                   &progress_);
         FunctionCheckOptions options = options_.check;
         options.ways = &*ways_[at];
+        options.results = results_;
         options.deadline = deadline_;
         result_.recordings[at].check = check_function(description_, calls, 0, options);
     }
@@ -97,6 +98,8 @@ class Labeller
     const std::vector<trace::NumberedRecording> &recordings_;
     const ViewLabelOptions &options_;
     const Description &description_;
+    // What the text shows.
+    const std::vector<Place> results_;
     const Deadline &deadline_;
     const LabelJob::Publish &publish_;
     trace::Progress progress_;

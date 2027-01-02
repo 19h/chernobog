@@ -325,6 +325,32 @@ void test_assumptions()
          {
              for (const char *name : {"f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"})
                  call(b, name);
+         }},
+        {"a register that nothing needs", "// Assumed: f" + kept,
+         [&](Builder &b)
+         {
+             call(b, "f");
+             b.write(0, b.load(b.read({16, 8}), 64));
+         }},
+        {"registers after a call",
+         "// Assumed: an address of the program" + outside + "// Assumed: f" + kept +
+             "// Assumed: called functions keep r2 and r3.\n",
+         [&](Builder &b)
+         {
+             call(b, "f");
+             const uint32_t answer = b.outside(64, "ask", {b.read({24, 8})});
+             b.store(b.address(0x5000), b.calculate(Op::bit_xor, b.read({16, 8}), answer));
+         }},
+        // The documentation of a system tells which registers it keeps.
+        {"a register after a system call", "// Assumed: an address of the program" + outside,
+         [&](Builder &b)
+         {
+             Call system;
+             system.kind = Call::Kind::system;
+             system.name = "sys_ask";
+             system.writes_memory = false;
+             b.call(std::move(system));
+             b.store(b.address(0x5000), b.read({16, 8}));
          }}};
     for (const Example &example : examples)
     {
@@ -350,7 +376,20 @@ void test_assumptions()
                                                 to_text(text));
         check(all.size() != 1 || comments == "// Assumed: " + to_text(all[0]) + ".\n",
               example.name + ": one assumption alone");
+        for (const Assumed &each : all)
+            check(each.kind != Assumption::Kind::registers ||
+                      each.addresses == std::vector<uint64_t>{code.start},
+                  example.name + ": where " + each.thing + " is needed");
     }
+    // No register is left out, however many there are.
+    std::vector<Assumed> many;
+    for (const char *name : {"r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8"})
+        many.push_back({Assumption::Kind::registers, name, {}});
+    const std::vector<Line> lines = write_assumptions(many);
+    check(lines.size() == 1 && lines[0].tokens.size() == 1 &&
+              lines[0].tokens[0].text ==
+                  "// Assumed: called functions keep r1, r2, r3, r4, r5, r6, r7 and r8.",
+          "many registers that called functions keep");
 }
 
 // Somebody gives variables other names, and only the names change.

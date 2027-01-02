@@ -2,7 +2,9 @@
 // most of those that are made from changed code do not. The functions are those of
 // tests/fixtures/trace/pair.c. The arguments are the directories with the functions and with the
 // recordings.
+#include "symbolic/code/builder.hpp"
 #include "symbolic/explore/graph.hpp"
+#include "symbolic/print/assumed.hpp"
 #include "symbolic/recordings/function_check.hpp"
 #include "symbolic/recordings/labels.hpp"
 #include "symbolic/recordings/translation_check.hpp"
@@ -267,22 +269,100 @@ void test_unknown_conditions(const std::vector<Code> &functions, const Compariso
     check(changed_conditions >= 10 && unknown_ways >= 40, "too few conditions are unknown");
 }
 
-// A call that changes a register without saying so refutes an assumption.
+// A call that changes a register without saying so refutes an assumption, when something needs
+// the register afterwards. Otherwise the register is not compared.
 void test_kept_registers(const std::vector<Code> &functions, const Comparison &comparison)
 {
-    size_t refuted = 0;
+    const std::string start = "a call keeps ";
+    // Without results, and when somebody wants all registers.
+    size_t refuted[2] = {}, unused[2] = {};
     for (size_t at = 0; at < functions.size(); ++at)
     {
         Code changed = functions[at];
         for (Call &call : changed.calls)
             if (call.kind == Call::Kind::function)
                 call.spoiled.clear();
-        for (const FunctionCheck &each : comparison.run(changed, at))
-            for (const auto &[what, event] : each.refuted)
-                refuted += what.rfind("a call keeps ", 0) == 0;
+        const Description description = describe(changed);
+        for (const size_t has_results : {0, 1})
+        {
+            FunctionCheckOptions options;
+            for (const Register &each : changed.registers)
+                if (has_results != 0 && !each.is_temporary)
+                    options.results.push_back(each.place);
+            std::set<std::string> kept;
+            for (const std::vector<Place> &places :
+                 find_needed_registers(changed, options.results).kept)
+                for (const Place &place : places)
+                    kept.insert(changed.name_of(place));
+            for (const size_t recording : {0, 1})
+            {
+                const FunctionCheck found = comparison.run(description, recording, at, options);
+                check(found.wrong == 0, names[at] + " contradicts a recording, because a called "
+                                                    "function changes registers");
+                for (const auto &[what, event] : found.refuted)
+                {
+                    const bool is_kept =
+                        what.rfind(start, 0) == 0 && kept.count(what.substr(start.size())) != 0;
+                    check(is_kept, names[at] + " does not need that " + what);
+                    refuted[has_results] += is_kept;
+                }
+                for (const auto &[what, seen] : found.unknown)
+                    unused[has_results] += what.second == "changed by a called function";
+            }
+        }
     }
     // `start` only calls a function that never comes back.
-    check(refuted >= 4, std::to_string(refuted) + " calls change registers");
+    for (const size_t has_results : {0, 1})
+        std::printf("%zu calls change registers that are needed, and %zu registers are not known, "
+                    "%s results\n",
+                    refuted[has_results], unused[has_results],
+                    has_results != 0 ? "with" : "without");
+    check(refuted[0] >= 2 && unused[0] >= 4 && refuted[1] > refuted[0] && unused[1] == 0,
+          "other registers are needed");
+}
+
+// A function gives a register another value than in the recording, after a called function has
+// changed it. Somebody wants it as a result, so the recording contradicts that.
+void test_written_registers(const std::vector<Code> &functions, const Comparison &comparison)
+{
+    const std::string start = "register ";
+    size_t wrong = 0;
+    for (size_t at = 0; at < functions.size(); ++at)
+    {
+        Code changed = functions[at];
+        for (Call &call : changed.calls)
+            if (call.kind == Call::Kind::function)
+                call.spoiled.clear();
+        std::set<std::string> unused;
+        for (const FunctionCheck &each : comparison.run(changed, at))
+            for (const auto &[what, seen] : each.unknown)
+                if (what.second == "changed by a called function")
+                    unused.insert(what.first.substr(start.size()));
+        for (const Register &each : changed.registers)
+        {
+            if (unused.count(changed.name_of(each.place)) == 0)
+                continue;
+            Code written = changed;
+            for (Block &block : written.blocks)
+                if (block.end == Block::End::computed && !block.has_all_targets)
+                {
+                    Builder b(written, block);
+                    b.write(each.place.offset, b.number(each.place.size * 8, 0x5a));
+                }
+            check_code(written);
+            FunctionCheckOptions options;
+            options.results = {each.place};
+            const Description description = describe(written);
+            for (const size_t recording : {0, 1})
+            {
+                const FunctionCheck found = comparison.run(description, recording, at, options);
+                check(found.calls == 0 || (found.wrong != 0 && found.refuted.empty()),
+                      names[at] + " has another value in " + each.name);
+                wrong += found.wrong != 0;
+            }
+        }
+    }
+    check(wrong >= 4, "too few registers get another value");
 }
 
 // A store that the function does not have, on top of the stack.
@@ -1056,6 +1136,58 @@ std::vector<bool> find_used_steps(const Code &code, uint32_t number,
     return used;
 }
 
+// Registers that a called function should have kept. A view says so when its text needs them, and
+// labels refute what it says, and nothing else.
+void test_refuted_registers(const std::vector<Code> &functions,
+                            const std::vector<PairRecording> &recordings)
+{
+    size_t refuted = 0, others = 0;
+    for (size_t at = 0; at < functions.size(); ++at)
+    {
+        Code changed = functions[at];
+        for (Call &call : changed.calls)
+            if (call.kind == Call::Kind::function)
+                call.spoiled.clear();
+        // One register after the other is the result.
+        for (const Register &each : functions[at].registers)
+        {
+            if (each.is_temporary || each.place.size != 8 ||
+                each.place.offset == changed.stack_pointer)
+                continue;
+            Signature signature;
+            signature.results = {each.place};
+            View view = make_quick_view(changed, signature);
+            const Text text = write_text(*view.description.code, view.outline, signature);
+            std::set<std::string> assumed;
+            for (const Assumed &one : list_assumptions(*view.description.model, view.outline, text))
+                if (one.kind == Assumption::Kind::registers)
+                    assumed.insert("a call keeps " + one.thing);
+            ViewLabelOptions options;
+            options.search.most = std::chrono::milliseconds(0);
+            const LabelJob::Publish publish = [&](const ViewLabels &labels)
+            {
+                if (labels.stage != ViewLabels::Stage::followed)
+                    return;
+                for (const ComparedRecording &recording : labels.recordings)
+                {
+                    const std::map<std::string, uint64_t> &found = recording.check->refuted;
+                    for (const auto &[what, event] : found)
+                        check(assumed.count(what) != 0,
+                              names[at] + " does not say that " + what + ", for " + each.name);
+                    const bool has_result = found.count("a call keeps " + each.name) != 0;
+                    refuted += has_result;
+                    others += !found.empty() && !has_result;
+                }
+            };
+            label_view({load(recordings[0], 1), load(recordings[1], 2)}, options)(view, Deadline(),
+                                                                                  publish);
+        }
+    }
+    std::printf("labels refute %zu times that a call keeps the result, and %zu times others\n",
+                refuted, others);
+    check(refuted >= 4 && others != 0, "labels refute too little");
+}
+
 // Changes one step after the other. What nobody notices is a value that is the same for the
 // recorded inputs, such as an overflow that never happens.
 void test_mistakes(const std::vector<Code> &functions, const Comparison &comparison,
@@ -1117,6 +1249,8 @@ int main(int count, char **arguments)
     test_left_out(functions, arguments[2]);
     test_unknown_conditions(functions, comparison);
     test_kept_registers(functions, comparison);
+    test_written_registers(functions, comparison);
+    test_refuted_registers(functions, recordings);
     test_additional_stores(functions, comparison);
     test_recorded_ways(functions, comparison, recordings);
     test_repeated_instructions(functions, recordings);

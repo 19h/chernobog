@@ -17,6 +17,9 @@ struct FunctionCheckOptions
     size_t most_instructions = 4000;
     // Of the model. An instruction that repeats itself has many.
     size_t most_nodes = 20000;
+    // The registers in which somebody wants the results. Called functions have to keep those on
+    // which they depend.
+    std::vector<Place> results = {};
     // After it, there is no result.
     Deadline deadline;
 };

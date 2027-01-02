@@ -15,6 +15,7 @@ CHERNOBOG_SYMBOLIC_REPORT is a file for the measured times and the numbers of la
 import collections
 import json
 import os
+import re
 import time
 
 import ida_auto
@@ -29,6 +30,8 @@ import idautils
 # Longer than each function takes.
 SECONDS = 300
 STAGES = [None, "counted", "followed", "searched"]
+# How a refuted assumption about a register begins.
+KEEPS = "a call keeps "
 
 failures = []
 longest = {}
@@ -122,6 +125,16 @@ class View:
 
 def text_of(line):
     return "".join(token[1] for token in line["tokens"])
+
+
+def list_kept_registers(lines):
+    """Those that called functions have to keep, as the text says in front of the function."""
+    start = "// Assumed: called functions keep "
+    for line in lines:
+        text = text_of(line)
+        if text.startswith(start):
+            return re.split(", | and ", text[len(start) : -1])
+    return []
 
 
 def count_calls(recordings):
@@ -248,6 +261,11 @@ def test_function(address, recordings, calls):
             counts["followed"] += each["followed"]
             # It can be wrong, and then nothing is said about the rest of the call.
             for assumption in each["refuted_assumptions"]:
+                if assumption["text"].startswith(KEEPS):
+                    check(
+                        assumption["text"][len(KEEPS) :] in list_kept_registers(lines),
+                        "%s does not say that %s" % (view.name, assumption["text"]),
+                    )
                 print(
                     "[chernobog][symbolic] labels: %s, recording %d, event %d: it is not so that %s"
                     % (view.name, each["recording"], assumption["event"], assumption["text"])

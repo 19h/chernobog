@@ -11,10 +11,10 @@ constexpr size_t most_things = 6;
 // Of a pointer.
 constexpr uint32_t most_depth = 30;
 
-std::string list(const std::vector<std::string> &things)
+std::string list(const std::vector<std::string> &things, size_t most = most_things)
 {
     std::string text;
-    const size_t count = std::min(things.size(), most_things), rest = things.size() - count;
+    const size_t count = std::min(things.size(), most), rest = things.size() - count;
     for (size_t at = 0; at < count; ++at)
         text += (at == 0 ? "" : at + 1 == count && rest == 0 ? " and " : ", ") + things[at];
     return rest == 0 ? text : text + " and " + std::to_string(rest) + " more";
@@ -31,6 +31,9 @@ std::string write_sentence(Assumption::Kind kind, const std::vector<std::string>
                (is_one ? " changes the frame only where it has"
                        : " change the frame only where they have") +
                " an address of it";
+    // The last ones can be the most unusual ones.
+    if (kind == Assumption::Kind::registers)
+        return "called functions keep " + list(things, things.size());
     std::vector<std::string> places;
     for (const uint64_t address : addresses)
         places.push_back("0x" + to_hexadecimal(address));
@@ -66,6 +69,25 @@ class Words
             add_changes(assumption.pointer);
         else
             note(Assumption::Kind::inside, Order::named, "");
+    }
+
+    // What the text shows at its end counts, too.
+    void add_kept_registers(const Outline &outline)
+    {
+        const Code &code = *model_.code;
+        const std::vector<std::vector<Place>> kept =
+            find_needed_registers(code, list_results(outline)).kept;
+        is_everywhere_ = false;
+        for (const uint32_t block : graph_.order())
+            for (const Step &step : code.blocks[block].steps)
+                if (step.op == Op::call &&
+                    code.calls[size_t(step.value)].kind == Call::Kind::function)
+                    for (const Place &place : kept[size_t(step.value)])
+                        if (place.offset != code.stack_pointer)
+                        {
+                            places_ = {address_of(block)};
+                            note(Assumption::Kind::registers, Order::named, code.name_of(place));
+                        }
     }
 
     std::vector<Assumed> list() const
@@ -252,6 +274,7 @@ std::vector<Assumed> list_assumptions(Model &model, const Outline &outline, cons
     Words words(model, outline, text);
     for (const Assumption &each : model.regions.assumptions())
         words.add(each);
+    words.add_kept_registers(outline);
     return words.list();
 }
 
@@ -263,8 +286,8 @@ std::string to_text(const Assumed &assumed)
 std::vector<Line> write_assumptions(const std::vector<Assumed> &all)
 {
     std::vector<Line> lines;
-    for (const Assumption::Kind kind :
-         {Assumption::Kind::outside, Assumption::Kind::kept, Assumption::Kind::inside})
+    for (const Assumption::Kind kind : {Assumption::Kind::outside, Assumption::Kind::kept,
+                                        Assumption::Kind::inside, Assumption::Kind::registers})
     {
         std::vector<std::string> things;
         std::set<uint64_t> addresses;

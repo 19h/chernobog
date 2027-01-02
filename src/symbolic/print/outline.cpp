@@ -2522,6 +2522,16 @@ bool is_same(const Signature::Parameter &parameter, const Outline::Variable &var
                            : variable.slot && uint64_t(*variable.slot) == parameter.distance;
 }
 
+std::vector<Place> list_results(const Outline &outline)
+{
+    std::vector<Place> places;
+    for (const Outline::Node &node : outline.nodes)
+        for (const Outline::Way &way : node.ways)
+            for (const auto &[place, value] : way.results)
+                places.push_back(place);
+    return places;
+}
+
 std::vector<Term> list_terms(const Outline &outline)
 {
     std::vector<Term> roots;

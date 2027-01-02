@@ -303,8 +303,8 @@
   {
     "name": "what is read later counts as unused",
     "file": "src/symbolic/explore/graph.cpp",
-    "old": "                now[at] |= live[target.block][at];",
-    "new": "                now[at] = live[target.block][at];",
+    "old": "                now.add(live[target.block]);",
+    "new": "                now = live[target.block];",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -674,7 +674,7 @@
   {
     "name": "nobody notices that a call changes a register",
     "file": "src/symbolic/recordings/function_check.cpp",
-    "old": "            check_kept(effect);",
+    "old": "            check_kept(block, effect);",
     "new": "",
     "tests": ["chernobog_symbolic_function_tests"]
   },
@@ -1045,8 +1045,8 @@
   {
     "name": "nobody reads argument registers that the database does not know",
     "file": "src/symbolic/explore/graph.cpp",
-    "old": "                for (const Place &place : list_argument_registers(code, call))",
-    "new": "                for (const Place &place : std::vector<Place>())",
+    "old": "                for (const Place &place : list_argument_registers(code, call))\n                    read(place);",
+    "new": "                (void)read;",
     "tests": ["chernobog_symbolic_explore_tests"]
   },
   {
@@ -2777,5 +2777,138 @@
     "old": "    if (!config.has(Capability::registers))\n        throw trace::UnavailableError(\"the recording has no registers\");\n",
     "new": "",
     "tests": ["chernobog_symbolic_profile_tests"]
+  },
+  {
+    "name": "a call keeps registers for steps that nothing uses",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "            else if (step.op == Op::store || is_used[at])",
+    "new": "            else",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a call keeps registers for writes that nothing uses",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                if (!bytes.has_any(place))\n                    continue;",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "nobody needs registers for what is stored",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "            else if (step.op == Op::store || is_used[at])",
+    "new": "            else if (is_used[at])",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody needs registers for the way to the next block",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "        use(block.value);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody needs registers for the arguments of a call",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                    use(argument.value);",
+    "new": "                    (void)argument;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody needs registers for arguments that the database does not know",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                for (const Place &place : list_argument_registers(code, call))\n                    bytes.add(place);",
+    "new": "",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody needs registers for what comes from outside",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                    for (const uint32_t each : code.names[size_t(step.value)].of)\n                        use(each);",
+    "new": "                    (void)0;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a call keeps registers that it can change",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "                for (const auto *places : {&call.results, &call.spoiled})",
+    "new": "                for (const auto *places : {&call.results})",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a called function can change the registers with the results of its caller",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "        read.add(place);",
+    "new": "        (void)place;",
+    "tests": ["chernobog_symbolic_explore_tests"]
+  },
+  {
+    "name": "nobody needs registers after a block",
+    "file": "src/symbolic/explore/graph.cpp",
+    "old": "        after[number] = bytes;",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the text does not say that a call keeps registers for the results",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "            find_needed_registers(code, list_results(outline)).kept;",
+    "new": "            find_needed_registers(code).kept;",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "the text says that a call keeps the stack pointer",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "                        if (place.offset != code.stack_pointer)",
+    "new": "",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "the text says that a system call keeps registers",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "                if (step.op == Op::call &&\n                    code.calls[size_t(step.value)].kind == Call::Kind::function)",
+    "new": "                if (step.op == Op::call)",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "the text leaves out registers that calls keep",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "list(things, things.size());",
+    "new": "list(things);",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "registers that calls keep are needed everywhere",
+    "file": "src/symbolic/print/assumed.cpp",
+    "old": "                            places_ = {address_of(block)};",
+    "new": "                            is_everywhere_ = true;",
+    "tests": ["chernobog_symbolic_expected_tests"]
+  },
+  {
+    "name": "a call changes a register that nothing needs, and that refutes the text",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            if (std::none_of(kept.begin(), kept.end(),\n                             [&](const Place &place) { return place.overlaps(link.place); }))",
+    "new": "            if (kept.size() > 1000)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "a register that a call changes contradicts the recording",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "                is_changed_by_call_ = true;",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "after a call that changes registers, no register is compared",
+    "file": "src/symbolic/recordings/function_check.cpp",
+    "old": "            else if (*value != recorded && is_changed_by_call_ && !is_needed(block, end.place))",
+    "new": "            else if (*value != recorded && is_changed_by_call_)",
+    "tests": ["chernobog_symbolic_function_tests"]
+  },
+  {
+    "name": "labels do not know which results the text shows",
+    "file": "src/symbolic/recordings/view_labels.cpp",
+    "old": "        options.results = results_;",
+    "new": "",
+    "tests": ["chernobog_symbolic_function_tests"]
   }
 ]

@@ -2329,6 +2329,118 @@ void test_inserted(size_t count)
           "too few calls are executed");
 }
 
+// What others can see of two runs, and, when somebody wants it, the registers at their end.
+std::string find_difference(const Trace &one, const Trace &other, bool has_registers)
+{
+    if (one.visits.size() != other.visits.size() || one.next != other.next ||
+        one.has_stopped != other.has_stopped || one.is_unknown != other.is_unknown)
+        return "has another end";
+    for (size_t visit = 0; visit < one.visits.size(); ++visit)
+        if (one.visits[visit].block != other.visits[visit].block)
+            return "goes another way";
+    for (size_t call = 0; call < one.calls.size(); ++call)
+        if (call >= other.calls.size() || one.calls[call].target != other.calls[call].target ||
+            one.calls[call].arguments != other.calls[call].arguments ||
+            one.calls[call].writes != other.calls[call].writes)
+            return "calls something else";
+    if (one.visits.empty())
+        return "";
+    const Trace::Visit &last = one.visits.back(), &last_other = other.visits.back();
+    if (one.next && has_registers && last.registers != last_other.registers)
+        return "has other registers";
+    std::set<uint64_t> places;
+    for (const Trace::Visit *visit : {&last, &last_other})
+        for (const Snapshot *each = visit->memory.get(); each; each = each->before().get())
+            for (const auto &change : each->changes())
+                places.insert(change.first);
+    for (const uint64_t place : places)
+        if (last.memory->read(place) != last_other.memory->read(place))
+            return "has other memory";
+    return "";
+}
+
+// Called functions change all registers that they do not have to keep, and the function does the
+// same as before. When they change the others, it often does something else.
+void test_kept_registers(size_t count)
+{
+    std::atomic<size_t> runs{0}, changed{0}, needed{0}, different{0};
+    for_each(
+        count,
+        [&](size_t at)
+        {
+            const uint64_t seed = at + 1;
+            const std::string name = "function " + std::to_string(seed) + " with careless calls";
+            const Subject subject(Writer(seed).write());
+            // With and without what the caller can see.
+            std::vector<Place> at_end;
+            if (seed % 2 == 0)
+                for (const Register *each : subject.registers)
+                    at_end.push_back(each->place);
+            const NeededRegisters all_needed = find_needed_registers(subject.code, at_end);
+            // Whether two visits of a block have the same in what is needed after it.
+            const auto are_same = [&](const Trace::Visit &one, const Trace::Visit &other)
+            {
+                for (size_t number = 0; number < subject.registers.size(); ++number)
+                {
+                    const Place &place = subject.registers[number]->place;
+                    for (uint32_t byte = 0; byte < place.size; ++byte)
+                        if (all_needed.after[one.block][place.offset + byte] &&
+                            extract(*one.registers[number], byte * 8, 8) !=
+                                extract(*other.registers[number], byte * 8, 8))
+                            return false;
+                }
+                return true;
+            };
+            for (uint64_t run = 1; run <= 6; ++run)
+            {
+                const uint64_t input = mix(seed * 1000 + run);
+                // A trace loads from its inputs.
+                Inputs inputs(subject, input), same(subject, input), others(subject, input);
+                const auto execute_with =
+                    [&](Inputs &given, bool changes_needed, std::atomic<size_t> &number)
+                {
+                    Random random{mix(input + 9)};
+                    return execute(
+                        subject, given, input, 60,
+                        [&](const Call &call, RegisterFile &registers)
+                        {
+                            const std::vector<Place> &all =
+                                all_needed.kept[size_t(&call - subject.single.calls.data())];
+                            for (const Register *each : subject.registers)
+                            {
+                                const auto is_here = [&](const Place &place)
+                                { return place == each->place; };
+                                if (each->place == subject.stack() ||
+                                    std::any_of(call.results.begin(), call.results.end(),
+                                                is_here) ||
+                                    std::any_of(call.spoiled.begin(), call.spoiled.end(),
+                                                is_here) ||
+                                    changes_needed != std::any_of(all.begin(), all.end(), is_here))
+                                    continue;
+                                registers.write(each->place.offset, Number(64, random.next()));
+                                ++number;
+                            }
+                        });
+                };
+                const Trace expected = execute(subject, inputs, input, 60),
+                            careless = execute_with(same, false, changed);
+                std::string found = find_difference(expected, careless, !at_end.empty());
+                for (size_t visit = 0; found.empty() && visit < expected.visits.size(); ++visit)
+                    if (!are_same(expected.visits[visit], careless.visits[visit]))
+                        found = "has another register at visit " + std::to_string(visit);
+                check(found.empty(), name + ", input " + std::to_string(run) + " " + found);
+                different +=
+                    !find_difference(expected, execute_with(others, true, needed), !at_end.empty())
+                         .empty();
+                runs += !expected.calls.empty();
+            }
+        });
+    std::printf("%zu runs with calls that changed %zu registers, and %zu that they have to keep: "
+                "%zu runs are different then\n",
+                runs.load(), changed.load(), needed.load(), different.load());
+    check(changed * 2 > runs && different * 3 > runs, "calls keep too many registers");
+}
+
 // Calls that cannot be replaced.
 void test_not_inserted()
 {
@@ -3015,6 +3127,7 @@ int main(int count, char **arguments)
         test_random(all.empty() ? 5000 : 100000);
         test_flattened(all.empty() ? 1000 : 20000);
         test_not_inserted();
+        test_kept_registers(all.empty() ? 5000 : 100000);
         test_inserted(all.empty() ? 2000 : 40000);
         test_witnesses(all.empty() ? 200 : 5000);
         test_cancelled(all.empty() ? 1000 : 20000);

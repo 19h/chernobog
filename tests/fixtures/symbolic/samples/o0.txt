@@ -9,6 +9,7 @@ u32 add_setting(u32 x)
     return setting + x;
 }
 // Assumed: square and store change the frame only where they have an address of it.
+// Assumed: called functions keep rbp.
 u32 add_squares(u32 a, u32 b)
 {
     u32 v1, v2;
@@ -55,6 +56,7 @@ u32 digest(u8 *data, u32 size)
     return v1;
 }
 // Assumed: factorial changes the frame only where it has an address of it.
+// Assumed: called functions keep rbp.
 u64 factorial(u64 n)
 {
     u64 v1;

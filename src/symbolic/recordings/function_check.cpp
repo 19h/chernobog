@@ -21,10 +21,12 @@ bool goes_on(const Block &block) { return block.marks.empty() || block.marks[0].
 // What all calls of a function have in common.
 struct Subject
 {
-    Subject(const Description &described, const trace::rxt::Architecture &architecture)
+    Subject(const Description &described, const trace::rxt::Architecture &architecture,
+            const std::vector<Place> &results)
         : description(described), code(*described.code), model(*described.model),
           links(find_register_links(architecture, code)), instructions(list_instructions(code)),
-          ends_instruction(code.blocks.size()), live_(code.blocks.size()), ends_(code.blocks.size())
+          ends_instruction(code.blocks.size()), needed(find_needed_registers(code, results)),
+          live_(code.blocks.size()), ends_(code.blocks.size())
     {
         const std::vector<std::vector<bool>> at_start = find_live_bytes(code);
         std::vector<bool> at_end(code.register_bytes, true);
@@ -95,6 +97,7 @@ struct Subject
     std::unordered_map<uint64_t, InstructionCalls> instructions;
     // Whether the last instruction of a block is over at its end.
     std::vector<bool> ends_instruction;
+    const NeededRegisters needed;
     // The calls do not add to the assumptions, so that all of them have the same one.
     const std::shared_ptr<const ModelMachine::Preparation> preparation =
         std::make_shared<ModelMachine::Preparation>(model);
@@ -268,7 +271,7 @@ class RunFollower : public Outside
             compare_arguments(block, effect, evaluation);
             if (at_ == run_.instructions.size() && run_.end == RecordedRun::End::called)
                 throw Done{name_of(run_.end)};
-            check_kept(effect);
+            check_kept(block, effect);
         }
         if (subject_.instructions.at(now.address).count == 1)
         {
@@ -546,9 +549,12 @@ class RunFollower : public Outside
                 return true;
         return false;
     }
-    // Every function has to leave the other registers as they were.
-    void check_kept(const Effect &effect)
+    // A called function has to leave the other registers as they were, if anything depends on them
+    // afterwards.
+    void check_kept(uint32_t block, const Effect &effect)
     {
+        const std::vector<Place> &kept =
+            subject_.needed.kept[size_t(code_.blocks[block].steps[effect.step].value)];
         for (const RegisterLink &link : subject_.links.list)
         {
             if (std::any_of(effect.results.begin(), effect.results.end(),
@@ -558,6 +564,12 @@ class RunFollower : public Outside
                               after = read_register(link, cells_);
             if (!before || !after || *before == *after)
                 continue;
+            if (std::none_of(kept.begin(), kept.end(),
+                             [&](const Place &place) { return place.overlaps(link.place); }))
+            {
+                is_changed_by_call_ = true;
+                continue;
+            }
             check_.refuted.emplace("a call keeps " + link.name, event());
             throw Done{"an assumption does not hold"};
         }
@@ -703,6 +715,11 @@ class RunFollower : public Outside
         unknown_store_.reset();
     }
 
+    bool is_needed(uint32_t block, Place place) const
+    {
+        const auto begin = subject_.needed.after[block].begin();
+        return std::find(begin + place.offset, begin + place.end(), true) != begin + place.end();
+    }
     void compare_registers(uint32_t block, Evaluation &evaluation)
     {
         for (const Subject::End &end : subject_.list_ends(block))
@@ -717,6 +734,13 @@ class RunFollower : public Outside
             const std::string reason = find_reason(evaluation, end.value);
             if (!value)
                 learn(evaluation, end.value, recorded);
+            // The model goes on with the value from before the call. It can be in other registers,
+            // too, but in none that anything needs.
+            else if (*value != recorded && is_changed_by_call_ && !is_needed(block, end.place))
+            {
+                add_unknown("register " + link.name, "changed by a called function");
+                continue;
+            }
             compare("register " + link.name, recorded, value, reason);
         }
     }
@@ -763,6 +787,9 @@ class RunFollower : public Outside
 
     // The registers that the next instruction finds, and those that the last one found.
     Cells cells_, before_;
+    // Whether a called function has changed a register that it should have kept, and that nothing
+    // needs.
+    bool is_changed_by_call_ = false;
     // The next instruction.
     size_t at_ = 0;
     // The node in which execution is, and the next instruction there.
@@ -826,7 +853,7 @@ FunctionCheck check_function(const Description &description, const RecordedCalls
     if (all.empty())
         return check;
     check.first = all.front();
-    Subject subject(description, calls.store().recording().config().architecture);
+    Subject subject(description, calls.store().recording().config().architecture, options.results);
     std::set<uint64_t> known;
     std::set<RecordedStep> seen;
     const auto follow_call = [&](uint64_t event)
