@@ -2,10 +2,9 @@
 patches/cobra/*.patch -text
 tests/fixtures/mba_cobra_positive_manifest.json -text
 tests/fixtures/trace/* -text
-tests/fixtures/symbolic/obfuscated.txt -text
-tests/fixtures/symbolic/obfuscated/* -text
-tests/fixtures/symbolic/pair/* -text
-tests/fixtures/symbolic/samples/** -text
+tests/fixtures/symbolic/**/*.code -text
+tests/fixtures/symbolic/**/*.rxt -text
+tests/fixtures/symbolic/**/*.txt -text
 # Keep source fingerprints invariant across native Git checkout defaults.
 src/**/*.c text eol=lf
 src/**/*.cc text eol=lf

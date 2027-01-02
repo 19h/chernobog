@@ -8,6 +8,7 @@
 #include "symbolic_pair.hpp"
 
 #include <chrono>
+#include <exception>
 #include <map>
 #include <optional>
 #include <string>
@@ -233,8 +234,15 @@ int main(int count, char **arguments)
 {
     if (count != 4)
         return 2;
-    test_profiles(arguments[1], arguments[2]);
-    test_x87(arguments[3]);
+    try
+    {
+        test_profiles(arguments[1], arguments[2]);
+        test_x87(arguments[3]);
+    }
+    catch (const std::exception &problem)
+    {
+        check(false, problem.what());
+    }
     if (failures == 0)
         std::puts("symbolic profiles: all checks passed");
     return failures != 0;
