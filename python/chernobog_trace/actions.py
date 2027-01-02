@@ -220,6 +220,12 @@ class CodeActions:
         self.require()
         self.windows.show_differences(spot.address)
 
+    def show_symbolic(self, spot):
+        """This needs no recording."""
+        if function_at(spot.address) is None:
+            raise TraceError("unmapped", "there is no function here")
+        self.windows.show_symbolic(spot.address)
+
     def go_to_first(self, spot):
         self.go_to_end(spot, {"from": 0})
 

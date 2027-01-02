@@ -137,7 +137,9 @@ class Follower:
         steps, self.steps = self.steps, []
         current = self.hub.current_event()
         kind, spot = self.spot()
-        if not self.hub.follows_cursor or not windows or current is None or spot is None:
+        if current is None:
+            windows = [window for window in windows if not window.needs_recording]
+        if not self.hub.follows_cursor or not windows or spot is None:
             return
         if (spot.key(), current, self.hub.selection) == self.done:
             return
@@ -152,7 +154,7 @@ class Follower:
         from .actions import absence_text
 
         row, problem = None, ""
-        if spot.code is not None:
+        if spot.code is not None and current is not None:
             try:
                 row = self.find(current, spot, steps)
                 if row is None:

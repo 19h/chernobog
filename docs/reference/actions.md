@@ -52,6 +52,7 @@ The *Chernobog* menu in the menu bar, from `chernobog_trace_view.py`. The
 | Changed Code | `chernobog:code` |
 | Execution Coverage | `chernobog:coverage` |
 | Compare Recordings | `chernobog:compare` |
+| [Z3 Pseudocode](../guides/z3-pseudocode.md), also without a recording | `chernobog:symbolic` |
 | Show or hide coverage colors | `chernobog:coverage_colors` |
 | [Follow the cursor](../guides/recordings/timeline.md#follow-the-cursor), on or off | `chernobog:follow_cursor` |
 | Notes in the pseudocode > None | `chernobog:notes_off` |
@@ -74,6 +75,7 @@ code under the cursor:
 | Show runtime strings | `chernobog:strings_here` |
 | Show recorded code versions | `chernobog:code_here` |
 | Compare recordings | `chernobog:compare_here` |
+| [Show Z3 pseudocode](../guides/z3-pseudocode.md), also without a recording | `chernobog:symbolic_here` |
 | Go to the first execution | `chernobog:first_here` |
 | Go to the last execution | `chernobog:last_here` |
 | Bookmark the current event… | `chernobog:bookmark` |

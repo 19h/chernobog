@@ -66,12 +66,21 @@ def make_error(code, message):
 
 def ask(name, /, *arguments, **options):
     """The answer of chernobog_trace_NAME, with its options as keywords."""
+    return call("chernobog_trace_" + name, arguments, options)
+
+
+def ask_view(name, /, *arguments, **options):
+    """The same for chernobog_symbolic_NAME, which is about what functions do."""
+    return call("chernobog_symbolic_" + name, arguments, options)
+
+
+def call(function, arguments, options):
     # IDC does not know all escapes of JSON, but takes other characters as they are.
     texts = [json.dumps(argument, ensure_ascii=False) for argument in arguments]
     if options:
         texts.append(json.dumps(json.dumps(options)))
     value = ida_expr.idc_value_t()
-    expression = "chernobog_trace_%s(%s)" % (name, ", ".join(texts))
+    expression = "%s(%s)" % (function, ", ".join(texts))
     error = ida_expr.eval_idc_expr(value, ida_idaapi.BADADDR, expression)
     if error or value.vtype != ida_expr.VT_STR:
         raise make_error("missing", "the Chernobog plugin is not loaded in this database")

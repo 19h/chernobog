@@ -21,6 +21,7 @@ STRINGS_ACTION = "chernobog:strings"
 CODE_ACTION = "chernobog:code"
 COVERAGE_ACTION = "chernobog:coverage"
 COMPARE_ACTION = "chernobog:compare"
+SYMBOLIC_ACTION = "chernobog:symbolic"
 COLORS_ACTION = "chernobog:coverage_colors"
 # Windows, and what is done for all of them, with their titles and hints.
 WINDOWS = (
@@ -85,6 +86,12 @@ WINDOWS = (
         "What differs between two recordings, or two groups of them",
     ),
     (
+        SYMBOLIC_ACTION,
+        "open_symbolic",
+        "Z3 Pseudocode",
+        "What a function does for every input, and what of it was recorded",
+    ),
+    (
         COLORS_ACTION,
         "switch_colors",
         "Show or hide coverage colors",
@@ -100,6 +107,7 @@ CALLERS_HERE_ACTION = "chernobog:callers_here"
 STRINGS_HERE_ACTION = "chernobog:strings_here"
 CODE_HERE_ACTION = "chernobog:code_here"
 COMPARE_HERE_ACTION = "chernobog:compare_here"
+SYMBOLIC_HERE_ACTION = "chernobog:symbolic_here"
 FIRST_ACTION = "chernobog:first_here"
 LAST_ACTION = "chernobog:last_here"
 BOOKMARK_ACTION = "chernobog:bookmark"
@@ -159,6 +167,12 @@ HERE = (
         "show_differences",
         "Compare recordings",
         "What differs between two recordings in this function",
+    ),
+    (
+        SYMBOLIC_HERE_ACTION,
+        "show_symbolic",
+        "Show Z3 pseudocode",
+        "What this function does for every input, and what of it was recorded",
     ),
     (FIRST_ACTION, "go_to_first", "Go to the first execution", "The first event at this address"),
     (LAST_ACTION, "go_to_last", "Go to the last execution", "The last event at this address"),
@@ -248,6 +262,7 @@ class TraceModule(ida_idaapi.plugmod_t):
         self.graph = None
         self.coverage = None
         self.comparison = None
+        self.symbolic = None
         self.notes = None
         self.follower = None
         self.actions = []
@@ -286,9 +301,9 @@ class TraceModule(ida_idaapi.plugmod_t):
         return self.hub
 
     def open_windows(self):
-        """The windows that show something about recordings now."""
+        """The windows that can show what a cursor is on now."""
         windows = (self.timeline, self.registers, self.memory, self.values, self.calls)
-        others = (self.strings, self.code, self.coverage, self.comparison)
+        others = (self.strings, self.code, self.coverage, self.comparison, self.symbolic)
         return [window for window in (*windows, *others) if window and not window.is_closed]
 
     def open_manager(self):
@@ -464,6 +479,18 @@ class TraceModule(ida_idaapi.plugmod_t):
         """Shows every instruction that some options let through, and what wrote it."""
         self.open_code().show_only(title, options)
 
+    def open_symbolic(self):
+        from chernobog_trace.symbolic_view import SymbolicWindow
+
+        if self.symbolic is None or self.symbolic.is_closed:
+            self.symbolic = SymbolicWindow(self.find_hub(), weakref.proxy(self))
+        self.symbolic.open_near_code(self.symbolic.title, [], is_below=False)
+        return self.symbolic
+
+    def show_symbolic(self, address):
+        """Shows what the function with this address does for every input."""
+        self.open_symbolic().show_function(address)
+
     def switch_colors(self):
         from chernobog_trace import TraceError, coverage_look
 
@@ -538,7 +565,7 @@ class TraceModule(ida_idaapi.plugmod_t):
         if self.follower is not None:
             self.follower.close()
         windows = (self.coverage, self.comparison, self.timeline, self.registers, self.memory)
-        others = (self.values, self.calls, self.strings, self.code, self.manager)
+        others = (self.values, self.calls, self.strings, self.code, self.symbolic, self.manager)
         for window in (*windows, *others):
             if window is not None and not window.is_closed:
                 window.Close(ida_kernwin.PluginForm.WCLS_SAVE)

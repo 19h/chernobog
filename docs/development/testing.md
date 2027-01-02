@@ -46,7 +46,7 @@ replacement for the SDK classes that they touch.
 | `chernobog.symbolic_samples` | [Functions of known meaning](../../tests/fixtures/symbolic/README.md), with and without optimization: Z3 proves that their models are what the source says, and loops are executed next to the source |
 | `chernobog.trace_boundary` | No code that proves something uses a recording, and none that changes the program uses formulas. The headers of the reader can be used with those of IDA |
 | `chernobog.trace_cli` | `chernobog-trace` |
-| `chernobog.trace_timeline`, `chernobog.trace_cursor`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows`, `chernobog.trace_evidence_window` | Python part of the windows, without IDA |
+| `chernobog.trace_timeline`, `chernobog.trace_cursor`, `chernobog.trace_coverage`, `chernobog.trace_state_windows`, `chernobog.trace_call_windows`, `chernobog.trace_evidence_window`, `chernobog.trace_symbolic_window` | Python part of the windows, without IDA |
 | `chernobog.trace_python` | [Python interface](../reference/python.md), without IDA |
 | `chernobog.ida_runner`, `chernobog.vmp_corpus` | The runner below, and rules for test corpora |
 
@@ -98,6 +98,7 @@ executes it, and starts the probe.
 | `ida_rax_*`, `ida_*string*`, `ida_runtime_utf8_smoke.py`, `ida_numeric_cfstring_smoke.py` | Emulation and strings |
 | `ida_vm_*`, `ida_vmp_*`, `ida_warbird_probe.py` | VM regions |
 | `ida_trace_*` | Recordings. The windows need graphical IDA, for example below `xvfb-run` |
+| `ida_trace_symbolic_probe.py` | The window [Z3 Pseudocode](../guides/z3-pseudocode.md), with and without recordings |
 | `ida_symbolic_code.py` | Steps and texts of functions, [below](#steps-of-functions-against-recordings) |
 | `ida_symbolic_names.py` | Names and types in the text of functions. The input is a program of [`samples.c`](../../tests/fixtures/symbolic/README.md) |
 | `ida_symbolic_views.py` | Views in the background: every function of a program has the same text as without them, and how long each call keeps IDA busy |

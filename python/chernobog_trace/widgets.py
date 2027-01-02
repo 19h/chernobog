@@ -186,7 +186,13 @@ class Hub(QtCore.QObject):
         self.pause.setSingleShot(True)
         self.pause.setInterval(300)
         self.pause.timeout.connect(self.changed.emit)
-        self.hooks = DatabaseHooks(self.pause.start)
+        # How often the database was changed in a way that windows show.
+        self.edits = 0
+        self.hooks = DatabaseHooks(self.count_edit)
+
+    def count_edit(self):
+        self.edits += 1
+        self.pause.start()
 
     def watch(self, widget):
         """Looks for changes as long as somebody can see one of these."""
@@ -273,6 +279,9 @@ class TraceWindow(ida_kernwin.PluginForm):
     It has `build`, which makes the widgets with `message` among them, and `refresh`,
     which shows what the hub knows and everything else again.
     """
+
+    # Whether there is nothing to show without a recording.
+    needs_recording = True
 
     def __init__(self, hub):
         super().__init__()

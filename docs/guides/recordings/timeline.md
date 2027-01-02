@@ -65,7 +65,8 @@ Each window keeps the kind of thing it shows:
 | | destinations, or memory that is read or written | the same at the new instruction |
 | Calls, strings, changed code, comparison | one function or address | the one under the cursor |
 
-The coverage window selects the function under the cursor.
+The coverage window selects the function under the cursor. The window
+[Z3 Pseudocode](../z3-pseudocode.md) shows it, at the line for the instruction.
 
 Only what you do in the code counts. When a window shows code there, the others stay as they
 are until you click in it. In very long recordings, *Observed Values* can need a second or two

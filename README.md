@@ -78,6 +78,7 @@ Without automatic mode, a function that you did not request keeps its normal pse
 | Strings that exist only at run time | Shows them at their use: [emulation](docs/specifications/emulation/README.md) | With emulation |
 | `PACIA`, `BLRAA` | Shows them by name, resolves proved targets: [pointer authentication](docs/specifications/arm64/pointer-authentication.md) | Always |
 | Handlers of a virtual machine | Describes and traces them, no pseudocode: [VM regions](docs/specifications/vm/README.md) | IDC functions |
+| A function of which you want the exact meaning | Shows what it does for every input, and which parts were recorded: [Z3 pseudocode](docs/guides/z3-pseudocode.md) | On request |
 | An [execution recording](docs/guides/recordings/README.md) of rax | Coverage, timeline, registers, memory, values, calls, strings, changed code and what differs between runs, at the addresses of the database | Windows, scripts, `chernobog-trace` |
 
 ## What it changes
@@ -107,6 +108,7 @@ pseudocode. [Limits](docs/reference/limits.md) lists the budgets, and
   [Scripting](docs/guides/scripting.md) ·
   [Evidence workspace](docs/guides/evidence-workspace.md) ·
   [Execution recordings](docs/guides/recordings/README.md) ·
+  [Z3 pseudocode](docs/guides/z3-pseudocode.md) ·
   [Troubleshooting](docs/guides/troubleshooting.md)
 - **[Architecture](docs/architecture/README.md)** — [Pipeline](docs/architecture/pipeline.md) ·
   [Proofs and mutation](docs/architecture/proofs-and-mutation.md) ·
