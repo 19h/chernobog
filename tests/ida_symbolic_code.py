@@ -78,7 +78,9 @@ def describe_database():
         flags = ida_bytes.get_flags(address)
         name = ida_name.get_name(address)
         references = [(to.to, to.type, to.user) for to in idautils.XrefsFrom(address)]
-        parts["item %#x" % address] = (flags, ida_nalt.get_aflags(address), name, references)
+        # Hex-Rays notes this one when it generates microcode, also without Chernobog.
+        more_flags = ida_nalt.get_aflags(address) & ~ida_nalt.AFL_RETFP
+        parts["item %#x" % address] = (flags, more_flags, name, references)
     return parts
 
 

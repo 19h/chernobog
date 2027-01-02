@@ -3,7 +3,7 @@
 # Formula functions
 
 Functions that describe what the code of a function does. They change nothing in the
-database.
+database, except for [a note of Hex-Rays](../../specifications/symbolic/steps.md).
 
 | Function | Returns |
 |---|---|

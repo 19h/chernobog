@@ -7,7 +7,8 @@ The steps are the base for formulas of whole functions. They can be stored as te
 with numbers, and compared with recordings, all without IDA.
 
 The translation only reads. The database, the microcode and the pseudocode stay as they
-are.
+are, except for one note: Hex-Rays marks a function that returns a floating-point value
+(`AFL_RETFP`) whenever it generates its microcode, also without Chernobog.
 
 ## Form
 
