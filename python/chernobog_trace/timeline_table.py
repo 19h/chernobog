@@ -194,7 +194,8 @@ class TimelineTable(QtWidgets.QAbstractScrollArea):
         bar.setRange(0, positions)
         bar.setPageStep(max(min(self.lines(), positions // 10), 1))
         if positions:
-            bar.setSliderPosition(self.top[0] * positions // (self.events - 1))
+            # Unlike `setSliderPosition`, this is not an action that scrolls the rows again.
+            bar.setValue(self.top[0] * positions // (self.events - 1))
 
     def scroll(self, action):
         """The user has done something with the scroll bar."""
@@ -463,8 +464,13 @@ class TimelineTable(QtWidgets.QAbstractScrollArea):
         height = self.header.sizeHint().height()
         self.header.setGeometry(area.left(), area.top() - height, area.width(), height)
         self.update_columns()
-        if self.has_rows():
-            self.change(self.settle)
+        if not self.has_rows():
+            return
+        # A label below the table can need another line, and then the last row is hidden.
+        lines = max(event.oldSize().height() // self.row_height, 1)
+        at, top = self.timeline.position(self.current), self.timeline.position(self.top)
+        was_shown = top <= at < top + lines
+        self.change(lambda: self.reveal(self.lines() - 1) if was_shown else self.settle())
 
     def focusInEvent(self, event):
         super().focusInEvent(event)

@@ -15,6 +15,7 @@ import random
 import sys
 import time
 
+import ida_funcs
 import ida_hexrays
 import ida_kernwin
 import ida_name
@@ -112,6 +113,14 @@ def check_moving(window, count):
     require(current(window) == count - 1, "the last event: %s" % (table.current,))
     require(shown_rows(window)[-1].key == table.timeline.keys[-1], "the last row is at the end")
     require(len(shown_rows(window)) == table.lines(), "no space below it")
+    lines = table.lines()
+    height = table.height()
+    table.setFixedHeight(height - 3 * table.row_height)
+    wait(100)
+    require(table.lines() < lines, "the table is smaller")
+    require(shown_rows(window)[-1].key == table.current, "the current row can still be seen")
+    table.setFixedHeight(height)
+    wait(100)
     press(window, Key.Key_PageUp)
     require(current(window) < count - 1, "a page back")
 
@@ -175,11 +184,15 @@ def check_navigation(window, events):
                     require("no earlier" in window.message.text(), window.message.text())
     require(compared > 40, "too few comparisons")
 
-    call = next(event["event"] for event in events if event["flow"] in CALLS)
-    window.go_to(call)
-    press(window, Key.Key_R)
-    back = current(window)
-    require(back != call, "the return of the call: " + window.message.text())
+    # The first calls of a program can have no return in the recording.
+    for call in (event["event"] for event in events if event["flow"] in CALLS):
+        window.go_to(call)
+        press(window, Key.Key_R)
+        back = current(window)
+        if back != call:
+            break
+        require("before the call returned" in window.message.text(), window.message.text())
+    require(back != call, "the return of a call: " + window.message.text())
     press(window, Key.Key_Escape)
     require(current(window) == call, "back to the call")
     press(window, Key.Key_Return, Modifier.ControlModifier)
@@ -243,6 +256,14 @@ def pseudocode_lines(function, address):
     return [function.find_item_coords(item)[1] for item in (found[0] if found else ())]
 
 
+def shown_function(address):
+    """Whether the pseudocode shows the function with this address."""
+    widget = ida_kernwin.find_widget("Pseudocode-A")
+    shown = ida_hexrays.get_widget_vdui(widget) if widget else None
+    function = ida_funcs.get_func(address)
+    return bool(shown and function and shown.cfunc.entry_ea == function.start_ea)
+
+
 def check_following(window, events):
     """Other windows of IDA show the current instruction."""
     source = random.Random(5)
@@ -259,8 +280,8 @@ def check_following(window, events):
         focus = QtWidgets.QApplication.focusWidget()
         require(focus is window.table, "the timeline keeps the keyboard: %s" % focus)
         if has_decompiler and ida_hexrays.decompile(address):
+            wait_until(lambda: shown_function(address), "the pseudocode for %#x" % address)
             shown = ida_hexrays.get_widget_vdui(ida_kernwin.find_widget("Pseudocode-A"))
-            require(shown and shown.cfunc.entry_ea <= address, "the pseudocode")
             wanted = pseudocode_lines(shown.cfunc, address)
             if wanted:
                 what = "line %s of the pseudocode for %#x" % (wanted, address)
