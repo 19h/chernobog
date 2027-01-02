@@ -135,4 +135,21 @@ if(BUILD_TESTING)
     # tests/symbolic_corpus.py.
     add_executable(chernobog_symbolic_check "${_symbolic_tests}/symbolic_check.cpp")
     target_link_libraries(chernobog_symbolic_check PRIVATE chernobog_symbolic_recordings)
+
+    # One target for the programs of all tests above, and one label for the tests. A system that
+    # does not build everything needs no list of them, in which one could be missing.
+    get_property(
+        _programs
+        DIRECTORY
+        PROPERTY BUILDSYSTEM_TARGETS)
+    list(FILTER _programs INCLUDE REGEX "_tests$")
+    add_custom_target(chernobog_symbolic_tests DEPENDS ${_programs})
+    get_property(
+        _tests
+        DIRECTORY
+        PROPERTY TESTS)
+    set_property(
+        TEST ${_tests}
+        APPEND
+        PROPERTY LABELS formulas)
 endif()
